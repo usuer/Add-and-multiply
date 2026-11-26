@@ -740,6 +740,7 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	chapter.story_timeline.choose(chapter, "night_of_second_seal", "capital")
 	chapter.advance_period()
 	chapter.story_timeline.choose(chapter, "new_rule", "law")
+	chapter.facts["debt_to_family"] = 7
 	app.set("state", chapter)
 	app.call("_open_secretary")
 	var body := app.get("secretary_case_body") as Control
@@ -779,6 +780,12 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 			failures.append("Последняя сводка должна закрыться и открыть итог главы")
 		if scroll.get_h_scroll_bar().visible:
 			failures.append("Эпилог должен помещаться без прокрутки вправо")
+		await _click_secretary_choice(body, scroll, "Открытые дела")
+		var open_work: Array[String] = []
+		_collect_label_text(body, open_work)
+		if title.text != "Открытые дела" or not str(open_work).contains("Семейная расписка") or scroll.get_h_scroll_bar().visible:
+			failures.append("Из эпилога должен открываться список нерешённых обязательств")
+		await _click_secretary_choice(body, scroll, "← К итогу главы")
 		await _click_secretary_choice(body, scroll, "Открыть летопись и донесения")
 		if _find_button(body, "Ход 18 · Дело о подложных приказах") == null:
 			failures.append("Из эпилога игрок должен открыть летопись с принятым распоряжением")

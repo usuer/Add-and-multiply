@@ -72,9 +72,10 @@ func _initialize() -> void:
 	_test_council_hearing_requires_evidence_to_keep_vardan_in_custody()
 	_test_council_hearing_separates_charges_and_records_inaction()
 	_test_late_audiences_reach_the_epilogue()
+	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 63 checks")
+		print("PASS Godot foundation: 64 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -643,6 +644,41 @@ func _test_pump_charter_has_distinct_monthly_results() -> void:
 		pass
 	var pump_reports := licensed.story_timeline.reports.filter(func(report: Dictionary) -> bool: return report["title"] == "Первый отчёт о работе насоса")
 	_expect(pump_reports.size() == 1 and str(licensed.period_report["notes"]).contains("лицензия на насос +2"), "Лицензия должна приносить плату каждый месяц, а отчёт о запуске появляться один раз")
+
+func _test_epilogue_preserves_pending_obligations() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 18:
+		state.advance_period()
+	state.facts["debt_to_family"] = 7
+	state.facts["rural_repair"] = "winter_credit"
+	state.facts["grain_restitution_result"] = "registered"
+	state.resources["grain"] = 0
+	state.council.appointments.clear()
+	state.development.levels["granary"] = 1
+	state.technology.unlocked.clear()
+	var fulfilled := WorldState.from_data(state.to_data())
+	fulfilled.facts.erase("debt_to_family")
+	fulfilled.facts["grain_debt_verdict"] = "villages"
+	fulfilled.resources["grain"] = 10
+	fulfilled.advance_period()
+	_expect(fulfilled.campaign_outcome.obligations.is_empty(), "Исполненные обязательства не должны появляться среди открытых")
+	state.advance_period()
+	var records := str(state.campaign_outcome.obligations)
+	for title: String in ["Семейная расписка", "Осенняя выдача зерна", "Зерно под печатью судей"]:
+		_expect(records.contains(title), "В эпилоге должно быть открытое дело «%s»" % title)
+	var snapshot := state.to_data()
+	var legacy := snapshot.duplicate(true)
+	legacy["campaign_outcome"].erase("obligations")
+	var restored := WorldState.from_data(legacy)
+	_expect(restored.campaign_outcome.obligations == state.campaign_outcome.obligations, "Старое сохранение должно восстановить открытые дела из финальных фактов")
+	legacy["facts"].erase("autumn_grain_delivery")
+	legacy["facts"]["north_gate_relief"] = "cargo"
+	restored = WorldState.from_data(legacy)
+	var restored_records := str(restored.campaign_outcome.obligations)
+	_expect(restored_records.contains("нет расписки о выдаче") and restored_records.contains("семьи ещё ждут допуска"), "Раннее сохранение должно отличать неизвестный исход от исполненного обязательства")
+	snapshot["facts"].erase("debt_to_family")
+	restored = WorldState.from_data(snapshot)
+	_expect(restored.campaign_outcome.obligations == state.campaign_outcome.obligations, "Список на конец главы должен храниться как снимок")
 
 func _test_authority_changes_cast_and_records_fallout() -> void:
 	var state := WorldState.new()

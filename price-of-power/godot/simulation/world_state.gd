@@ -308,7 +308,6 @@ static func from_data(data: Dictionary) -> WorldState:
 	state.opening_followup.load_data(data.get("opening_followup", {}))
 	state.story_timeline.load_data(data.get("story_timeline", {}))
 	state.conversations.load_data(data.get("conversations", {}))
-	state.campaign_outcome.load_data(data.get("campaign_outcome", {}))
 	state.council.load_data(data.get("council", {}))
 	state.policies.load_data(data.get("policies", {}))
 	state.justice.load_data(data.get("justice", {}))
@@ -335,6 +334,7 @@ static func from_data(data: Dictionary) -> WorldState:
 		state.factions[id] = FactionState.from_data(data["factions"][id])
 	if state.factions.is_empty():
 		state._init()
+	state.campaign_outcome.load_data(data.get("campaign_outcome", {}), state)
 	return state
 
 static func _rename_saved_text(value: Variant) -> Variant:

@@ -744,6 +744,9 @@ func _refresh_secretary_case() -> void:
 		"epilogue":
 			_add_campaign_outcome()
 			return
+		"obligations":
+			_add_chapter_obligations()
+			return
 		"hearing":
 			_add_council_hearing()
 			return
@@ -1130,13 +1133,13 @@ func _add_council_hearing() -> void:
 	resolve_opening_button.visible = false
 	_add_secretary_page_link("← К делам канцелярии", "agenda")
 	if not verdict.is_empty():
-		_add_hearing_text(str(verdict["title"]), Color("d9bd72"))
-		_add_hearing_text(str(verdict["outcome"]))
+		_add_secretary_text(str(verdict["title"]), Color("d9bd72"))
+		_add_secretary_text(str(verdict["outcome"]))
 		return
 	if terms.is_empty():
-		_add_hearing_text("Сейчас дело недоступно.")
+		_add_secretary_text("Сейчас дело недоступно.")
 		return
-	_add_hearing_text(str(terms["context"]))
+	_add_secretary_text(str(terms["context"]))
 	if not SEAL_CASE_FILE.entries(state).is_empty():
 		_add_secretary_page_link("Свериться с материалами дела", "dossier")
 	for choice_id: String in terms["options"]:
@@ -1150,7 +1153,7 @@ func _add_council_hearing() -> void:
 		choice.pressed.connect(_choose_council_verdict.bind(choice_id))
 		secretary_case_body.add_child(choice)
 
-func _add_hearing_text(text: String, color: Color = Color.WHITE) -> void:
+func _add_secretary_text(text: String, color: Color = Color.WHITE) -> void:
 	var label := Label.new()
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1213,6 +1216,8 @@ func _add_campaign_outcome() -> void:
 	secretary_title.text = "Итог первой главы"
 	secretary_introduction.text = outcome.title
 	resolve_opening_button.visible = false
+	if not outcome.obligations.is_empty():
+		_add_secretary_page_link("Открытые дела · %d" % outcome.obligations.size(), "obligations")
 	const TOPICS := ["Княжество", "Семья", "Северная граница", "Порядок у власти"]
 	for index in outcome.summary_lines.size():
 		if index < TOPICS.size():
@@ -1231,6 +1236,16 @@ func _add_campaign_outcome() -> void:
 	hook.modulate = Color("e0a96b")
 	secretary_case_body.add_child(hook)
 	_add_secretary_page_link("Открыть летопись и донесения", "agenda")
+
+func _add_chapter_obligations() -> void:
+	secretary_title.text = "Открытые дела"
+	secretary_introduction.text = "Что оставалось нерешённым к началу осени"
+	resolve_opening_button.visible = false
+	_add_secretary_page_link("← К итогу главы", "epilogue")
+	for entry: Dictionary in state.campaign_outcome.obligations:
+		secretary_case_body.add_child(HSeparator.new())
+		_add_secretary_text(str(entry["title"]), Color("d9bd72"))
+		_add_secretary_text(str(entry["text"]))
 
 func _add_choice_section(title: String, choices: Dictionary, selected_id: String, callback: Callable) -> void:
 	var heading := Label.new()

@@ -1,10 +1,13 @@
 class_name CampaignOutcome
 extends Resource
 
+const CHAPTER_OBLIGATIONS := preload("res://simulation/chapter_obligations.gd")
+
 @export var generated: bool = false
 @export var title: String = ""
 @export var summary_lines: Array[String] = []
 @export var continuation_hook: String = ""
+@export var obligations: Array[Dictionary] = []
 
 func generate(state: WorldState) -> void:
 	if generated:
@@ -25,6 +28,7 @@ func generate(state: WorldState) -> void:
 	summary_lines.append(_border_summary(state))
 	summary_lines.append(_power_summary(state))
 	continuation_hook = _build_hook(state)
+	obligations = CHAPTER_OBLIGATIONS.entries(state)
 
 func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState) -> String:
 	var result := "Столица работает, но области и цехи оценивают каждый приказ отдельно — наследованного авторитета оказалось недостаточно."
@@ -301,10 +305,14 @@ func _build_hook(state: WorldState) -> String:
 	return "Продолжение: среди старых бумаг отца находят карту с печатью северного соседа и пометкой: «Не доверять тому, кто принесёт её обратно»."
 
 func to_data() -> Dictionary:
-	return {"generated": generated, "title": title, "summary_lines": summary_lines.duplicate(), "continuation_hook": continuation_hook}
+	return {"generated": generated, "title": title, "summary_lines": summary_lines.duplicate(),
+		"continuation_hook": continuation_hook, "obligations": obligations.duplicate(true)}
 
-func load_data(data: Dictionary) -> void:
+func load_data(data: Dictionary, state: WorldState) -> void:
 	generated = bool(data.get("generated", false))
 	title = str(data.get("title", ""))
 	summary_lines.assign(data.get("summary_lines", []))
 	continuation_hook = str(data.get("continuation_hook", ""))
+	obligations.assign((data.get("obligations", []) as Array).duplicate(true))
+	if generated and not data.has("obligations"):
+		obligations = CHAPTER_OBLIGATIONS.entries(state)
