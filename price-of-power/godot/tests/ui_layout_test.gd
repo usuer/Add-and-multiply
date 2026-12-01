@@ -66,7 +66,7 @@ func _run() -> void:
 	await process_frame
 	_check_character_dialogue(app)
 	var introduction := location.get("dialogue_introduction") as Label
-	if not introduction.visible or not introduction.text.contains("Прикрой дверь") or introduction.get_index() >= (location.get("dialogue_prompt") as Label).get_index():
+	if not introduction.visible or not introduction.text.contains("Ты сюда на минуту или можешь сесть?") or introduction.get_index() >= (location.get("dialogue_prompt") as Label).get_index():
 		failures.append("Сначала должна звучать личная реплика, затем открываться суть дела")
 	var choices := location.get("dialogue_options") as Control
 	var reply := _find_button(choices, "Рассказать, чего")
@@ -234,7 +234,7 @@ func _check_opening_sequence(app: Node) -> void:
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	if _find_button(body, "Отправить восемь мер") != null or _find_button(body, "Личные средства семьи") != null:
 		failures.append("Сначала надо показывать только похороны")
-	await _click_secretary_choice(body, scroll, "Достойные княжеские похороны")
+	await _click_secretary_choice(body, scroll, "Похороны с шествием через Арден")
 	if _find_button(body, "Личные средства семьи") != null or _find_button(body, "Большое прощание") != null:
 		failures.append("Во втором шаге должны остаться только варианты помощи")
 	await _click_secretary_choice(body, scroll, "Отправить восемь мер")
@@ -278,7 +278,7 @@ func _check_city_case_from_map(app: Node, state: WorldState) -> void:
 	await process_frame
 	var brief := location.get("dialogue_prompt") as Label
 	var choices := location.get("dialogue_options") as Control
-	if not brief.visible or not brief.text.contains("пять мер") or not brief.text.contains("сверить записи при свидетелях"):
+	if not brief.visible or not brief.text.contains("по пять мер") or not brief.text.contains("по три") or not brief.text.contains("на площади"):
 		failures.append("В деле Лады должны быть понятны расхождение в выдаче зерна и её просьба о сверке")
 	var reply := _find_button(choices, "Сверить списки")
 	if reply == null:
@@ -573,7 +573,7 @@ func _check_family_letter_from_secretary(app: Node, original: WorldState) -> voi
 		_click(choice.get_global_rect().get_center())
 		await process_frame
 		var receipt := body.get_node_or_null("StoryResult") as Label
-		if family.facts.get("family_letter") != "listen" or receipt == null or not receipt.text.contains("Ладу"):
+		if family.facts.get("family_letter") != "listen" or family.facts.get("family_letter_due") != family.calendar.cycle + 1 or receipt == null or not receipt.text.contains("Лада унесла письмо"):
 			failures.append("Отправка письма должна показать результат и назначить ответ на следующий период")
 		if _find_button(body, "Предложить письменные гарантии") != null:
 			failures.append("После отправки из канцелярии оба ответа на письмо должны исчезнуть")
@@ -612,7 +612,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	var report := app.get("period_report_panel") as Control
 	var labels: Array[String] = []
 	_collect_label_text(report, labels)
-	if not report.visible or not str(labels).contains("Судьи приняли шесть мер"):
+	if not report.visible or not str(labels).contains("Судебный писец опечатал шесть мер"):
 		failures.append("Сводка должна подтвердить, что судьи приняли мешки")
 	app.call("_close_period_report")
 	app.call("_on_advance_period")

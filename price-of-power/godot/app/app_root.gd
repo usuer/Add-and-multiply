@@ -782,7 +782,7 @@ func _refresh_secretary_case() -> void:
 			var followup_available := state.opening_followup.status == OpeningFollowup.Status.AVAILABLE
 			var first_conversation := followup_available and state.calendar.cycle == 1
 			if first_conversation:
-				secretary_introduction.text = "Распоряжения подписаны. Перед следующим периодом можно выслушать, как их приняли дома."
+				secretary_introduction.text = "Марек унёс распоряжения. У вашей семьи остался вопрос к вам."
 				_add_opening_followup()
 			if (followup_available and not first_conversation) or not state.opening_followup.family_debt_terms(state).is_empty() or not FAMILY_CORRESPONDENCE.terms(state).is_empty():
 				_add_agenda_toggle("family", "Семейные дела")
@@ -818,18 +818,18 @@ func _refresh_secretary_case() -> void:
 
 func _add_opening_visit(decision: OpeningDecision) -> void:
 	secretary_title.text = "Первые решения нового князя"
-	secretary_introduction.text = "Шаг %d из 3. Пройдите от похорон к помощи деревням, затем проверьте расходы." % (opening_step + 1)
+	secretary_introduction.text = "Дело %d из 3" % (opening_step + 1)
 	match opening_step:
 		0:
-			_add_secretary_text("Семья уже простилась с отцом в храме. Марек спрашивает, кого позвать на публичные похороны.")
+			_add_secretary_text("Марек ждёт у двери. «У храма уже собираются люди. Спрашивают, по какой улице понесут вашего отца. Можно дать всему Ардену проститься с ним. Если хотите провести службу тише, скажите сейчас, пока я не послал глашатая».")
 			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
-			_add_secretary_text("Старосты говорят, что в некоторых деревнях осталось зерна на две недели. По книге прежний обоз проехал во вторник. Отец говорил, что доски с моста сняли в понедельник. Отправлять ли новый обоз, пока Марек разбирается со старым?")
+			_add_secretary_text("Лада дождалась вас со старостами. «Думаю, в двух деревнях хлеба недели на две. Они ждали наш обоз ещё зимой. По книге он проехал во вторник, а отец говорил, что настил сняли в понедельник. Марек может искать обоз. Только что мне сказать старостам про хлеб?»")
 			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
 		2:
 			_add_secretary_text(_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
 			_add_secretary_text(_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
-			_add_secretary_text("Нужно %d монет и %d мер зерна. Зерно берётся из княжеского амбара. Выберите, откуда оплатить расходы." % [decision.required_gold(), decision.required_grain()])
+			_add_secretary_text("Марек подвёл счёт по обоим распоряжениям. Всего %d монет и %d мер зерна. Зерно возьмут из княжеского амбара. Осталось решить, кто платит монетами." % [decision.required_gold(), decision.required_grain()])
 			for source: String in ["state", "family"]:
 				var button := Button.new()
 				button.text = "Государственная казна" if source == "state" else "Личные средства семьи"
@@ -894,7 +894,7 @@ func _add_opening_followup() -> void:
 	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	secretary_case_body.add_child(heading)
 	var speech := Label.new()
-	speech.text = followup.spoken_text
+	speech.text = followup.contextual_spoken_text(state)
 	speech.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	secretary_case_body.add_child(speech)
 	for response_id: String in followup.response_ids:
@@ -2525,9 +2525,10 @@ func _refresh_ui(message: String) -> void:
 			open_cases += 1
 		if not COUNCIL_VERDICT.terms(state).is_empty():
 			open_cases += 1
-		open_cases += state.story_timeline.unread_reports().size()
 		if state.campaign_outcome.generated:
 			cases_button.text = "Эпилог"
+		elif open_cases == 0:
+			cases_button.text = "Дела секретаря"
 		else:
 			cases_button.text = "Дела секретаря · %d" % open_cases
 

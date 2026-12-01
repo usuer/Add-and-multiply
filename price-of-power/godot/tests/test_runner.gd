@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_act_two_characters_remember_causal_choices()
 	_test_aglaia_talk_follows_the_forged_order()
 	_test_middle_act_connects_clues_family_and_fathers_legacy()
+	_test_chapter_tracks_what_the_prince_can_know()
 	_test_every_story_choice_has_working_outcome()
 	_test_story_history_preserves_choices_and_results()
 	_test_neglected_events_and_border_branch()
@@ -76,7 +77,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 65 checks")
+		print("PASS Godot foundation: 66 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -334,20 +335,74 @@ func _test_middle_act_connects_clues_family_and_fathers_legacy() -> void:
 	while state.calendar.cycle < 15:
 		state.advance_period()
 	var offer := state.story_timeline.contextual_definition(state, "vardan_offer")
-	_expect(str(offer.get("summary", "")).contains("Савва готов опровергнуть"), "Защищённый Савва должен стать живым свидетелем в сцене с Варданом")
+	_expect(str(offer.get("summary", "")).contains("Я могу рассказать, когда и у кого была печать") and str(offer.get("summary", "")).contains("если он ещё жив"), "Защищённый Савва должен предложить свои показания, не зная судьбы брата")
 	_expect(state.story_timeline.choose(state, "vardan_offer", "refuse"), "Игрок должен иметь возможность отказаться легализовать власть Вардана")
 	state.advance_period()
 	_expect(state.calendar.cycle == 16 and state.story_timeline.choose(state, "divided_command", "joint"), "Перед кризисом игрок должен сам определить цепь командования")
 	while state.calendar.cycle < 17:
 		state.advance_period()
 	var crisis := state.story_timeline.contextual_definition(state, "night_of_second_seal")
-	_expect(str(crisis.get("summary", "")).contains("не случайный налёт") and str(crisis.get("summary", "")).contains("двумя подписями"), "Финальный кризис должен объяснять цель нападения и учитывать выбранную цепь командования")
+	_expect(str(crisis.get("summary", "")).contains("Подпись Радомира есть. Моей нет") and str(crisis.get("summary", "")).contains("склад"), "Финальный кризис должен связать ложные распоряжения со складами и выбранной цепью командования")
 	_expect(state.story_timeline.choose(state, "night_of_second_seal", "capital"), "В финальном кризисе должно быть можно разделить командование с Радомиром")
 	_expect(str(state.facts.get("second_seal_crisis", "")) == "capital_held", "Финальный выбор должен сохранять конкретный исход для эпилога")
 	_expect((state.characters["radomir"] as CharacterState).trust == 32, "Доверие Радомира должно учитывать и допуск к книге отца, и самостоятельное командование границей")
 	state.advance_period()
 	_expect(state.calendar.cycle == 18 and state.story_timeline.choose(state, "new_rule", "law"), "Последний ход должен решать устройство власти после победы, а не обрываться сразу после боя")
 	_expect(str(state.facts.get("new_rule", "")) == "public_law", "Финальное политическое решение должно попасть в эпилог")
+
+func _test_chapter_tracks_what_the_prince_can_know() -> void:
+	var state := WorldState.new()
+	var opening := state.opening_decision
+	_expect(opening.choose_funeral("modest") and opening.choose_grain("partial") and opening.choose_funding("state") and opening.resolve(state),
+		"Новая кампания должна начинаться с решений о похоронах и новой помощи")
+	_expect(state.opening_followup.contextual_spoken_text(state).contains("В зимней книге") and state.opening_followup.choose(state, "investigate"),
+		"Лада должна отличать новый обоз от пропавшего зимнего")
+	_expect(not state.conversations.choose(state, "envoy", "envoy_written_first").is_empty(), "С Илвой можно заранее выбрать формат будущих переговоров")
+	_expect(not str(SEAL_CASE_FILE.entries(state)).contains("Вардан"), "В деле нельзя называть Вардана до показаний")
+	var steps: Array[Dictionary] = [
+		{"cycle": 2, "choices": {"granary_roof": "inspect"}},
+		{"cycle": 3, "choices": {"dead_prince_order": "quiet"}},
+		{"cycle": 4, "choices": {"east_gate_witness": "seal", "smiths_dispute": "mediate"}},
+		{"cycle": 5, "choices": {"aglaia_letter": "question"}},
+		{"cycle": 6, "choices": {"border_courier": "envoy"}},
+		{"cycle": 7, "choices": {"market_speech": "listen"}},
+		{"cycle": 8, "choices": {"border_consequence": "reopen_talks"}},
+		{"cycle": 9, "choices": {"savva_at_chapel": "safe_passage"}},
+		{"cycle": 10, "choices": {"grain_restitution": "court", "fever_outbreak": "clinics"}},
+		{"cycle": 11, "choices": {"family_warning": "double_guard", "fever_recovery": "well_watch", "northern_terms": "joint_ledger"}},
+		{"cycle": 12, "choices": {"tikhon_pump": "field_test", "grain_debt_hearing": "creditor"}},
+		{"cycle": 13, "choices": {"rural_repair": "winter_credit", "fathers_ledger": "inner_circle"}},
+		{"cycle": 14, "choices": {"aglaia_invitation": "decline", "pump_charter": "open_plans"}},
+		{"cycle": 15, "choices": {"vardan_offer": "counterfeit"}},
+		{"cycle": 16, "choices": {"divided_command": "joint"}},
+		{"cycle": 17, "choices": {"night_of_second_seal": "expose"}},
+		{"cycle": 18, "choices": {"new_rule": "law", "north_gate_relief": "families"}}
+	]
+	for step: Dictionary in steps:
+		while state.calendar.cycle < int(step["cycle"]):
+			_expect(state.advance_period(), "Кампания должна продвигаться по календарю")
+		if state.calendar.cycle == 9:
+			state = WorldState.from_data(state.to_data())
+			var arrest := WorldState.from_data(state.to_data())
+			_expect(arrest.story_timeline.choose(arrest, "savva_at_chapel", "arrest"), "Савву можно взять под стражу")
+			arrest.advance_period()
+			_expect(not bool(arrest.facts.get("second_seal_order_proof", false)) and "grain_restitution" not in arrest.story_timeline.available_events(10),
+				"Без сумки и копии реестра задержание не должно подменять доказательства и открывать склад")
+		if state.calendar.cycle == 12:
+			_expect(state.facts.get("grain_restitution_result") == "registered", "Суд принимает мешки до рассмотрения долга")
+		var choices: Dictionary = step["choices"]
+		for event_id: String in choices:
+			_expect(state.story_timeline.choose(state, event_id, choices[event_id]), "В этом порядке должно открываться дело %s" % event_id)
+	_expect(bool(state.facts.get("second_seal_order_proof", false)) and state.facts.get("second_seal_custody") == "judges",
+		"После показаний и обмена у судей должны быть подтверждение подлога и печать")
+	var hearing := COUNCIL_VERDICT.terms(state)
+	var context := str(hearing.get("context", ""))
+	_expect(context.contains("Кто послал гонца, мы ещё не знаем") and context.contains("подтверждает прежние выплаты"),
+		"В финале подтвердить подлог, не выдавая книгу платежей за доказательство личной вины")
+	_expect(not COUNCIL_VERDICT.choose(state, "handle_vardan").is_empty(), "Судьи должны принять решение до эпилога")
+	state.advance_period()
+	_expect(state.campaign_outcome.generated and state.facts.has("autumn_grain_delivery") and state.facts.get("north_gate_followup") == "cargo_cleared",
+		"Эпилог должен учесть и осеннее обещание деревням, и ранее заключённый договор о досмотре")
 
 func _test_every_story_choice_has_working_outcome() -> void:
 	for event_id: String in StoryTimeline.DEFINITIONS:
