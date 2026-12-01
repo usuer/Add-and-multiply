@@ -11,6 +11,7 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 
@@ -40,9 +41,6 @@ var secretary_scroll: ScrollContainer
 var secretary_title: Label
 var secretary_close_button: Button
 var secretary_introduction: Label
-var funeral_choice_label: Label
-var grain_choice_label: Label
-var funding_choice_label: Label
 var resolve_opening_button: Button
 var cases_button: Button
 var advance_button: Button
@@ -72,6 +70,10 @@ var selected_location_id: String = ""
 var management_from_location: bool = false
 var selected_story_record: Dictionary = {}
 var secretary_page: String = "agenda"
+var closing_case: Dictionary = {}
+var closing_case_return: String = "finish_review"
+var opening_step: int = 0
+var agenda_section: String = ""
 var dossier_return_page: String = "agenda"
 var battle_view: Control
 var interface_root: VBoxContainer
@@ -695,6 +697,7 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 	secretary_scroll = ScrollContainer.new()
 	secretary_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	secretary_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	secretary_scroll.follow_focus = true
 	root.add_child(secretary_scroll)
 	secretary_case_body = VBoxContainer.new()
 	secretary_case_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -719,6 +722,9 @@ func _open_secretary() -> void:
 	secretary_close_button.grab_focus()
 	modal_shade.visible = true
 	selected_story_record.clear()
+	agenda_section = ""
+	var decision := state.opening_decision
+	opening_step = 0 if decision.funeral_plan.is_empty() else (1 if decision.grain_response.is_empty() else 2)
 	secretary_page = "epilogue" if state.campaign_outcome.generated else "agenda"
 	dossier_return_page = "agenda"
 	_reveal_panel(secretary_panel)
@@ -747,95 +753,107 @@ func _refresh_secretary_case() -> void:
 		"obligations":
 			_add_chapter_obligations()
 			return
+		"finish_review":
+			_add_chapter_review()
+			return
+		"closing_case":
+			_add_closing_case()
+			return
 		"hearing":
 			_add_council_hearing()
 			return
 	_add_selected_story_result()
 	if state.campaign_outcome.generated:
 		_add_secretary_page_link("Читать итог первой главы", "epilogue")
-	_add_council_hearing_link()
-	_add_unread_reports()
 	var decision := state.opening_decision
 	if decision.status == OpeningDecision.Status.RESOLVED:
 		var available_count := state.story_timeline.available_events(state.calendar.cycle).size()
 		secretary_title.text = "Дела княжеской канцелярии"
-		secretary_introduction.text = "Новых дел: %d · последствия принятых решений появляются здесь по мере поступления донесений." % available_count
+		secretary_introduction.text = "Новых дел: %d. Первым показано ближайшее; остальные можно открыть ниже." % available_count if available_count > 0 else "На этот период новых распоряжений нет."
 		if state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]:
 			var battle_route := Button.new()
 			battle_route.text = "К полю боя"
 			battle_route.custom_minimum_size.y = 44
 			battle_route.pressed.connect(_open_active_battle)
 			secretary_case_body.add_child(battle_route)
-		if not state.campaign_outcome.generated and state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
-			_add_opening_followup()
-		_add_family_debt()
-		_add_family_letter()
+		if not state.campaign_outcome.generated:
+			_add_available_story_events()
+			_add_council_hearing_link()
+			var followup_available := state.opening_followup.status == OpeningFollowup.Status.AVAILABLE
+			var first_conversation := followup_available and state.calendar.cycle == 1
+			if first_conversation:
+				secretary_introduction.text = "Распоряжения подписаны. Перед следующим периодом можно выслушать, как их приняли дома."
+				_add_opening_followup()
+			if (followup_available and not first_conversation) or not state.opening_followup.family_debt_terms(state).is_empty() or not FAMILY_CORRESPONDENCE.terms(state).is_empty():
+				_add_agenda_toggle("family", "Семейные дела")
+				if agenda_section == "family":
+					if not first_conversation:
+						_add_opening_followup()
+					_add_family_debt()
+					_add_family_letter()
+			var contacts: Array[Dictionary] = state.conversations.pending_story_topics(state)
+			var event_id := str(selected_story_record.get("event_id", ""))
+			contacts = contacts.filter(func(contact: Dictionary) -> bool: return not _topic_follows_event(contact, event_id))
+			if not contacts.is_empty():
+				_add_agenda_toggle("contacts", "Разговоры · %d" % contacts.size())
+				if agenda_section == "contacts":
+					_add_pending_story_topics(contacts)
+		var unread := state.story_timeline.unread_reports().size()
+		if unread > 0:
+			_add_agenda_toggle("reports", "Новые донесения · %d" % unread)
+			if agenda_section == "reports":
+				_add_unread_reports()
 		if not SEAL_CASE_FILE.entries(state).is_empty():
 			var file := Button.new()
 			file.text = "Материалы дела о печати"
 			file.pressed.connect(_set_seal_dossier.bind(true))
 			secretary_case_body.add_child(file)
-		_add_pending_story_topics()
-		_add_available_story_events()
-		_add_story_history()
-		_add_read_reports()
+		_add_agenda_toggle("history", "Летопись и прочитанные донесения")
+		if agenda_section == "history":
+			_add_story_history()
+			_add_read_reports()
 		resolve_opening_button.visible = false
 		return
+	_add_opening_visit(decision)
+
+func _add_opening_visit(decision: OpeningDecision) -> void:
 	secretary_title.text = "Первые решения нового князя"
-	secretary_introduction.text = "Определите церемонию, помощь области и источник средств. Точные последствия заранее неизвестны."
-
-	var funeral_context := Label.new()
-	funeral_context.text = "Ночью близкие простились с отцом. Марек ждёт вашего распоряжения о самих похоронах: кого позвать и сколько людей готовить к церемонии."
-	funeral_context.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	funeral_context.modulate = Color("c7d0c3")
-	secretary_case_body.add_child(funeral_context)
-	_add_choice_section("1 · Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
-	funeral_choice_label = Label.new()
-	funeral_choice_label.text = _chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan)
-	secretary_case_body.add_child(funeral_choice_label)
-	var grain_context := Label.new()
-	grain_context.text = (
-		"Старосты Долинной области просят зерно. В нескольких деревнях запасов осталось на две недели.\n\n" +
-		"По книге прошлый обоз проехал в область во вторник. Отец говорил, что с моста на той дороге сняли доски ещё в понедельник. " +
-		"Куда ушло прежнее зерно, пока неясно. Сейчас нужно решить, отправлять ли новую помощь, пока идёт проверка."
-	)
-	grain_context.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	grain_context.modulate = Color("c7d0c3")
-	secretary_case_body.add_child(grain_context)
-	_add_choice_section("2 · Что ответить Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
-	grain_choice_label = Label.new()
-	grain_choice_label.text = _chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response)
-	secretary_case_body.add_child(grain_choice_label)
-
-	var funding_heading := Label.new()
-	funding_heading.text = "3 · Кто оплатит денежные расходы"
-	funding_heading.add_theme_font_size_override("font_size", 18)
-	secretary_case_body.add_child(funding_heading)
-	var funding_explanation := Label.new()
-	funding_explanation.text = "Выбранный источник оплатит похороны, а также покупку зерна или перевозку обоза, если они предусмотрены решением. Само зерно для обоза берётся из государственных амбаров."
-	funding_explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	funding_explanation.modulate = Color("b9c2b3")
-	secretary_case_body.add_child(funding_explanation)
-	var funding_row := VBoxContainer.new()
-	funding_row.add_theme_constant_override("separation", 6)
-	secretary_case_body.add_child(funding_row)
-	for source: String in ["state", "family"]:
-		var button := Button.new()
-		button.text = "Государственная казна" if source == "state" else "Личные средства семьи"
-		button.custom_minimum_size = Vector2(0, 44)
-		button.disabled = decision.funding_source == source
-		button.pressed.connect(_choose_funding.bind(source))
-		funding_row.add_child(button)
-	funding_choice_label = Label.new()
-	funding_choice_label.text = "Выбрано: %s" % ("государственная казна" if decision.funding_source == "state" else "личные средства семьи")
-	secretary_case_body.add_child(funding_choice_label)
-	var warning := Label.new()
-	warning.text = "Секретарь проверит наличие средств перед подписью. Будущая реакция людей и скрытые последствия заранее не показываются."
-	warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	warning.modulate = Color("aebbad")
-	secretary_case_body.add_child(warning)
-	resolve_opening_button.visible = true
+	secretary_introduction.text = "Шаг %d из 3. Пройдите от похорон к помощи деревням, затем проверьте расходы." % (opening_step + 1)
+	match opening_step:
+		0:
+			_add_secretary_text("Семья уже простилась с отцом в храме. Марек спрашивает, кого позвать на публичные похороны.")
+			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
+		1:
+			_add_secretary_text("Старосты говорят, что в некоторых деревнях осталось зерна на две недели. По книге прежний обоз проехал во вторник. Отец говорил, что доски с моста сняли в понедельник. Отправлять ли новый обоз, пока Марек разбирается со старым?")
+			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
+		2:
+			_add_secretary_text(_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
+			_add_secretary_text(_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
+			_add_secretary_text("Нужно %d монет и %d мер зерна. Зерно берётся из княжеского амбара. Выберите, откуда оплатить расходы." % [decision.required_gold(), decision.required_grain()])
+			for source: String in ["state", "family"]:
+				var button := Button.new()
+				button.text = "Государственная казна" if source == "state" else "Личные средства семьи"
+				button.custom_minimum_size.y = 44
+				button.disabled = decision.funding_source == source
+				button.pressed.connect(_choose_funding.bind(source))
+				secretary_case_body.add_child(button)
+			if not decision.can_resolve(state):
+				_add_secretary_text("Проверьте выбранный источник средств и остаток зерна.")
+	if opening_step > 0:
+		_add_secretary_button("← Назад к предыдущему шагу", _set_opening_step.bind(opening_step - 1))
+	if opening_step < 2:
+		var selected := decision.funeral_plan if opening_step == 0 else decision.grain_response
+		if not selected.is_empty():
+			_add_secretary_button("Продолжить с выбранным решением →", _set_opening_step.bind(opening_step + 1))
+	resolve_opening_button.visible = opening_step == 2
 	resolve_opening_button.disabled = not decision.can_resolve(state)
+
+func _set_opening_step(step: int) -> void:
+	opening_step = step
+	secretary_close_button.grab_focus()
+	_refresh_secretary_case()
+	secretary_scroll.set_deferred("scroll_vertical", 0)
+
 
 func _add_unread_reports() -> void:
 	var reports := state.story_timeline.unread_reports()
@@ -897,58 +915,83 @@ func _add_available_story_events() -> void:
 	var divider := HSeparator.new()
 	secretary_case_body.add_child(divider)
 	var agenda_heading := Label.new()
-	agenda_heading.text = "НОВЫЕ ДЕЛА · %d" % available.size()
+	agenda_heading.text = "Ближайшее дело"
 	agenda_heading.modulate = Color("d9bd72")
 	secretary_case_body.add_child(agenda_heading)
-	for event_id: String in available:
-		var event := state.story_timeline.contextual_definition(state, event_id)
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", _card_style())
-		secretary_case_body.add_child(card)
-		var card_margin := MarginContainer.new()
-		card_margin.add_theme_constant_override("margin_left", 16)
-		card_margin.add_theme_constant_override("margin_top", 12)
-		card_margin.add_theme_constant_override("margin_right", 16)
-		card_margin.add_theme_constant_override("margin_bottom", 14)
-		card.add_child(card_margin)
-		var card_content := VBoxContainer.new()
-		card_content.add_theme_constant_override("separation", 8)
-		card_margin.add_child(card_content)
-		var event_title := Label.new()
-		event_title.text = "%s · %s" % [event["title"], event["location"]]
-		event_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		event_title.add_theme_font_size_override("font_size", 20)
-		card_content.add_child(event_title)
-		var summary := Label.new()
-		summary.text = event["summary"]
-		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		summary.modulate = Color("c7d0c3")
-		card_content.add_child(summary)
-		var last_cycle := state.story_timeline.deadline_cycle(event_id)
-		if state.calendar.cycle >= last_cycle:
-			var deadline := Label.new()
-			deadline.text = "Последний период для ответа"
-			deadline.modulate = Color("e0a96b")
-			card_content.add_child(deadline)
-		for choice_id: String in event["choices"]:
-			var choice := Button.new()
-			choice.text = str(event["choices"][choice_id])
-			var cost := state.story_timeline.choice_gold_cost(event_id, choice_id)
-			if cost > 0:
-				choice.text += " · %d монет" % cost
-				if state.state_treasury < cost:
-					choice.tooltip_text = "В казне не хватает денег на это распоряжение."
-			var grain_cost := state.story_timeline.choice_grain_cost(event_id, choice_id)
-			if grain_cost > 0:
-				choice.text += " · %d меры зерна" % grain_cost
-				if int(state.resources.get("grain", 0)) < grain_cost:
-					choice.tooltip_text = "В княжеском амбаре не хватает зерна."
-			choice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choice.custom_minimum_size = Vector2(0, 40)
-			choice.disabled = not state.story_timeline.can_choose(state, event_id, choice_id)
-			choice.pressed.connect(_choose_story_event.bind(event_id, choice_id))
-			card_content.add_child(choice)
+	available.sort_custom(func(a: String, b: String) -> bool:
+		var left := state.story_timeline.deadline_cycle(a)
+		var right := state.story_timeline.deadline_cycle(b)
+		return left < right if left != right else state.story_timeline.opening_cycle(a) < state.story_timeline.opening_cycle(b))
+	_add_story_event_card(available[0])
+	if available.size() == 1:
+		return
+	_add_agenda_toggle("other", "Другие дела · %d" % (available.size() - 1))
+	if agenda_section == "other":
+		for event_id: String in available.slice(1):
+			var event := state.story_timeline.contextual_definition(state, event_id)
+			var entry := {"kind": "event", "title": event["title"], "target": event_id}
+			_add_secretary_button(str(entry["title"]), _open_closing_case.bind(entry, "agenda"))
+
+func _add_agenda_toggle(section: String, caption: String) -> void:
+	var button := _add_secretary_button(("▾  " if agenda_section == section else "▸  ") + caption, _toggle_agenda_section.bind(section))
+	button.name = "Agenda_" + section
+
+func _toggle_agenda_section(section: String) -> void:
+	agenda_section = "" if agenda_section == section else section
+	_refresh_secretary_case()
+	var button := secretary_case_body.get_node_or_null("Agenda_" + section) as Button
+	if button != null:
+		button.grab_focus()
+
+func _add_story_event_card(event_id: String) -> void:
+	var event := state.story_timeline.contextual_definition(state, event_id)
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _card_style())
+	secretary_case_body.add_child(card)
+	var card_margin := MarginContainer.new()
+	card_margin.add_theme_constant_override("margin_left", 16)
+	card_margin.add_theme_constant_override("margin_top", 12)
+	card_margin.add_theme_constant_override("margin_right", 16)
+	card_margin.add_theme_constant_override("margin_bottom", 14)
+	card.add_child(card_margin)
+	var card_content := VBoxContainer.new()
+	card_content.add_theme_constant_override("separation", 8)
+	card_margin.add_child(card_content)
+	var event_title := Label.new()
+	event_title.text = "%s · %s" % [event["title"], event["location"]]
+	event_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	event_title.add_theme_font_size_override("font_size", 20)
+	card_content.add_child(event_title)
+	var summary := Label.new()
+	summary.text = event["summary"]
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.modulate = Color("c7d0c3")
+	card_content.add_child(summary)
+	var last_cycle := state.story_timeline.deadline_cycle(event_id)
+	if state.calendar.cycle >= last_cycle:
+		var deadline := Label.new()
+		deadline.text = "Последний период для ответа"
+		deadline.modulate = Color("e0a96b")
+		card_content.add_child(deadline)
+	for choice_id: String in event["choices"]:
+		var choice := Button.new()
+		choice.text = str(event["choices"][choice_id])
+		var cost := state.story_timeline.choice_gold_cost(event_id, choice_id)
+		if cost > 0:
+			choice.text += " · %d монет" % cost
+			if state.state_treasury < cost:
+				choice.tooltip_text = "В казне не хватает денег на это распоряжение."
+		var grain_cost := state.story_timeline.choice_grain_cost(event_id, choice_id)
+		if grain_cost > 0:
+			choice.text += " · %d меры зерна" % grain_cost
+			if int(state.resources.get("grain", 0)) < grain_cost:
+				choice.tooltip_text = "В княжеском амбаре не хватает зерна."
+		choice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		choice.custom_minimum_size = Vector2(0, 40)
+		choice.disabled = not state.story_timeline.can_choose(state, event_id, choice_id)
+		choice.pressed.connect(_choose_story_event.bind(event_id, choice_id))
+		card_content.add_child(choice)
 
 func _add_story_history() -> void:
 	var history := state.story_timeline.resolved_history(6)
@@ -1024,25 +1067,25 @@ func _add_selected_story_result() -> void:
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	secretary_case_body.add_child(result)
 
-func _add_pending_story_topics() -> void:
-	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
-	if topics.is_empty():
-		return
-	var heading := Label.new()
-	heading.text = "С кем можно поговорить"
-	heading.modulate = Color("d9bd72")
-	secretary_case_body.add_child(heading)
+	var event_id := str(selected_story_record.get("event_id", ""))
+	if not event_id.is_empty():
+		for topic: Dictionary in state.conversations.pending_story_topics(state):
+			if _topic_follows_event(topic, event_id):
+				_add_story_contact_button(topic)
+
+func _topic_follows_event(topic: Dictionary, event_id: String) -> bool:
+	var option := str(topic.get("option_id", ""))
+	return not event_id.is_empty() and not option.is_empty() and state.conversations.option(str(topic["person_id"]), option).get("requires_event") == event_id
+
+func _add_pending_story_topics(topics: Array[Dictionary]) -> void:
 	for topic: Dictionary in topics:
-		var visit := Button.new()
-		visit.text = str(topic["label"])
-		visit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		visit.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		visit.custom_minimum_size = Vector2(0, 40)
-		var requested_topic := str(topic.get("option_id", ""))
-		if requested_topic.is_empty():
-			requested_topic = str(topic.get("city_case", ""))
-		visit.pressed.connect(_visit_story_contact.bind(str(topic["location_id"]), str(topic["person_id"]), requested_topic))
-		secretary_case_body.add_child(visit)
+		_add_story_contact_button(topic)
+
+func _add_story_contact_button(topic: Dictionary) -> void:
+	var requested := str(topic.get("option_id", ""))
+	if requested.is_empty():
+		requested = str(topic["case_id"])
+	_add_secretary_button(str(topic["label"]), _visit_story_contact.bind(str(topic["location_id"]), str(topic["person_id"]), requested))
 
 func _add_family_debt() -> void:
 	var terms := state.opening_followup.family_debt_terms(state)
@@ -1131,7 +1174,10 @@ func _add_council_hearing() -> void:
 	secretary_title.text = str(terms.get("title", "Дело о подложных приказах"))
 	secretary_introduction.text = "Марек записывает, что вы поручили сделать с делом." if verdict.is_empty() else "Распоряжение внесено в летопись."
 	resolve_opening_button.visible = false
-	_add_secretary_page_link("← К делам канцелярии", "agenda")
+	if secretary_page == "closing_case":
+		_add_secretary_page_link("← К последним решениям", "finish_review")
+	else:
+		_add_secretary_page_link("← К делам канцелярии", "agenda")
 	if not verdict.is_empty():
 		_add_secretary_text(str(verdict["title"]), Color("d9bd72"))
 		_add_secretary_text(str(verdict["outcome"]))
@@ -1160,19 +1206,29 @@ func _add_secretary_text(text: String, color: Color = Color.WHITE) -> void:
 	label.modulate = color
 	secretary_case_body.add_child(label)
 
+func _add_secretary_button(caption: String, callback: Callable) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.custom_minimum_size.y = 44
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.pressed.connect(callback)
+	secretary_case_body.add_child(button)
+	return button
+
 func _choose_council_verdict(choice_id: String) -> void:
 	var outcome := COUNCIL_VERDICT.choose(state, choice_id)
 	if not outcome.is_empty():
 		_play_ui_sound("decision")
 		_refresh_ui(outcome)
-		_set_secretary_page("hearing")
+		_set_secretary_page(secretary_page)
 
 func _add_seal_dossier() -> void:
 	secretary_title.text = "Дело о второй печати"
 	secretary_introduction.text = "Собранные сведения и то, что по ним пока нельзя установить."
 	resolve_opening_button.visible = false
 	var back := Button.new()
-	back.text = "← К распоряжению о деле" if dossier_return_page == "hearing" else "← К делам канцелярии"
+	back.text = "← К распоряжению о деле" if dossier_return_page in ["hearing", "closing_case"] else "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
 	back.grab_focus()
@@ -1209,7 +1265,7 @@ func _choose_story_event(event_id: String, choice_id: String) -> void:
 		_play_ui_sound("decision")
 		var outcome := state.story_timeline.outcome(event_id)
 		_refresh_ui(outcome)
-		_show_story_record({"title": state.story_timeline.definition(event_id)["title"], "outcome": outcome})
+		_show_story_record({"title": state.story_timeline.definition(event_id)["title"], "outcome": outcome, "event_id": event_id})
 
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
@@ -1247,6 +1303,49 @@ func _add_chapter_obligations() -> void:
 		_add_secretary_text(str(entry["title"]), Color("d9bd72"))
 		_add_secretary_text(str(entry["text"]))
 
+func _add_chapter_review() -> void:
+	var entries := CHAPTER_REVIEW.entries(state)
+	secretary_title.text = "Последние решения главы"
+	secretary_introduction.text = "Выберите дело, чтобы открыть его. После завершения главы решения закроются."
+	resolve_opening_button.visible = false
+	var finish := Button.new()
+	finish.text = "Завершить главу" if entries.is_empty() else "Завершить главу без этих решений"
+	finish.custom_minimum_size.y = 44
+	finish.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	finish.pressed.connect(_on_advance_period.bind(true))
+	secretary_case_body.add_child(finish)
+	for entry: Dictionary in entries:
+		_add_secretary_button(str(entry["title"]), _open_closing_case.bind(entry))
+
+func _open_closing_case(entry: Dictionary, return_page: String = "finish_review") -> void:
+	if entry["kind"] == "contact":
+		_visit_story_contact(str(entry["target"]), str(entry["person_id"]), str(entry["topic"]))
+		return
+	closing_case = entry
+	closing_case_return = return_page
+	selected_story_record.clear()
+	_set_secretary_page("closing_case")
+
+func _add_closing_case() -> void:
+	if closing_case["kind"] == "hearing":
+		_add_council_hearing()
+		return
+	secretary_title.text = "Последние решения главы"
+	if closing_case_return == "agenda":
+		secretary_title.text = str(closing_case["title"])
+	secretary_introduction.text = ""
+	resolve_opening_button.visible = false
+	_add_secretary_page_link("← К делам канцелярии" if closing_case_return == "agenda" else "← К последним решениям", closing_case_return)
+	_add_selected_story_result()
+	match str(closing_case["kind"]):
+		"event":
+			var event_id := str(closing_case["target"])
+			if event_id in state.story_timeline.available_events(state.calendar.cycle):
+				_add_story_event_card(event_id)
+		"family_debt": _add_family_debt()
+		"family_letter": _add_family_letter()
+		"opening_followup": _add_opening_followup()
+
 func _add_choice_section(title: String, choices: Dictionary, selected_id: String, callback: Callable) -> void:
 	var heading := Label.new()
 	heading.text = title
@@ -1272,12 +1371,12 @@ func _chosen_title(choices: Dictionary, selected_id: String) -> String:
 	return "Выбрано: %s" % choices[selected_id]["title"]
 
 func _choose_funeral(plan_id: String) -> void:
-	state.opening_decision.choose_funeral(plan_id)
-	_refresh_secretary_case()
+	if state.opening_decision.choose_funeral(plan_id):
+		_set_opening_step(1)
 
 func _choose_grain(response_id: String) -> void:
-	state.opening_decision.choose_grain(response_id)
-	_refresh_secretary_case()
+	if state.opening_decision.choose_grain(response_id):
+		_set_opening_step(2)
 
 func _choose_funding(source: String) -> void:
 	state.opening_decision.choose_funding(source)
@@ -1409,7 +1508,7 @@ func _open_character_dialogue(person_id: String, requested_topic: String = "") -
 	var case_data := _find_dialogue_case(cases, requested_topic)
 	if case_data.is_empty() and not cases.is_empty():
 		case_data = cases[0]
-	_show_character_dialogue(person_id, case_data, "", cases)
+	_show_character_dialogue(person_id, case_data, "", cases, state.conversations.begin_visit(person_id, state))
 	_play_ui_sound("click")
 
 func _choose_character_dialogue(person_id: String, option_id: String) -> void:
@@ -1438,7 +1537,7 @@ func _find_dialogue_case(cases: Array[Dictionary], topic: String) -> Dictionary:
 				return case_data
 	return {}
 
-func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary]) -> void:
+func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "") -> void:
 	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() else {}
 	var other_cases: Array[Dictionary] = []
 	for entry: Dictionary in cases:
@@ -1446,6 +1545,7 @@ func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: 
 			other_cases.append(entry)
 	var view := {
 		"case": case_data,
+		"introduction": introduction,
 		"questions": state.conversations.question_options(person_id, state),
 		"receipt": receipt,
 		"answer": answer,
@@ -2265,13 +2365,19 @@ func _close_building_panel() -> void:
 	illustrated_map.reset_overview()
 	camera_rig.overview()
 
-func _on_advance_period() -> void:
+func _on_advance_period(finish_confirmed: bool = false) -> void:
 	if period_report_panel.visible or pause_overlay.visible or intro_overlay.visible:
 		return
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED and state.can_govern():
 		_open_secretary()
 		secretary_introduction.text = "Перед первым переходом скрепите печатью решения о похоронах и помощи области."
 		return
+	if not finish_confirmed and not CHAPTER_REVIEW.entries(state).is_empty():
+		_open_secretary()
+		_set_secretary_page("finish_review")
+		return
+	if finish_confirmed:
+		_close_secretary()
 	var advanced := state.advance_period()
 	var save_error := OK
 	if advanced:

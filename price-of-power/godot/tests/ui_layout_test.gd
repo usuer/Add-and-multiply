@@ -65,6 +65,9 @@ func _run() -> void:
 	_click(spouse.get_global_rect().get_center())
 	await process_frame
 	_check_character_dialogue(app)
+	var introduction := location.get("dialogue_introduction") as Label
+	if not introduction.visible or not introduction.text.contains("Прикрой дверь") or introduction.get_index() >= (location.get("dialogue_prompt") as Label).get_index():
+		failures.append("Сначала должна звучать личная реплика, затем открываться суть дела")
 	var choices := location.get("dialogue_options") as Control
 	var reply := _find_button(choices, "Рассказать, чего")
 	if reply == null:
@@ -81,6 +84,8 @@ func _run() -> void:
 		failures.append("Нажатие по затемнённой области должно закрывать разговор")
 	_click(spouse.get_global_rect().get_center())
 	await process_frame
+	if introduction.visible:
+		failures.append("При повторной встрече знакомство не должно повторяться")
 	if location.get("dialogue_case_heading").text != "Решение принято" or not location.get("dialogue_response").text.contains("Всеволод"):
 		failures.append("Повторная встреча должна напомнить предыдущий ответ")
 	_click(Vector2(8, 8))
@@ -114,10 +119,8 @@ func _run() -> void:
 	_click(advance.get_global_rect().get_center())
 	if state.calendar.cycle != 1 or not app.get("secretary_panel").visible:
 		failures.append("До подписания первого решения переход должен открывать дело без смены даты")
+	await _check_opening_sequence(app)
 	app.call("_close_secretary")
-	state.opening_decision.choose_funeral("solemn")
-	state.opening_decision.choose_grain("partial")
-	state.opening_decision.choose_funding("state")
 	await _check_formal_burial(app, state)
 	_click(advance.get_global_rect().get_center())
 	await process_frame
@@ -132,6 +135,7 @@ func _run() -> void:
 	await process_frame
 	_check_header(app, "после отправки плотников")
 	_check_secretary_summary(app, 0)
+	await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "▸  Летопись")
 	_check_story_history(app)
 	var story_body := app.get("secretary_case_body") as Control
 	var displayed_result := story_body.get_node_or_null("StoryResult") as Label
@@ -224,6 +228,20 @@ func _check_playable_prologue(app: Node) -> void:
 	if intro.visible:
 		failures.append("Последняя сцена должна выводить в город")
 		intro.call("skip")
+
+func _check_opening_sequence(app: Node) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	if _find_button(body, "Отправить восемь мер") != null or _find_button(body, "Личные средства семьи") != null:
+		failures.append("Сначала надо показывать только похороны")
+	await _click_secretary_choice(body, scroll, "Достойные княжеские похороны")
+	if _find_button(body, "Личные средства семьи") != null or _find_button(body, "Большое прощание") != null:
+		failures.append("Во втором шаге должны остаться только варианты помощи")
+	await _click_secretary_choice(body, scroll, "Отправить восемь мер")
+	await _click_secretary_choice(body, scroll, "← Назад к предыдущему шагу")
+	await _click_secretary_choice(body, scroll, "Продолжить с выбранным решением")
+	if _find_button(body, "Личные средства семьи") == null or not app.get("resolve_opening_button").visible:
+		failures.append("Последний шаг должен показать оплату и подпись")
 
 func _check_formal_burial(app: Node, state: WorldState) -> void:
 	app.call("_open_secretary")
@@ -545,6 +563,7 @@ func _check_family_letter_from_secretary(app: Node, original: WorldState) -> voi
 	await process_frame
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _click_secretary_choice(body, scroll, "▸  Семейные дела")
 	var choice := _find_button(body, "Спросить, что нужно семье")
 	if choice == null:
 		failures.append("Письмо из-за города должно появиться в открытых делах канцелярии")
@@ -580,6 +599,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	app.call("_open_secretary")
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _show_agenda_event(app, "grain_restitution", "Запечатать мешки у судей")
 	await _click_secretary_choice(body, scroll, "Запечатать мешки у судей")
 	var receipt := body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("опечатает мешки"):
@@ -605,6 +625,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	chapter.state_treasury = 0
 	app.call("_open_secretary")
 	await process_frame
+	await _show_agenda_event(app, "grain_debt_hearing", "Все шесть мер хозяину")
 	var paid_choice := _find_button(body, "Все шесть мер деревням")
 	if paid_choice == null or not paid_choice.disabled or not paid_choice.text.contains("4"):
 		failures.append("Платный вариант должен показывать цену и быть закрыт при пустой казне")
@@ -622,6 +643,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	chapter.state_treasury = 0
 	app.call("_open_secretary")
 	await process_frame
+	await _show_agenda_event(app, "rural_repair", "Дать дворам первое место")
 	var grain_choice := _find_button(body, "Выдать зерно сейчас")
 	if grain_choice == null or not grain_choice.disabled or not grain_choice.text.contains("3 меры"):
 		failures.append("Немедленная выдача должна показать цену и блокироваться без зерна")
@@ -656,6 +678,7 @@ func _check_riverside_recovery(app: Node, original: WorldState) -> void:
 	app.call("_open_secretary")
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _show_agenda_event(app, "fever_recovery", "Развезти зерно семьям")
 	await _click_secretary_choice(body, scroll, "Развезти зерно семьям")
 	if _find_button(body, "Открыть грузовой двор") != null:
 		failures.append("После распоряжения о квартале альтернативы должны исчезнуть")
@@ -689,6 +712,7 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 	app.call("_open_secretary")
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _show_agenda_event(app, "northern_terms", "Сверять обозы на переправе")
 	await _click_secretary_choice(body, scroll, "Сверять обозы на переправе")
 	var receipt := body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("Оба подписывают запись"):
@@ -699,6 +723,7 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 	chapter.story_timeline.choose(chapter, "night_of_second_seal", "capital")
 	chapter.advance_period()
 	app.call("_open_secretary")
+	await _show_agenda_event(app, "north_gate_relief", "Сначала впустить семьи")
 	await process_frame
 	var labels: Array[String] = []
 	_collect_label_text(body, labels)
@@ -708,6 +733,8 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 	receipt = body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("Лада отвела их") or _find_button(body, "Принять муку") != null:
 		failures.append("Решение у ворот должно показать итог и снять альтернативу")
+	app.call("_open_secretary")
+	await _click_secretary_choice(body, scroll, "▸  Разговоры")
 	await _click_secretary_choice(body, scroll, "Дарен просит решить, как проверить вторую очередь")
 	var location := app.get("location_scene") as Control
 	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Перевести часть рыночного дозора")
@@ -715,11 +742,13 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 		failures.append("Канцелярия должна вывести к разговору об усилении смены")
 	app.call("_close_location_scene")
 	app.call("_open_secretary")
+	await _show_agenda_event(app, "north_shelter", "Разместить семьи в домах")
 	await _click_secretary_choice(body, scroll, "Разместить семьи в домах")
 	if (chapter.story_timeline.resolved.get("north_shelter", {}) as Dictionary).get("choice") != "parish_hosts":
 		failures.append("После второй очереди должно работать распоряжение о ночлеге")
 	app.call("_close_secretary")
 	app.call("_on_advance_period")
+	await _finish_from_review(app)
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	labels.clear()
@@ -768,6 +797,13 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 		failures.append("Последняя кнопка перехода должна предупреждать, что закончится глава")
 	_click(finish.get_global_rect().get_center())
 	await process_frame
+	if chapter.calendar.cycle != 18 or title.text != "Последние решения главы":
+		failures.append("Кнопка завершения должна показать оставшиеся решения до перехода")
+	await _click_secretary_choice(body, scroll, "Обещание вернуть семейные деньги")
+	if _find_button(body, "← К последним решениям") == null:
+		failures.append("Из списка последних решений должна открываться выбранная карточка")
+	await _click_secretary_choice(body, scroll, "← К последним решениям")
+	await _finish_from_review(app)
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	var open_ending := report.get("secretary_button") as Button
@@ -787,12 +823,28 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 			failures.append("Из эпилога должен открываться список нерешённых обязательств")
 		await _click_secretary_choice(body, scroll, "← К итогу главы")
 		await _click_secretary_choice(body, scroll, "Открыть летопись и донесения")
+		await _click_secretary_choice(body, scroll, "▸  Летопись")
 		if _find_button(body, "Ход 18 · Дело о подложных приказах") == null:
 			failures.append("Из эпилога игрок должен открыть летопись с принятым распоряжением")
 	app.call("_close_period_report")
 	app.call("_close_secretary")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _show_agenda_event(app: Node, event_id: String, option_caption: String) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	if _find_button(body, option_caption) != null:
+		return
+	var state := app.get("state") as WorldState
+	if str(app.get("agenda_section")) != "other":
+		await _click_secretary_choice(body, scroll, "▸  Другие дела")
+	var event := state.story_timeline.contextual_definition(state, event_id)
+	await _click_secretary_choice(body, scroll, str(event["title"]))
+
+func _finish_from_review(app: Node) -> void:
+	if str(app.get("secretary_page")) == "finish_review":
+		await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "Завершить главу без этих решений")
 
 func _click_secretary_choice(body: Control, scroll: ScrollContainer, caption: String) -> void:
 	await process_frame
@@ -908,7 +960,8 @@ func _check_secretary_summary(app: Node, expected_cases: int) -> void:
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	if title == null or title.text != "Дела княжеской канцелярии":
 		failures.append("После вступления секретарь должен показывать актуальную повестку, а не старый заголовок")
-	if introduction == null or not introduction.text.contains("Новых дел: %d" % expected_cases):
+	var expect_text := "Новых дел: %d" % expected_cases if expected_cases > 0 else "новых распоряжений нет"
+	if introduction == null or not introduction.text.contains(expect_text):
 		failures.append("Канцелярия должна кратко показывать число новых дел: ожидалось %d" % expected_cases)
 	if scroll == null or scroll.horizontal_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
 		failures.append("Канцелярия не должна требовать горизонтальной прокрутки")

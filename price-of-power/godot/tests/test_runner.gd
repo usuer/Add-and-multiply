@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_opening_context_branches_into_second_seal_story()
 	_test_story_events_unlock_and_resolve_once()
 	_test_act_two_characters_remember_causal_choices()
+	_test_aglaia_talk_follows_the_forged_order()
 	_test_middle_act_connects_clues_family_and_fathers_legacy()
 	_test_every_story_choice_has_working_outcome()
 	_test_story_history_preserves_choices_and_results()
@@ -75,7 +76,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 64 checks")
+		print("PASS Godot foundation: 65 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -278,6 +279,26 @@ func _test_act_two_characters_remember_causal_choices() -> void:
 	var restored_miron := restored.characters["miron"] as CharacterState
 	_expect(restored_miron.grievance == 8, "Причина будущего конфликта Мирона должна сохраняться")
 	_expect(restored.characters.size() >= WorldState.CORE_CAST.size(), "Сохранение должно содержать полный постоянный состав персонажей")
+
+func _test_aglaia_talk_follows_the_forged_order() -> void:
+	var state := WorldState.new()
+	var introduction: String = state.conversations.begin_visit("aglaia", state)
+	_expect(introduction.contains("Аглая Лис") and introduction.contains("Дом семи фонарей"), "При знакомстве князь должен услышать имя и занятие Аглаи")
+	var known := WorldState.from_data(state.to_data())
+	_expect(known.conversations.begin_visit("aglaia", known).is_empty(), "Аглая не должна представляться повторно после загрузки")
+	_expect(state.conversations.decision_cases("aglaia", state).is_empty(), "На первом ходу Аглая не должна требовать беседы без повода")
+	_expect(state.conversations.decision_cases("borin", state).is_empty(), "Сверку казначейских книг не нужно открывать в день похорон")
+	while state.calendar.cycle < 3:
+		state.advance_period()
+	_expect(state.conversations.decision_cases("aglaia", state).is_empty(), "Одной даты недостаточно, пока князь не начал проверять грамоту")
+	_expect(state.story_timeline.choose(state, "dead_prince_order", "quiet"), "Проверка спорной грамоты должна иметь начало")
+	var cases: Array[Dictionary] = state.conversations.decision_cases("aglaia", state)
+	_expect(cases.size() == 1 and str(cases[0]["brief"]).contains("Милену") and str(cases[0]["brief"]).contains("заверить копию накладной"), "Первая просьба должна объяснять, кто что услышал и зачем нужно поговорить")
+	_expect(not state.conversations.choose(state, "aglaia", "meet_with_witness").is_empty(), "Аглае можно предложить беседу при писце")
+	while state.calendar.cycle < 5:
+		state.advance_period()
+	var letter := state.story_timeline.contextual_definition(state, "aglaia_letter")
+	_expect(str(letter["summary"]).contains("В её рукаве нашли письмо") and str(letter["summary"]).contains("Марек"), "Когда появляется письмо, игрок должен видеть предмет и причину проверки")
 
 func _reports_contain(timeline: StoryTimeline, fragment: String) -> bool:
 	for report: Dictionary in timeline.reports:

@@ -20,6 +20,7 @@ var dialogue_panel: PanelContainer
 var dialogue_portrait: Control
 var dialogue_name: Label
 var dialogue_role: Label
+var dialogue_introduction: Label
 var dialogue_prompt: Label
 var dialogue_response: Label
 var dialogue_answer: Label
@@ -151,6 +152,9 @@ func _create_dialogue_layer() -> void:
 	dialogue_role.modulate = Color("d9bd72")
 	dialogue_role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	conversation.add_child(dialogue_role)
+	dialogue_introduction = Label.new()
+	dialogue_introduction.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	conversation.add_child(dialogue_introduction)
 	dialogue_case_heading = _dialogue_heading("")
 	conversation.add_child(dialogue_case_heading)
 	dialogue_prompt = Label.new()
@@ -223,6 +227,8 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	active_case_id = str(case_data.get("id", ""))
 	dialogue_name.text = character.display_name
 	dialogue_role.text = str(profile.get("role", ""))
+	dialogue_introduction.text = str(view.get("introduction", ""))
+	dialogue_introduction.visible = not dialogue_introduction.text.is_empty()
 	var case_title := str(case_data.get("title", ""))
 	dialogue_case_heading.text = "Решение принято" if not receipt.is_empty() else case_title
 	dialogue_case_heading.visible = not dialogue_case_heading.text.is_empty()
