@@ -22,6 +22,7 @@ func _initialize() -> void:
 	_test_aglaia_talk_follows_the_forged_order()
 	_test_middle_act_connects_clues_family_and_fathers_legacy()
 	_test_chapter_tracks_what_the_prince_can_know()
+	_test_fathers_agreement_has_a_public_or_private_cost()
 	_test_every_story_choice_has_working_outcome()
 	_test_story_history_preserves_choices_and_results()
 	_test_neglected_events_and_border_branch()
@@ -77,7 +78,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 66 checks")
+		print("PASS Godot foundation: 67 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -390,11 +391,23 @@ func _test_chapter_tracks_what_the_prince_can_know() -> void:
 				"Без сумки и копии реестра задержание не должно подменять доказательства и открывать склад")
 		if state.calendar.cycle == 12:
 			_expect(state.facts.get("grain_restitution_result") == "registered", "Суд принимает мешки до рассмотрения долга")
+			var public_witness := WorldState.from_data(state.to_data())
+			_expect(not public_witness.conversations.choose(public_witness, "zlata", "forge_witness_open").is_empty(), "На открытой сверке Левко узнаваем мастерами")
+			_expect(public_witness.facts.get("forge_witness") == "open" and not public_witness.conversations.choose(public_witness, "zlata", "forge_witness_after").is_empty(),
+				"За открытым показанием должен следовать разговор о его последствиях")
+			_expect(not state.conversations.choose(state, "zlata", "forge_witness_seal").is_empty()
+				and state.conversations.choose(state, "zlata", "forge_witness_open").is_empty(),
+				"Марек хранит показание Левко отдельно, если ему уже обещали закрытый разговор")
 		var choices: Dictionary = step["choices"]
 		for event_id: String in choices:
 			_expect(state.story_timeline.choose(state, event_id, choices[event_id]), "В этом порядке должно открываться дело %s" % event_id)
 	_expect(bool(state.facts.get("second_seal_order_proof", false)) and state.facts.get("second_seal_custody") == "judges",
 		"После показаний и обмена у судей должны быть подтверждение подлога и печать")
+	_expect(state.facts.get("ilya_reply") == "unconfirmed" and str(SEAL_CASE_FILE.entries(state)).contains("Свидетеля, который видел бы его в лодке"),
+		"Расписка после задержания не подтверждает, что Илья действительно переправился")
+	_expect(state.facts.get("river_night_help") == "well_crews" and state.story_timeline.outcome("night_of_second_seal").contains("верхний колодец"),
+		"После обхода колодцев люди квартала должны помогать у склада в ночь кризиса")
+	_expect(state.facts.get("ledger_disclosed_night") == true, "Публичное решение о ночных грамотах должно открыть и книгу выплат")
 	var hearing := COUNCIL_VERDICT.terms(state)
 	var context := str(hearing.get("context", ""))
 	_expect(context.contains("Кто послал гонца, мы ещё не знаем") and context.contains("подтверждает прежние выплаты"),
@@ -403,6 +416,28 @@ func _test_chapter_tracks_what_the_prince_can_know() -> void:
 	state.advance_period()
 	_expect(state.campaign_outcome.generated and state.facts.has("autumn_grain_delivery") and state.facts.get("north_gate_followup") == "cargo_cleared",
 		"Эпилог должен учесть и осеннее обещание деревням, и ранее заключённый договор о досмотре")
+	_expect(WorldState.from_data(state.to_data()).campaign_outcome.closing_scene.contains("Самуил"), "Сцена эпилога запоминает обещание возчику")
+
+func _test_fathers_agreement_has_a_public_or_private_cost() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 13:
+		state.advance_period()
+	var without_payments := WorldState.from_data(state.to_data())
+	_expect(state.story_timeline.choose(state, "fathers_ledger", "continue_scheme"), "Тайный договор требует решения и расхода")
+	while state.calendar.cycle < 17:
+		state.advance_period()
+		without_payments.advance_period()
+	var public := WorldState.from_data(state.to_data())
+	var briefing := public.story_timeline.contextual_definition(public, "night_of_second_seal")
+	_expect(str(briefing["summary"]).contains("возобновили плату"), "Князь знает условие перевозчика до приказа")
+	_expect(state.story_timeline.choose(state, "night_of_second_seal", "border")
+		and without_payments.story_timeline.choose(without_payments, "night_of_second_seal", "border"), "Решение у ворот работает с договором и без него")
+	_expect(state.facts.get("quiet_crossing_help") == true and state.facts.get("northern_crossing") == "held"
+		and without_payments.facts.get("northern_crossing") == "contested",
+		"Старая договорённость меняет исход на ещё не занятой переправе")
+	_expect(public.story_timeline.choose(public, "night_of_second_seal", "expose")
+		and public.facts.get("renewed_payment_disclosed") == true
+		and not public.facts.has("quiet_crossing_help"), "Оглашение лишает частной помощи и открывает вторую, собственную выплату князя")
 
 func _test_every_story_choice_has_working_outcome() -> void:
 	for event_id: String in StoryTimeline.DEFINITIONS:
@@ -681,6 +716,13 @@ func _test_riverside_recovery_follows_the_actual_outbreak() -> void:
 		if option == "well_watch":
 			branch.state_treasury = 3
 			_expect(branch.story_timeline.choose(branch, "tikhon_pump", "field_test") and branch.public_health == 67, "Осмотр колодцев должен улучшать испытание насоса")
+		while branch.calendar.cycle < 17:
+			branch.advance_period()
+		branch.resources["grain"] = 20
+		_expect(branch.story_timeline.choose(branch, "night_of_second_seal", "border"), "Приказы у ворот должны исполняться и после горячки")
+		var expected_aid: String = {"well_watch": "well_crews", "bread_rosters": "bread_neighbors", "reopen_trade": "gate_register"}[option]
+		_expect(branch.facts.get("river_night_help") == expected_aid and branch.resources["grain"] == (12 if option == "well_watch" else 11),
+			"Подготовка квартала должна менять помощь у горящих складов и фактическую потерю зерна")
 	var supervised := WorldState.from_data(state.to_data())
 	supervised.technology.unlocked.append("sanitation")
 	supervised.story_timeline.choose(supervised, CASE_ID, "reopen_trade")
@@ -911,10 +953,16 @@ func _test_exchange_resolves_before_the_crisis() -> void:
 		base.advance_period()
 	var snapshots := base.to_data()
 	var accepted := WorldState.from_data(snapshots)
+	accepted.facts["savva_fate"] = "voluntary_witness"
 	accepted.facts["second_seal_holder"] = "vardan"
 	accepted.story_timeline.choose(accepted, "vardan_offer", "accept")
 	_expect(accepted.facts.get("second_seal_custody") == "crown" and not accepted.facts.has("second_seal_holder"),
 		"Возвращённая печать не должна одновременно считаться у Вардана")
+	_expect(not accepted.facts.has("ilya_reply"), "Савва не должен получить письмо в ту же минуту, когда заключена сделка")
+	accepted = WorldState.from_data(accepted.to_data())
+	accepted.advance_period()
+	_expect(accepted.facts.get("ilya_reply") == "letter" and str(SEAL_CASE_FILE.entries(accepted)).contains("почерк брата"),
+		"Сделка должна дать Савве весть от брата даже после загрузки накануне")
 	for prepared in [true, false]:
 		var state := WorldState.from_data(snapshots)
 		state.facts["second_seal_order_proof"] = prepared

@@ -5,10 +5,15 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var facts := state.facts
 	var debt := int(facts.get("debt_to_family", 0))
 	if debt > 0 and facts.get("family_debt_status") != "repaid":
-		var text := "Семья Аделы ждёт возврата денег. По расписке осталось выплатить %d монет." % debt
+		var text := "По семейной расписке казна должна вернуть в дом %d монет. Адела держит эту строку открытой в расходах на осень." % debt
 		if facts.get("family_debt_status") == "extended":
-			text += " Семья согласилась ждать до конца лета."
+			text += " Она согласилась ждать до осенних сборов."
 		result.append({"title": "Семейная расписка", "text": text})
+
+	if facts.get("family_letter_reply") == "awaiting_guards":
+		result.append({"title": "Караул у детской", "text": "Адела спрашивает, кто покажет её человеку книгу смен. Она ждёт имени, прежде чем говорить с детьми о возвращении."})
+	elif facts.get("family_letter_reply") == "ready_to_discuss":
+		result.append({"title": "Караул у детской", "text": "Адела согласилась прислать своего свидетеля. Ему ещё предстоит сверить, кого ставят к двери детей."})
 
 	if facts.get("rural_repair") == "winter_credit":
 		var delivered := int(facts.get("autumn_grain_delivery", -1))
@@ -25,6 +30,11 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var hearing_text := _vardan_hearing_text(facts)
 	if not hearing_text.is_empty():
 		result.append({"title": "Слушание о Вардане", "text": hearing_text})
+	if bool(facts.get("court_order_exposed", false)):
+		var petition := "За дверью ждут родные погибшего. Их бумагу приняли в замке. Судьям она пока не передана."
+		if bool(facts.get("court_petition_referred", false)):
+			petition = "Семья получила расписку о приёме прошения. Теперь она ждёт дату отдельного слушания о приказе из замка."
+		result.append({"title": "Прошение семьи чиновника", "text": petition})
 	if facts.get("grain_restitution_result") == "registered" and facts.get("grain_debt_verdict", "") in ["", "unheard"]:
 		result.append({
 			"title": "Зерно под печатью судей",
@@ -54,14 +64,12 @@ static func _north_gate_text(facts: Dictionary) -> String:
 	return text
 
 static func _vardan_hearing_text(facts: Dictionary) -> String:
-	var verdict: Dictionary = facts.get("council_verdict", {})
-	if verdict.is_empty():
-		return ""
 	match str(facts.get("vardan_stance", "")):
 		"released_for_hearing":
 			return "У Дарена есть расписка Вардана о явке. Хозяева складов просят вывесить дату слушания."
 		"in_custody":
 			return "Вардан остаётся под стражей. Судьям ещё предстоит разобрать обстоятельства передачи печати."
+	var verdict: Dictionary = facts.get("council_verdict", {})
 	if verdict.get("choice") != "handle_vardan":
 		return ""
 	match str(facts.get("vardan_hearing", "")):

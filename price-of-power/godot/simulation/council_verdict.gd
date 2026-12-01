@@ -45,7 +45,7 @@ static func choose(state: WorldState, choice_id: String) -> String:
 static func update(state: WorldState) -> void:
 	if not state.calendar.is_demo_complete() or state.facts.has("council_verdict") or not _hearing_ordered(state):
 		return
-	var result := "Последний старшина вышел из зала, и Марек снял со стола чернильницу. «Без вашей подписи бумаги останутся здесь. В протоколе так и напишу: слушание было, распоряжения нет»."
+	var result := "Складской караульный ждёт у дверей до конца. «Другую смену мне уже дали. Я хотел только услышать, чей приказ исполнил». Писарь возвращает ему пропуск: из зала за весь вечер не вынесли решения."
 	match str(state.facts.get("vardan_stance", "")):
 		"in_custody": result += " Вардан остаётся под стражей в ожидании отдельного решения о слушании."
 		"inside_council": result += " Условия сделки с Варданом остаются в силе."
@@ -59,20 +59,35 @@ static func _evidence(state: WorldState) -> Dictionary:
 		"proof": bool(state.facts.get("second_seal_order_proof", false)),
 		"ledger": str(state.facts.get("fathers_ledger", "")),
 		"ledger_complete": state.facts.get("fathers_ledger") in ["published", "inner_circle", "network_reactivated"],
+		"ledger_disclosed_night": bool(state.facts.get("ledger_disclosed_night", false)) or bool(state.facts.get("renewed_payment_disclosed", false)),
+		"ledger_legacy_disclosure": state.facts.get("second_seal_crisis") == "false_orders_rejected" and not state.facts.has("ledger_disclosed_night"),
 		"petition": bool(state.facts.get("court_order_exposed", false)),
+		"sealed_account": state.facts.get("bridge_testimony") == "sealed",
+		"saved_copy": bool(state.facts.get("marek_copy_saved", false)),
 		"stance": str(state.facts.get("vardan_stance", "")),
 		"seal": str(state.facts.get("second_seal_custody", ""))
 	}
 
 static func _brief(evidence: Dictionary) -> String:
-	var result := "Марек раскладывает перед судьями грамоты, по которым ночью снимали караул. Старшины со складов пришли узнать, кто имел право отдать такой приказ."
+	var result := "Складской караульный кладёт перед судьёй ключи и ночную грамоту. «Я сам ему отпер. Если завтра опять принесут такую, что мне проверять?» Марек просит его подождать, пока писец примет решение князя."
 	if evidence["proof"]:
 		result += "\nМарек пододвигает судьям проверенные грамоты. «Эти распоряжения канцелярия не выпускала. Кто послал гонца, мы ещё не знаем»."
+		if evidence["saved_copy"]:
+			result += " На копии книги, которую вы велели оставить, видны настоящие назначения номеров из подложных грамот."
 	else:
 		result += "\n«Одни приказы принесли, других у меня нет, — говорит Марек. — Я ещё не могу поручиться за весь список. И кто послал гонцов, мы пока не знаем»."
+	if evidence["sealed_account"]:
+		result += " Лист с показанием возчика он оставляет в запечатанном пакете."
 	match str(evidence["ledger"]):
-		"published", "inner_circle", "network_reactivated":
+		"published":
 			result += " Отцовская расходная книга лежит отдельно: она подтверждает прежние выплаты, но ничего не говорит о том, кто давал приказы этой ночью."
+		"inner_circle", "network_reactivated":
+			if evidence["ledger_disclosed_night"]:
+				result += " «На площади уже слышали, что книга подтверждает прежние выплаты, — говорит Марек. — Для суда я отложил её отдельно. В ней нет распоряжений, принесённых в ту ночь»."
+			elif evidence["ledger_legacy_disclosure"]:
+				result += " Книга вашего отца подтверждает прежние выплаты. Марек предлагает рассматривать их отдельно от ночных грамот."
+			else:
+				result += " Марек обращается к вам вполголоса. «Книга вашего отца подтверждает прежние выплаты. Я оставил её у себя. Если захотите отдать её судьям, запишем это отдельно от ночных грамот»."
 		"stolen_page":
 			result += " Прежние выплаты будут разбирать по уцелевшим листам: последняя страница отцовской книги исчезла."
 	match str(evidence["stance"]):
@@ -105,7 +120,7 @@ static func _publish(state: WorldState, evidence: Dictionary) -> String:
 	else:
 		result = "Глашатай прочитал протокол старшинам, пока те ждали у дверей зала."
 	if evidence["proof"]:
-		result += " «Вот по этой меня сняли с поста», — сказал складской караульный, когда Марек дошёл до подтверждённых подделок. Он попросил ещё раз прочесть, кто отдал приказ. Имени заказчика в протоколе нет."
+		result += " Когда Марек дочитал номер, караульный попросил дать ему выписку. «Меня после этого сняли с поста. Отнесу старшине, пока у него в книге на меня всё ещё записана та ночь». Имени заказчика в выписке нет."
 	else:
 		result += " Марек велел читать только строки, где удалось проверить расхождения, и список ещё не найденных подлинников. Старшина потребовал имя виновного. Марек показал ему пустое место для подписи судьи."
 	if evidence["petition"]:
@@ -147,7 +162,7 @@ static func _separate_claims(state: WorldState, evidence: Dictionary) -> String:
 		return "Судья вышел в коридор и принял прошение у родных. «Вот наше имя на расписке. Дату слушания пока не обещаю». Марек завёл отдельное дело о приказе из замка. Ночные грамоты остались у другого писца."
 	var result := "Марек разложил бумаги по двум коробам. «Сюда кладите то, что принесли ночью. Сюда — всё о старых выплатах»."
 	if evidence["ledger_complete"]:
-		result += " Отцовскую книгу внесли в опись выплат. Судья попросил сперва установить, за что платили: запись о найме сама по себе не доказывает, что нанятый человек отдал ночной приказ."
+		result += " Марек тянется закрыть короб с книгой вашего отца, но судья просит оставить его на столе. «Дома, которые получали деньги, могут прислать поверенных. Ваш дом пусть тоже пришлёт». За ночными грамотами он послал другого писца."
 	else:
 		result += " За прежними расписками пошлют в архив. До их получения в новом деле судья велел оставить пробелы, сколько бы имён ни называли в зале."
 	_react(state, "nobility", -2, "Суд проверит прежние выплаты отдельно от подложных грамот.")

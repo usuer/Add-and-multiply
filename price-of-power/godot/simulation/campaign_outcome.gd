@@ -5,6 +5,7 @@ const CHAPTER_OBLIGATIONS := preload("res://simulation/chapter_obligations.gd")
 
 @export var generated: bool = false
 @export var title: String = ""
+@export var closing_scene: String = ""
 @export var summary_lines: Array[String] = []
 @export var continuation_hook: String = ""
 @export var obligations: Array[Dictionary] = []
@@ -15,20 +16,44 @@ func generate(state: WorldState) -> void:
 	generated = true
 	var rural: FactionState = state.factions["rural"]
 	var guilds: FactionState = state.factions["guilds"]
-	if state.facts.get("second_seal_crisis") == "command_collapsed":
-		title = "Утро у северных ворот"
-	elif rural.disposition >= 3 and guilds.disposition >= 0:
-		title = "Старосты входят первыми"
-	elif state.state_treasury >= 90:
-		title = "Книгу казны закрыли"
-	else:
-		title = "Перед осенней выдачей"
+	title = _ending_title(state)
+	closing_scene = _ending_scene(state)
 	summary_lines.append(_realm_summary(state, rural, guilds))
 	summary_lines.append(_family_summary(state))
 	summary_lines.append(_border_summary(state))
 	summary_lines.append(_power_summary(state))
 	continuation_hook = _build_hook(state)
 	obligations = CHAPTER_OBLIGATIONS.entries(state)
+
+func _ending_title(state: WorldState) -> String:
+	match str(state.facts.get("new_rule", "")):
+		"public_law": return "Первая запись"
+		"conditional_amnesty": return "Три дня на ответ"
+		"secret_purge": return "За дверью"
+	if state.facts.get("second_seal_crisis") == "command_collapsed":
+		return "Утро у северных ворот"
+	return "Печать в старом ящике"
+
+func _ending_scene(state: WorldState) -> String:
+	var facts := state.facts
+	match str(facts.get("new_rule", "")):
+		"public_law":
+			if facts.get("bridge_witness_refuge") == "safe_house":
+				return "Лада догоняет вас у дверей суда. «Самуил пришёл сам. Дочь ждёт при мельнице, пока мы не скажем, можно ли ей снова выходить на работу». Возчик просит записать рядом с его именем, что дочь к суду не вызывали."
+			if facts.get("bridge_testimony") == "sealed":
+				return "Самуил подходит к столу, где Марек держит весеннее показание под отдельной печатью. «Если будут звать при всех, можно сперва мне сказать? Я хочу, чтобы дочь услышала от меня»."
+			if facts.get("bridge_receipt_found", false):
+				return "Лада кладёт на раскрытый реестр накладную, которую вынесли из амбара. «Вторник. Теперь позови Гаврилу. Я хочу, чтобы первым ответил тот, кто стоял на дороге и ждал возов»."
+			return "Из замка приходит первый посыльный по новому порядку. Писарь ощупывает воск, затем возвращает грамоту. «Печать ваша. Кто подпишет?» За его спиной старшины ждут, что вы скажете."
+		"conditional_amnesty":
+			return "Перед Лукой стоит лодочник. Он высыпает на стол всё, что осталось от платы за ночной рейс. У двери женщина узнаёт на нём плащ своего мужа. «Я могу сказать, где взял, — говорит лодочник. — Можно я останусь, пока она сама спросит?»"
+		"secret_purge":
+			if bool(facts.get("renewed_payment_disclosed", false)):
+				return "Мирон приносит Дарену выписку с вашей подписью. «Её уже прочитали на площади. Теперь люди спрашивают, кто проверит этот расход». Дарен складывает свой список вдвое. «Спроси князя, Мирон. Мне велено разбирать другие бумаги»."
+			return "Караульный впускает Дарена со списком. Женщина прижимает к груди накрытую миску и делает шаг следом. Вчера еду для брата не приняли. Сегодня она пришла раньше смены. Караульный просит её подождать снаружи."
+	if facts.get("second_seal_crisis") == "command_collapsed":
+		return "Радомир возвращает вам карту. Один край размок, и переправа на нём почти не видна. Гонец спрашивает, что сказать людям, которые всё ещё ждут у реки. Радомир смотрит на вас и оставляет карту раскрытой."
+	return "Марек находит для новой печати отцовский ящик. Она ложится в то же углубление. Посыльный берёт грамоту и спрашивает, к кому идти, если за стеной её не признают. Марек указывает на вашу дверь."
 
 func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState) -> String:
 	var result := "За столом выдач Лада передаёт писцу письма из деревень. «Если снова придётся ждать, скажите им сразу. Не отправляйте людей встречать пустую дорогу»."
@@ -69,11 +94,16 @@ func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState
 	match str(state.facts.get("vardan_quay_terms", "")):
 		"shared_warehouse": result += " Разгрузку на причале ведут городской писец и старшина Вардана."
 		"city_only": result += " Ключи от причала остались у городского писца. Вардан ждёт его у ворот вместе с возчиками."
-	match str(state.facts.get("fever_recovery", "")):
-		"well_watch": result += " В Речном квартале проверили колодцы и пометили те, из которых нельзя брать воду."
-		"bread_rosters": result += " В Речном квартале семьи с больными получили зерно на дому."
-		"reopen_trade": result += " Для купцов вновь открыли погрузочную площадку в Речном квартале."
-		"neglected": result += " В Речном квартале каждый двор сам решал, как помочь больным."
+	match str(state.facts.get("river_night_help", "")):
+		"well_crews": result += " После тревоги Лада не снимает список возчиков с колодезного навеса. Отмечает уже не тех, кто заболел, а тех, у кого завтра найдётся телега."
+		"bread_neighbors": result += " Соседи снова принесли список дворов. Имена тех, кто выходил помогать ночью, они вписали рядом с теми, кому сами носили зерно."
+		"gate_register": result += " Смотритель речного двора оставляет книгу караулу. «Старую забирайте. Новую со мной заведите, пока мы помним, как сверяли ночные грузы»."
+		_:
+			match str(state.facts.get("fever_recovery", "")):
+				"well_watch": result += " В Речном квартале проверили колодцы и пометили те, из которых нельзя брать воду."
+				"bread_rosters": result += " В Речном квартале семьи с больными получили зерно на дому."
+				"reopen_trade": result += " Для купцов вновь открыли погрузочную площадку в Речном квартале."
+				"neglected": result += " В Речном квартале каждый двор сам решал, как помочь больным."
 	match str(state.facts.get("pump_charter", "")):
 		"open_plans": result += " Местным мастерам открыли чертежи Тихона для изготовления и ремонта насосов."
 		"guild_license": result += " Цех заплатил казне за право делать насосы и взял на себя обслуживание уже установленного."
@@ -81,7 +111,9 @@ func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState
 
 func _family_summary(state: WorldState) -> String:
 	var result: String
-	match str(state.facts.get("family_security", "")):
+	var security := str(state.facts.get("family_security", ""))
+	var away := security in ["country_cloister", "breached"]
+	match security:
 		"country_cloister":
 			result = "Из обители приходит письмо для двора. «Дети спрашивают, когда домой. Я не назову дня, пока не узнаю, кто будет стоять у их двери», — пишет Адела."
 		"breached":
@@ -95,10 +127,14 @@ func _family_summary(state: WorldState) -> String:
 			var spouse: CharacterState = state.characters["spouse"]
 			if spouse.trust < 20:
 				result = "Адела приносит список дежурных, чтобы вы оба знали, кто у детей за дверью. Ты предлагаешь остаться. «В другой раз. Сегодня я пришла из-за смены»."
+			elif bool(state.facts.get("prologue_met_spouse", false)):
+				result = "Милица приносит дедову чашку со сколом. Ставит рядом вторую, как делал он. «Это тебе. Я с тобой посижу, пока не позвали?» Адела оставляет дверь открытой и садится с другой стороны стола."
 			else:
 				result = "У детской Адела показывает, где дети вчера оставили ключ. «Завтра познакомь их со сменой сам. Милица до сих пор спрашивает у меня имя каждого, кто идёт по коридору»."
 	if int(state.facts.get("debt_to_family", 0)) > 0:
-		result += "\nАдела кладёт рядом семейную расписку. «С этим я до сих пор считаюсь. Скажи, когда мы об этом поговорим»."
+		result += "\nЛада приносит семейную расписку вместе с ответом Аделы. В расходах на осень этот долг всё ещё учтён." if away else "\nАдела кладёт рядом семейную расписку. «С этим я до сих пор считаюсь. Скажи, когда мы об этом поговорим»."
+	elif state.facts.get("family_debt_status") == "repaid":
+		result += "\nДолг дому закрыт. В семейной книге Адела снова записала плату за уроки."
 	match str(state.facts.get("family_guard_handoff", "")):
 		"introduced": result += " Милица уже знает караульных по именам и сама относит им ключ."
 		"delegated": result += " Адела знает обе смены у детской и сама утверждает замену дежурных."
@@ -110,6 +146,8 @@ func _family_summary(state: WorldState) -> String:
 
 func _border_summary(state: WorldState) -> String:
 	var result := _border_situation(state)
+	if bool(state.facts.get("quiet_crossing_help", false)):
+		result += " Перевозчик снова прислал расписку. Радомир держит её отдельно от донесения: «Имена караульных здесь все. Его я куда запишу?»"
 	match str(state.facts.get("northern_terms", "")):
 		"joint_ledger": result += " Илва приносит запись осмотра. Две печати на листе: одна от писца Ардена, другая из Марки."
 		"sealed_manifests": result += " Илва передаёт караулу список с северной печатью. Обозы узнают по именам в списках, но проверять чужой склад договор не позволяет."
@@ -189,7 +227,7 @@ func _power_summary(state: WorldState) -> String:
 	match str(state.facts.get("new_rule", "")):
 		"public_law": result = "Марек оставляет реестр открытым перед старшинами. «Смотрите номер и подпись. Если принесут что-нибудь под княжеской печатью, сверите при нас». Первое слушание назначено открытым."
 		"conditional_amnesty": result = "У стола судей складывают возвращённое имущество. Писец принимает имена вербовщиков, а родные пострадавших спрашивают, когда позовут тех, кто отдавал приказы."
-		"secret_purge": result = "Дарен закрывает дверь за конвоем. Родные задержанных остаются в коридоре. Писец не может показать им основания ареста: список велено хранить у Дарена."
+		"secret_purge": result = "Смена принимает распоряжения от Дарена. В реестре писец может отметить, что приказ исполнен. Кого задержали и на каком основании, пишут только в закрытом списке."
 		"old_order_survived": result = "Новую печать положили в старый ящик. Марек спрашивает, кто сверит следующую грамоту. Совет уже разошёлся, и в протоколе нет ответа."
 	if result.is_empty():
 		result = _crisis_summary(state)
@@ -201,6 +239,8 @@ func _power_summary(state: WorldState) -> String:
 	var note := str(verdict.get("epilogue", ""))
 	if not note.is_empty():
 		result += " " + note
+	if state.facts.get("ilya_reply") == "letter":
+		result += "\nУ Саввы осталось письмо брата. Он просит у Марека чистый лист. «Адреса у меня нет. Но я напишу сейчас, а то потом опять не решусь»."
 	match str(state.facts.get("daren_watch_repair", "")):
 		"paired_posts": result += " Ключи у ворот теперь передают при свидетелях обеих служб."
 		"retained_shifts": result += " Прежние смены остались на постах до сверки книг."
@@ -306,11 +346,12 @@ func _build_hook(state: WorldState) -> String:
 
 func to_data() -> Dictionary:
 	return {"generated": generated, "title": title, "summary_lines": summary_lines.duplicate(),
-		"continuation_hook": continuation_hook, "obligations": obligations.duplicate(true)}
+		"closing_scene": closing_scene, "continuation_hook": continuation_hook, "obligations": obligations.duplicate(true)}
 
 func load_data(data: Dictionary, state: WorldState) -> void:
 	generated = bool(data.get("generated", false))
 	title = str(data.get("title", ""))
+	closing_scene = str(data.get("closing_scene", ""))
 	summary_lines.assign(data.get("summary_lines", []))
 	continuation_hook = str(data.get("continuation_hook", ""))
 	obligations.assign((data.get("obligations", []) as Array).duplicate(true))

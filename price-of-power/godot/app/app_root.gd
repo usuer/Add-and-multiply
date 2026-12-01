@@ -824,7 +824,8 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 			_add_secretary_text("Марек ждёт у двери. «У храма уже собираются люди. Спрашивают, по какой улице понесут вашего отца. Можно дать всему Ардену проститься с ним. Если хотите провести службу тише, скажите сейчас, пока я не послал глашатая».")
 			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
-			_add_secretary_text("Лада дождалась вас со старостами. «Думаю, в двух деревнях хлеба недели на две. Они ждали наш обоз ещё зимой. По книге он проехал во вторник, а отец говорил, что настил сняли в понедельник. Марек может искать обоз. Только что мне сказать старостам про хлеб?»")
+			var source := "Отец говорил, что настил сняли в понедельник." if state.facts.get("father_warned_of_traitor", false) else "Плотники пишут, что настил сняли в понедельник."
+			_add_secretary_text("Лада пришла с Гаврилой. Он ждёт за дверью. «У него в двух деревнях хлеба недели на две. Они ждали наш обоз ещё зимой. По книге обоз прошёл мост во вторник. %s Марек может искать обоз, а Гаврила завтра едет домой. Что ему сказать про хлеб?»" % source)
 			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
 		2:
 			_add_secretary_text(_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
@@ -1263,15 +1264,17 @@ func _card_style() -> StyleBoxFlat:
 func _choose_story_event(event_id: String, choice_id: String) -> void:
 	if state.story_timeline.choose(state, event_id, choice_id):
 		_play_ui_sound("decision")
-		var outcome := state.story_timeline.outcome(event_id)
-		_refresh_ui(outcome)
-		_show_story_record({"title": state.story_timeline.definition(event_id)["title"], "outcome": outcome, "event_id": event_id})
+		var record: Dictionary = state.story_timeline.resolved[event_id]
+		_refresh_ui("Распоряжение записано в летописи.")
+		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id})
 
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
 	secretary_title.text = "Итог первой главы"
 	secretary_introduction.text = outcome.title
 	resolve_opening_button.visible = false
+	if not outcome.closing_scene.is_empty():
+		_add_secretary_text(outcome.closing_scene)
 	if not outcome.obligations.is_empty():
 		_add_secretary_page_link("Открытые дела · %d" % outcome.obligations.size(), "obligations")
 	const TOPICS := ["Княжество", "Семья", "Северная граница", "Порядок у власти"]
