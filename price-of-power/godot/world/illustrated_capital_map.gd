@@ -18,8 +18,10 @@ const HOTSPOTS: Dictionary = {
 
 var map_root: Control
 var _markers: Dictionary = {}
+var _tracked_locations: Array[String] = []
 var _zoom_factor: float = 1.0
 var _base_scale: float = 1.0
+var _view_size: Vector2 = Vector2.ZERO
 var _dragging: bool = false
 var _last_pointer: Vector2
 var _focus_tween: Tween
@@ -48,9 +50,7 @@ func _ready() -> void:
 		button.add_theme_font_size_override("font_size", 15)
 		button.add_theme_color_override("font_color", Color("f5e7ba"))
 		button.add_theme_color_override("font_hover_color", Color("fff4cf"))
-		button.add_theme_stylebox_override("normal", _marker_style(Color(0.025, 0.075, 0.06, 0.92), Color("b99b54"), 1))
-		button.add_theme_stylebox_override("hover", _marker_style(Color(0.08, 0.18, 0.12, 0.98), Color("e0bd68"), 2))
-		button.add_theme_stylebox_override("pressed", _marker_style(Color(0.12, 0.24, 0.15, 0.98), Color("f0cf7a"), 2))
+		_style_marker(button, building_id in _tracked_locations)
 		button.tooltip_text = "Открыть: %s" % hotspot["title"]
 		button.pressed.connect(_select_building.bind(StringName(building_id)))
 		button.mouse_entered.connect(_animate_marker.bind(button, 1.045))
@@ -76,6 +76,50 @@ func update_conversation_markers(topics: Array[Dictionary]) -> void:
 		if hints.has(building_id):
 			button.tooltip_text += "\n" + "\n".join(hints[building_id])
 
+func set_tracked_locations(location_ids: Array[String]) -> void:
+	var tracked: Array[String] = []
+	for location_id: String in location_ids:
+		if HOTSPOTS.has(location_id) and location_id not in tracked:
+			tracked.append(location_id)
+	for building_id: String in _markers:
+		var selected := building_id in tracked
+		if selected != (building_id in _tracked_locations):
+			_style_marker(_markers[building_id], selected)
+	_tracked_locations = tracked
+
+func show_tracked_locations(location_ids: Array[String]) -> void:
+	set_tracked_locations(location_ids)
+	if _tracked_locations.is_empty() or map_root == null or size.x <= 1.0 or size.y <= 1.0:
+		return
+	hold_view()
+	var first_marker: Button = _markers[_tracked_locations[0]]
+	var bounds := Rect2(first_marker.position, first_marker.size)
+	for index in range(1, _tracked_locations.size()):
+		var marker: Button = _markers[_tracked_locations[index]]
+		bounds = bounds.merge(Rect2(marker.position, marker.size))
+	var visible_scale := _current_scale()
+	var visible_bounds := Rect2(map_root.position + bounds.position * visible_scale, bounds.size * visible_scale)
+	if Rect2(Vector2.ZERO, size).encloses(visible_bounds):
+		return
+	if bounds.size.x * _base_scale > size.x or bounds.size.y * _base_scale > size.y:
+		# At narrow aspect ratios one screen may only fit the first location.
+		bounds = Rect2(first_marker.position, first_marker.size)
+	var margin := minf(22.0, minf(size.x, size.y) * 0.08)
+	var room := size - Vector2.ONE * 2.0 * margin
+	var target_scale := maxf(_base_scale, minf(visible_scale, minf(room.x / bounds.size.x, room.y / bounds.size.y)))
+	_animate_view(size * 0.5 - bounds.get_center() * target_scale, target_scale)
+
+func _style_marker(button: Button, tracked: bool) -> void:
+	button.z_index = 1 if tracked else 0
+	if tracked:
+		button.add_theme_stylebox_override("normal", _marker_style(Color("173b37"), Color("91e7cd"), 3))
+		button.add_theme_stylebox_override("hover", _marker_style(Color("225149"), Color("bcffe4"), 3))
+		button.add_theme_stylebox_override("pressed", _marker_style(Color("2c6758"), Color("d0ffea"), 3))
+	else:
+		button.add_theme_stylebox_override("normal", _marker_style(Color(0.025, 0.075, 0.06, 0.92), Color("b99b54"), 1))
+		button.add_theme_stylebox_override("hover", _marker_style(Color(0.08, 0.18, 0.12, 0.98), Color("e0bd68"), 2))
+		button.add_theme_stylebox_override("pressed", _marker_style(Color(0.12, 0.24, 0.15, 0.98), Color("f0cf7a"), 2))
+
 func _marker_style(background: Color, border: Color, width: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = background
@@ -100,6 +144,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and mouse.pressed:
+			hold_view()
 			var old_scale := _current_scale()
 			_zoom_factor = clampf(_zoom_factor * (1.08 if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 0.92), 1.0, 2.2)
 			var new_scale := _current_scale()
@@ -108,6 +153,7 @@ func _gui_input(event: InputEvent) -> void:
 			_apply_transform()
 			accept_event()
 		elif mouse.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+			hold_view()
 			_dragging = mouse.pressed
 			_last_pointer = mouse.position
 			accept_event()
@@ -120,9 +166,13 @@ func _gui_input(event: InputEvent) -> void:
 
 func _fit_map() -> void:
 	if size.x <= 1.0 or size.y <= 1.0: return
+	hold_view()
+	var center := MAP_SIZE * 0.5
+	if _view_size.x > 1.0 and _view_size.y > 1.0:
+		center = (_view_size * 0.5 - map_root.position) / _current_scale()
+	_view_size = size
 	_base_scale = maxf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y)
-	_zoom_factor = maxf(1.0, _zoom_factor)
-	map_root.position = (size - MAP_SIZE * _current_scale()) * 0.5
+	map_root.position = size * 0.5 - center * _current_scale()
 	_apply_transform()
 
 func _current_scale() -> float:
@@ -131,35 +181,40 @@ func _current_scale() -> float:
 func _apply_transform() -> void:
 	var scale_value := _current_scale()
 	map_root.scale = Vector2.ONE * scale_value
-	var rendered := MAP_SIZE * scale_value
-	if rendered.x <= size.x:
-		map_root.position.x = (size.x - rendered.x) * 0.5
-	else:
-		map_root.position.x = clampf(map_root.position.x, size.x - rendered.x, 0.0)
-	if rendered.y <= size.y:
-		map_root.position.y = (size.y - rendered.y) * 0.5
-	else:
-		map_root.position.y = clampf(map_root.position.y, size.y - rendered.y, 0.0)
+	map_root.position = _clamped_position(map_root.position, scale_value)
+
+func hold_view() -> void:
+	if _focus_tween != null:
+		_focus_tween.kill()
+		_focus_tween = null
+		_zoom_factor = clampf(map_root.scale.x / _base_scale, 1.0, 2.2)
+	_dragging = false
+
+func restore_marker_focus(location_id: String) -> bool:
+	var marker := _markers.get(location_id) as Button
+	if marker == null or not marker.is_visible_in_tree() or not get_global_rect().encloses(marker.get_global_rect()):
+		return false
+	marker.grab_focus()
+	return true
 
 func focus_on(building_id: StringName) -> void:
 	if not HOTSPOTS.has(String(building_id)) or size.x <= 1.0: return
-	if _focus_tween != null and _focus_tween.is_running(): _focus_tween.kill()
-	_zoom_factor = 1.55
-	var target_scale := _current_scale()
+	var target_scale := _base_scale * 1.55
 	var hotspot: Vector2 = HOTSPOTS[String(building_id)]["position"]
-	var target_position := _clamped_position(size * 0.5 - hotspot * target_scale, target_scale)
-	_focus_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-	_focus_tween.tween_property(map_root, "scale", Vector2.ONE * target_scale, 0.38)
-	_focus_tween.parallel().tween_property(map_root, "position", target_position, 0.38)
+	_animate_view(size * 0.5 - hotspot * target_scale, target_scale)
 
 func reset_overview() -> void:
-	if _focus_tween != null and _focus_tween.is_running(): _focus_tween.kill()
+	hold_view()
 	_zoom_factor = 1.0
-	var target_scale := _current_scale()
-	var target_position := _clamped_position((size - MAP_SIZE * target_scale) * 0.5, target_scale)
+	map_root.position = (size - MAP_SIZE * _current_scale()) * 0.5
+	_apply_transform()
+
+func _animate_view(target_position: Vector2, target_scale: float) -> void:
+	hold_view()
+	_zoom_factor = target_scale / _base_scale
 	_focus_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	_focus_tween.tween_property(map_root, "scale", Vector2.ONE * target_scale, 0.38)
-	_focus_tween.parallel().tween_property(map_root, "position", target_position, 0.38)
+	_focus_tween.parallel().tween_property(map_root, "position", _clamped_position(target_position, target_scale), 0.38)
 
 func preview_for(building_id: StringName) -> Texture2D:
 	if not HOTSPOTS.has(String(building_id)):

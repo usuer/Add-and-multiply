@@ -128,7 +128,8 @@ func _run() -> void:
 	await _check_formal_burial(app, state)
 	_click(advance.get_global_rect().get_center())
 	await process_frame
-	if not str(app.get("objectives_label").text).contains("Начните с Марты"):
+	var first_task := app.get("tracked_task_button") as Button
+	if first_task == null or not first_task.visible or not first_task.text.contains("Начните с Марты"):
 		failures.append("После первых распоряжений карта должна вести к одному месту")
 	_check_header(app, "после завершения периода")
 	await _check_period_report(app, state, advance)
@@ -599,25 +600,64 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 	app.set("state", chapter)
 	app.call("_refresh_ui", "Проверка карты Ардена")
 	await process_frame
-	var guidance := app.get("objectives_label") as Label
-	if not guidance.text.contains("Начните с Марты"):
+	var tracker := app.get("tracked_task_button") as Button
+	if tracker == null or not tracker.visible or not tracker.text.contains("Начните с Марты"):
 		failures.append("Первая подсказка по обозу должна вести к Марте")
+		app.set("state", original)
+		return
+	var map := app.get("illustrated_map") as Control
+	var map_root := map.get("map_root") as Control
+	var markers: Dictionary = map.get("_markers")
+	var granary := markers["granary"] as Button
+	var map_rect := map.get_global_rect()
+	var pointer := map_rect.position + Vector2(35, map_rect.size.y - 30)
+	var initial_scale := map_root.scale
+	for step in range(12):
+		_mouse_button(pointer, MOUSE_BUTTON_WHEEL_UP, true)
+		_mouse_button(pointer, MOUSE_BUTTON_WHEEL_UP, false)
+	var old_position := map_root.position
+	_drag_map(pointer, pointer - Vector2(24, 0))
+	await process_frame
+	if map_root.scale.x <= initial_scale.x or map_root.position.is_equal_approx(old_position):
+		failures.append("Перед возвращением нужно проверить карту после увеличения и перетаскивания мышью")
+	if map_rect.encloses(granary.get_global_rect()):
+		failures.append("До наведения задачи амбары должны быть за краем увеличенной карты")
+	await _click_tracked_task(app, ["granary"])
+	var tracked_style := granary.get_theme_stylebox("normal") as StyleBoxFlat
+	if not map_rect.encloses(granary.get_global_rect()) or tracked_style == null or tracked_style.get_border_width(SIDE_LEFT) <= 1:
+		failures.append("Клик по задаче должен привести к амбару и подсветить его на карте")
 	var location := app.get("location_scene") as Control
 	var stops := {"granary": "granary_keeper", "market": "zlata", "embassy": "vardan"}
 	for location_id: String in stops:
 		var person_id: String = stops[location_id]
+		var before_visit := map_root.get_transform()
 		if not await _open_lowland_contact(app, location_id, person_id):
 			break
 		if location_id == "granary":
 			await _click_lowland_option(location, chapter, person_id, "relief_weigh")
 			if not bool((chapter.facts.get("lowland_relief", {}) as Dictionary).get("weighed", false)):
 				failures.append("Взвешивание из разговора с Мартой должно менять состояние обоза")
-			if not guidance.text.contains("Выберите, кто повезёт"):
+			if not tracker.text.contains("Выберите, кто повезёт"):
 				failures.append("После взвешивания подсказка должна перейти к выбору перевозчика")
 			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, person_id)
 			var route_title := str(case_data.get("options", {}).get("relief_send_court", {}).get("title", ""))
 			if route_title.is_empty() or _find_button(location.get("dialogue_options"), route_title) == null:
 				failures.append("Княжеские подводы должны открываться сразу после взвешивания")
+			var dialogue_map := location.get("dialogue_map") as Button
+			if dialogue_map == null or not dialogue_map.is_visible_in_tree():
+				failures.append("Из разговора должен быть видимый прямой выход на карту")
+				await _close_lowland_contact(location)
+			else:
+				_click(dialogue_map.get_global_rect().get_center())
+				await process_frame
+				if location.visible or location.get("dialogue_layer").visible:
+					failures.append("Один клик по кнопке «К карте» должен закрывать разговор и локацию")
+				if not map_root.get_transform().is_equal_approx(before_visit):
+					failures.append("При прямом выходе из разговора масштаб и положение карты должны сохраняться")
+				if not granary.has_focus():
+					failures.append("С клавиатуры после выхода должно быть можно продолжить с метки амбара")
+			await _click_tracked_task(app, ["granary", "market", "embassy"])
+			continue
 		elif location_id == "market":
 			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, person_id)
 			var route_title := str(case_data.get("options", {}).get("relief_send_guild", {}).get("title", ""))
@@ -629,10 +669,24 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 				failures.append("Раннее знакомство с Варданом не должно раскрывать позднюю сделку")
 			await _click_lowland_option(location, chapter, person_id, "relief_send_river")
 		await _close_lowland_contact(location)
+		if location_id == "market" and not map_root.get_transform().is_equal_approx(before_visit):
+			failures.append("Обычный выход из локации тоже должен сохранять вид карты")
 	var order: Dictionary = chapter.facts.get("lowland_relief", {})
 	if order.get("route") != "river" or chapter.facts.has("vardan_relief_leverage"):
 		failures.append("Осмотр трёх мест не должен заключать сделку до выбора речной доставки")
 	else:
+		var before_detour := map_root.get_transform()
+		var secretary := app.get("cases_button") as Button
+		_click(secretary.get_global_rect().get_center())
+		await process_frame
+		await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "Заплатить плотникам")
+		var secretary_close := app.get("secretary_close_button") as Button
+		_click(secretary_close.get_global_rect().get_center())
+		await process_frame
+		if not tracker.is_visible_in_tree() or not tracker.text.contains("Лодки Вардана") or not tracker.text.contains("конец марта"):
+			failures.append("После другого дела задача должна напомнить перевозчика и дату доставки")
+		if not map_root.get_transform().is_equal_approx(before_detour):
+			failures.append("Канцелярия не должна сбрасывать вид карты в процессе открытого дела")
 		chapter.state_treasury = 0
 		var advance: Button = app.get("advance_button")
 		_click(advance.get_global_rect().get_center())
@@ -643,6 +697,8 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 		if report.visible:
 			_press_key(KEY_ESCAPE)
 			await process_frame
+		if not tracker.text.contains("расписка Гаврилы"):
+			failures.append("По прибытии обоза карта должна указать, где взять расписку")
 		if await _open_lowland_contact(app, "embassy", "vardan"):
 			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, "vardan")
 			var repay_title := str(case_data.get("options", {}).get("relief_repay", {}).get("title", ""))
@@ -653,15 +709,37 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			if chapter.facts.get("vardan_relief_leverage") != "berth" or chapter.state_treasury != 0:
 				failures.append("Ответ у посольского двора должен открыть причал и закрыть долг")
 			await _close_lowland_contact(location)
+		for step in range(2):
+			_click(advance.get_global_rect().get_center())
+			await process_frame
+			if report.visible:
+				_press_key(KEY_ESCAPE)
+				await process_frame
+		await _click_tracked_task(app, ["granary"])
 		if await _open_lowland_contact(app, "granary", "granary_keeper"):
 			await _click_lowland_option(location, chapter, "granary_keeper", "relief_read_receipt")
 			var answer: Label = location.get("dialogue_answer")
 			if not answer.visible or not answer.text.contains("Гаврила"):
-				failures.append("У Марты должна открываться расписка с подтверждением доставки")
+				failures.append("У Марты должна открываться расписка даже после нескольких периодов")
 			await _close_lowland_contact(location)
+		if tracker.visible:
+			failures.append("После расчета и чтения расписки завершенная задача должна уйти с карты")
 	app.call("_close_location_scene")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+	map.call("reset_overview")
+
+func _click_tracked_task(app: Node, expected_locations: Array[String]) -> void:
+	var tracker := app.get("tracked_task_button") as Button
+	if tracker == null or not tracker.is_visible_in_tree():
+		failures.append("Текущая задача должна быть доступна на карте")
+		return
+	_click(tracker.get_global_rect().get_center())
+	await create_timer(0.44).timeout
+	var map := app.get("illustrated_map") as Control
+	var locations: Array = map.get("_tracked_locations")
+	if locations.size() != expected_locations.size() or not expected_locations.all(func(id: String) -> bool: return id in locations):
+		failures.append("На карте должны быть подсвечены только места текущей задачи: %s" % [expected_locations])
 
 func _open_lowland_contact(app: Node, location_id: String, person_id: String) -> bool:
 	var map: Control = app.get("illustrated_map")
@@ -1005,6 +1083,10 @@ func _check_compact_dialogue(location: Control, state: WorldState) -> void:
 	_press_key(KEY_TAB)
 	if root.gui_get_focus_owner() != location.get("dialogue_close"):
 		failures.append("После последней реплики Tab должен вернуть фокус к закрытию диалога")
+	var dialogue_map := location.get("dialogue_map") as Button
+	_press_key(KEY_TAB)
+	if dialogue_map == null or not panel.get_global_rect().encloses(dialogue_map.get_global_rect()) or root.gui_get_focus_owner() != dialogue_map:
+		failures.append("На 720×440 прямой выход на карту должен помещаться в диалоге и получать фокус с клавиатуры")
 	location.call("close_dialogue")
 	location.visible = false
 	root.content_scale_size = normal_scale
@@ -1150,6 +1232,11 @@ func _check_header(app: Node, stage: String) -> void:
 	for index in range(buttons.size() - 1):
 		if buttons[index].get_global_rect().intersects(buttons[index + 1].get_global_rect()):
 			failures.append("Кнопки «%s» и «%s» пересекаются %s" % [buttons[index].text, buttons[index + 1].text, stage])
+	var tracker := app.get("tracked_task_button") as Button
+	if tracker != null and tracker.visible:
+		var map := app.get("illustrated_map") as Control
+		if not visible_rect.encloses(tracker.get_global_rect()) or tracker.get_global_rect().intersects(map.get_global_rect()):
+			failures.append("Задача должна полностью помещаться под картой %s" % stage)
 
 func _check_exit_confirmation(app: Node) -> void:
 	app.call("_on_exit_requested")
@@ -1193,11 +1280,23 @@ func _find_button(node: Node, caption: String) -> Button:
 
 func _click(point: Vector2) -> void:
 	for pressed in [true, false]:
-		var event := InputEventMouseButton.new()
-		event.position = point
-		event.button_index = MOUSE_BUTTON_LEFT
-		event.pressed = pressed
-		root.push_input(event, true)
+		_mouse_button(point, MOUSE_BUTTON_LEFT, pressed)
+
+func _mouse_button(point: Vector2, button_index: MouseButton, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = point
+	event.button_index = button_index
+	event.pressed = pressed
+	root.push_input(event, true)
+
+func _drag_map(from: Vector2, to: Vector2) -> void:
+	_mouse_button(from, MOUSE_BUTTON_MIDDLE, true)
+	var event := InputEventMouseMotion.new()
+	event.position = to
+	event.relative = to - from
+	event.button_mask = MOUSE_BUTTON_MASK_MIDDLE
+	root.push_input(event, true)
+	_mouse_button(to, MOUSE_BUTTON_MIDDLE, false)
 
 func _press_key(key: Key) -> void:
 	var event := InputEventKey.new()

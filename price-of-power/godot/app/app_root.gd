@@ -13,7 +13,6 @@ const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.g
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
-const RELIEF_STOPS := {"granary": "granary_keeper", "market": "zlata", "embassy": "vardan"}
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 
@@ -66,6 +65,9 @@ var selected_person: String = "spouse"
 var people_list_open: bool = false
 var intro_overlay: Control
 var objectives_label: Label
+var tracked_task_button: Button
+var tracked_task_locations: Array[String] = []
+var tracking_locations_shown := false
 var illustrated_map: IllustratedCapitalMap
 var location_scene: Control
 var selected_location_id: String = ""
@@ -364,6 +366,13 @@ func _create_ui() -> void:
 	objectives_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	objectives_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	objectives_panel.add_child(objectives_label)
+	tracked_task_button = Button.new()
+	tracked_task_button.name = "TrackedTask"
+	tracked_task_button.custom_minimum_size.y = 42
+	tracked_task_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tracked_task_button.tooltip_text = "Показать нужные места на карте"
+	tracked_task_button.pressed.connect(_show_tracked_task)
+	objectives_panel.add_child(tracked_task_button)
 
 	var footer := PanelContainer.new()
 	footer.custom_minimum_size = Vector2(0, 62)
@@ -719,7 +728,7 @@ func _open_secretary() -> void:
 	building_panel.visible = false
 	if battle_view != null: battle_view.visible = false
 	illustrated_map.visible = true
-	illustrated_map.reset_overview()
+	illustrated_map.hold_view()
 	secretary_panel.visible = true
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	secretary_close_button.grab_focus()
@@ -1483,6 +1492,7 @@ func _open_location_scene(location_id: String) -> void:
 	var definition: Dictionary = LOCATION_CATALOG.definition(location_id)
 	if definition.is_empty():
 		return
+	illustrated_map.hold_view()
 	selected_location_id = location_id
 	management_from_location = false
 	building_panel.visible = false
@@ -1502,13 +1512,18 @@ func _open_location_scene(location_id: String) -> void:
 	_play_ui_sound("click")
 
 func _close_location_scene() -> void:
+	var previous_location := selected_location_id
 	location_scene.close_dialogue()
 	location_scene.visible = false
 	location_scene.set_navigation_enabled(true)
 	selected_location_id = ""
 	management_from_location = false
 	illustrated_map.visible = true
-	illustrated_map.reset_overview()
+	if previous_location.is_empty() or interface_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED:
+		return
+	if not illustrated_map.restore_marker_focus(previous_location):
+		var fallback := tracked_task_button if tracked_task_button.visible and not tracked_task_button.disabled else cases_button
+		fallback.grab_focus()
 
 func _open_character_dialogue(person_id: String, requested_topic: String = "") -> void:
 	if not location_scene.visible or person_id not in state.conversations.people_at(selected_location_id, state):
@@ -2379,7 +2394,6 @@ func _close_building_panel() -> void:
 		return
 	modal_shade.visible = secretary_panel.visible
 	illustrated_map.visible = true
-	illustrated_map.reset_overview()
 	camera_rig.overview()
 
 func _on_advance_period(finish_confirmed: bool = false) -> void:
@@ -2469,6 +2483,9 @@ func _reset_city_view() -> void:
 	_close_secretary()
 	_close_location_scene()
 	_close_building_panel()
+	tracking_locations_shown = false
+	illustrated_map.set_tracked_locations([])
+	illustrated_map.reset_overview()
 
 func _on_exit_requested() -> void:
 	if not exit_confirmation:
@@ -2520,24 +2537,7 @@ func _refresh_ui(message: String) -> void:
 	advance_button.text = "Завершить главу" if final_period or advance_button.disabled else "Завершить период"
 	advance_button.tooltip_text = "После этого откроется эпилог. Оставшиеся решения можно принять сейчас." if final_period else ""
 	period_report_button.visible = not state.period_report.is_empty()
-	var topics: Array[Dictionary] = []
-	if state.can_govern() and not state.calendar.is_demo_complete():
-		topics = state.conversations.pending_story_topics(state)
-		var first_stop := LOWLAND_RELIEF.first_stop_pending(state)
-		for location_id: String in RELIEF_STOPS:
-			if first_stop and location_id != "granary":
-				continue
-			var person_id: String = RELIEF_STOPS[location_id]
-			if person_id not in state.conversations.people_at(location_id, state):
-				continue
-			var stop := LOWLAND_RELIEF.case_for(state, person_id)
-			if not stop.is_empty():
-				topics.append({"location_id": location_id, "label": stop["title"]})
-	illustrated_map.update_conversation_markers(topics)
-	if objectives_label != null:
-		var relief_hint := LOWLAND_RELIEF.map_hint(state)
-		objectives_label.text = state.guide.next_instruction(state) if relief_hint.is_empty() else relief_hint
-		(objectives_label.get_parent() as Control).visible = not objectives_label.text.is_empty()
+	_refresh_map_guidance()
 	if cases_button != null:
 		var open_cases := state.story_timeline.available_events(state.calendar.cycle).size()
 		if state.opening_decision.status != OpeningDecision.Status.RESOLVED:
@@ -2554,4 +2554,39 @@ func _refresh_ui(message: String) -> void:
 			cases_button.text = "Дела секретаря"
 		else:
 			cases_button.text = "Дела секретаря · %d" % open_cases
+
+func _refresh_map_guidance() -> void:
+	var task := LOWLAND_RELIEF.tracking(state)
+	var topics: Array[Dictionary] = []
+	if state.can_govern() and not state.calendar.is_demo_complete():
+		topics = state.conversations.pending_story_topics(state)
+		var first_stop := LOWLAND_RELIEF.first_stop_pending(state)
+		for location_id: String in LOWLAND_RELIEF.TRACKING_STOPS:
+			if first_stop and location_id != "granary":
+				continue
+			var person_id: String = LOWLAND_RELIEF.TRACKING_STOPS[location_id]
+			if person_id not in state.conversations.people_at(location_id, state):
+				continue
+			var stop := LOWLAND_RELIEF.case_for(state, person_id)
+			if not stop.is_empty():
+				topics.append({"location_id": location_id, "label": stop["title"]})
+	illustrated_map.update_conversation_markers(topics)
+
+	tracked_task_locations.assign(task.get("stops", []))
+	var has_task := not task.is_empty()
+	tracked_task_button.visible = has_task
+	tracked_task_button.disabled = tracked_task_locations.is_empty()
+	objectives_label.visible = not has_task
+	objectives_label.text = "" if has_task else state.guide.next_instruction(state)
+	if has_task:
+		tracked_task_button.text = "%s · %s" % [task["title"], task["status"]]
+	(objectives_label.get_parent() as Control).visible = has_task or not objectives_label.text.is_empty()
+	if tracking_locations_shown:
+		illustrated_map.set_tracked_locations(tracked_task_locations)
+
+func _show_tracked_task() -> void:
+	if tracked_task_locations.is_empty():
+		return
+	tracking_locations_shown = true
+	illustrated_map.show_tracked_locations(tracked_task_locations)
 

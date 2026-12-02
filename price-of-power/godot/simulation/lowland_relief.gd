@@ -12,47 +12,74 @@ const CREDIT_PERIODS := 2
 const MONTHS: Array[String] = ["марта", "апреля", "мая", "июня", "июля", "августа"]
 const PERIODS: Array[String] = ["начало", "середина", "конец"]
 const PERIODS_GENITIVE: Array[String] = ["начала", "середины", "конца"]
+const TRACKING_STOPS := {"granary": "granary_keeper", "market": "zlata", "embassy": "vardan", "castle": "secretary"}
 
 static func available(state: WorldState) -> bool:
-	if state.calendar.is_demo_complete():
-		return false
-	var record := _record(state)
-	return _order_open(state, record) or _in_transit(record) or _receipt_open(state, record) or _credit_open(state, record)
+	return not tracking(state).is_empty()
 
 static func vardan_on_map(state: WorldState) -> bool:
 	return not case_for(state, "vardan").is_empty()
 
 static func first_stop_pending(state: WorldState) -> bool:
 	var record := _record(state)
-	return _order_open(state, record) and not bool(record.get("weighed", false)) and COURT_AUTHORITY.is_present(state, "granary_keeper")
+	return _order_open(state, record) and not bool(record.get("weighed", false)) and _is_present(state, "granary_keeper")
 
-static func map_hint(state: WorldState) -> String:
-	var record := _record(state)
-	if first_stop_pending(state):
-		return "Гаврила ждёт зерно. Начните с Марты в амбарах."
-	if _order_open(state, record):
-		if state.calendar.cycle == LAST_ORDER_PERIOD:
-			return "Последний период для отправки обоза. Выберите перевозчика на карте."
-		return "Выберите, кто повезёт зерно. Амбары, рынок или двор послов."
-	if _in_transit(record):
-		return "Зерно в пути. Ожидаемая доставка — %s. Можно заняться другими делами." % _period_text(int(record["delivery_cycle"]))
-	if _receipt_open(state, record):
-		return "Зерно доставлено. В амбарах ждёт расписка Гаврилы."
-	if _credit_open(state, record):
-		return "Осталось рассчитаться с Варданом во дворе послов."
-	return ""
-
-static func case_for(state: WorldState, person_id: String) -> Dictionary:
-	if state.calendar.is_demo_complete() or not state.characters.has(person_id) or not COURT_AUTHORITY.is_present(state, person_id):
+static func tracking(state: WorldState) -> Dictionary:
+	if state.calendar.is_demo_complete():
 		return {}
 	var record := _record(state)
-	if person_id == "granary_keeper":
-		if _receipt_open(state, record):
-			return _case("Обоз дошёл", "Марта достаёт записку Гаврилы из-за ремешка на весах. «Он велел отдать вам. Я сверила отметки. Все шесть мер доехали».", {
-				"relief_read_receipt": _option("Прочитать расписку Гаврилы")
-			})
-		if _in_transit(record):
-			return _case("Обоз в пути", _transit_brief(state, record), {})
+	if first_stop_pending(state):
+		var hint := "Гаврила ждёт зерно. Начните с Марты в амбарах."
+		if state.calendar.cycle == LAST_ORDER_PERIOD:
+			hint = "Последний период для отправки. Начните с Марты в амбарах."
+		return _tracked("weigh", hint, ["granary"])
+	if _order_open(state, record):
+		var stops: Array[String] = []
+		for location_id: String in TRACKING_STOPS:
+			if not case_for(state, TRACKING_STOPS[location_id]).is_empty():
+				stops.append(location_id)
+		if not stops.is_empty():
+			var hint := "Выберите, кто повезёт зерно."
+			if state.calendar.cycle == LAST_ORDER_PERIOD:
+				hint = "Последний период для отправки. Выберите, кто повезёт зерно."
+			return _tracked("choose", hint, stops)
+	if _in_transit(record):
+		var carrier: String = {"court": "Княжеские подводы", "guild": "Подводы Ярины", "river": "Лодки Вардана"}.get(record["route"], "Обоз")
+		var hint := "Зерно в пути. %s · ожидаемая доставка %s." % [carrier, _period_text(int(record["delivery_cycle"]))]
+		var stops: Array[String] = []
+		if _is_present(state, "granary_keeper"):
+			stops.append("granary")
+		return _tracked("in_transit", hint, stops)
+	var receipt_holder := _receipt_holder(state) if _receipt_open(record) else ""
+	if _credit_open(state, record) and _is_present(state, "vardan"):
+		var due := int(record["due_cycle"])
+		if receipt_holder.is_empty() or due == state.calendar.cycle:
+			var hint := "Осталось рассчитаться с Варданом во дворе послов до %s включительно." % _period_text(due, true)
+			return _tracked("credit", hint, ["embassy"])
+	if not receipt_holder.is_empty():
+		var prefix := "Зерно доставлено."
+		match str(record.get("credit", "")):
+			"paid": prefix = "С Варданом рассчитались."
+			"berth": prefix = "Причал предоставлен Вардану."
+		if receipt_holder == "granary_keeper":
+			return _tracked("receipt", "%s В амбарах ждёт расписка Гаврилы." % prefix, ["granary"])
+		return _tracked("receipt", "%s Расписка Гаврилы у Марека в замке." % prefix, ["castle"])
+	return {}
+
+static func _tracked(stage: String, status: String, stops: Array[String]) -> Dictionary:
+	return {"title": "Обоз для Гаврилы", "status": status, "stops": stops, "stage": stage}
+
+static func case_for(state: WorldState, person_id: String) -> Dictionary:
+	if state.calendar.is_demo_complete() or not _is_present(state, person_id):
+		return {}
+	var record := _record(state)
+	if _receipt_open(record) and person_id == _receipt_holder(state):
+		var brief := "Марта достаёт записку Гаврилы из-за ремешка на весах. «Он велел отдать вам. Я сверила отметки. Все шесть мер доехали»."
+		if person_id == "secretary":
+			brief = "Марек открывает книгу поставок. В ней лежит записка Гаврилы. «Все шесть мер доехали. Вот, прочтите сами»."
+		return _case("Обоз дошёл", brief, {"relief_read_receipt": _option("Прочитать расписку Гаврилы")})
+	if person_id == "granary_keeper" and _in_transit(record):
+		return _case("Обоз в пути", _transit_brief(state, record), {})
 	if person_id == "vardan" and _credit_open(state, record):
 		return _case("Расчёт за зерно", "Вардан кладёт перед вами расписку Гаврилы. «Все шесть мер на месте. Теперь мой черёд спросить про уговор». До %s включительно можно заплатить пять монет. Иначе до осенней выдачи его зерновые лодки первыми разгружаются у одного причала. Досмотр остаётся общим." % _period_text(int(record["due_cycle"]), true), {
 			"relief_repay": _option("Вернуть Вардану 5 монет", "В казне меньше пяти монет." if state.state_treasury < REPAYMENT else ""),
@@ -162,10 +189,16 @@ static func _order_open(state: WorldState, record: Dictionary) -> bool:
 static func _in_transit(record: Dictionary) -> bool:
 	return record.has("route") and not bool(record.get("delivered", false))
 
-static func _receipt_open(state: WorldState, record: Dictionary) -> bool:
-	return bool(record.get("delivered", false)) and not bool(record.get("receipt_read", false)) \
-		and state.calendar.cycle <= int(record.get("delivery_cycle", 0)) + 1 \
-		and COURT_AUTHORITY.is_present(state, "granary_keeper")
+static func _receipt_open(record: Dictionary) -> bool:
+	return bool(record.get("delivered", false)) and not bool(record.get("receipt_read", false))
+
+static func _receipt_holder(state: WorldState) -> String:
+	if _is_present(state, "granary_keeper"):
+		return "granary_keeper"
+	return "secretary" if _is_present(state, "secretary") else ""
+
+static func _is_present(state: WorldState, person_id: String) -> bool:
+	return state.characters.has(person_id) and COURT_AUTHORITY.is_present(state, person_id)
 
 static func _credit_open(state: WorldState, record: Dictionary) -> bool:
 	return record.get("credit") == "open" and state.calendar.cycle <= int(record.get("due_cycle", 0))

@@ -32,6 +32,7 @@ var active_person: String = ""
 var active_case_id: String = ""
 var person_hotspots: Dictionary = {}
 var dialogue_close: Button
+var dialogue_map: Button
 var portrait_actor: Control
 var navigation_bar: HBoxContainer
 var navigation_back: Button
@@ -127,13 +128,24 @@ func _create_dialogue_layer() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 10)
 	row.add_child(content)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	content.add_child(actions)
 	var close := Button.new()
 	dialogue_close = close
-	close.text = "← Вернуться в локацию"
+	close.text = "← В локацию"
 	close.tooltip_text = "Закрыть разговор (Esc)"
 	close.custom_minimum_size = Vector2(0, 42)
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close.pressed.connect(close_dialogue)
-	content.add_child(close)
+	actions.add_child(close)
+	dialogue_map = Button.new()
+	dialogue_map.name = "DialogueMap"
+	dialogue_map.text = "К карте"
+	dialogue_map.custom_minimum_size = Vector2(0, 42)
+	dialogue_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dialogue_map.pressed.connect(func(): back_requested.emit())
+	actions.add_child(dialogue_map)
 	dialogue_scroll = ScrollContainer.new()
 	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dialogue_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
@@ -259,7 +271,7 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	var field_case := str(case_data.get("id", "")).begins_with("lowland_relief")
 	var has_choices := can_reply and not options.is_empty()
 	dialogue_cost.visible = has_choices and not field_case
-	var focus_order: Array[Control] = [dialogue_close]
+	var focus_order: Array[Control] = [dialogue_close, dialogue_map]
 	if has_choices and field_case:
 		_add_dialogue_choices(options, focus_order)
 	if can_reply and not questions.is_empty():
@@ -288,6 +300,8 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 		complete.modulate = Color("b9c2b3")
 		dialogue_options.add_child(complete)
 	_cycle_focus(focus_order)
+	dialogue_close.focus_neighbor_right = dialogue_close.get_path_to(dialogue_map)
+	dialogue_map.focus_neighbor_left = dialogue_map.get_path_to(dialogue_close)
 	dialogue_layer.visible = true
 	dialogue_close.grab_focus()
 	dialogue_scroll.scroll_vertical = 0
