@@ -1,6 +1,7 @@
 extends SceneTree
 
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -164,6 +165,8 @@ func _run() -> void:
 	await _check_authority_confirmation(app, state)
 	await _check_family_letter_from_secretary(app, state)
 	await _check_lowland_route_from_map(app, state)
+	await _check_winter_convoy_from_map(app, state)
+	await _check_winter_convoy_from_map(app, state, true)
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
@@ -765,7 +768,7 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 		if location_id == "market":
 			chapter.resources["grain"] = 5
 			chapter.resources["wood"] = 1
-		if not await _open_lowland_contact(app, location_id, person_id):
+		if not await _open_map_contact(app, location_id, person_id):
 			chapter.resources["grain"] = grain_before
 			chapter.resources["wood"] = wood_before
 			break
@@ -843,7 +846,7 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			await process_frame
 		if not tracker.text.contains("расписка Гаврилы"):
 			failures.append("По прибытии обоза карта должна указать, где взять расписку")
-		if await _open_lowland_contact(app, "embassy", "vardan"):
+		if await _open_map_contact(app, "embassy", "vardan"):
 			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, "vardan")
 			var repay_title := str(case_data.get("options", {}).get("relief_repay", {}).get("title", ""))
 			var repay := _find_button(location.get("dialogue_options"), repay_title) if not repay_title.is_empty() else null
@@ -864,7 +867,7 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 				_press_key(KEY_ESCAPE)
 				await process_frame
 		await _click_tracked_task(app, ["granary"])
-		if await _open_lowland_contact(app, "granary", "granary_keeper"):
+		if await _open_map_contact(app, "granary", "granary_keeper"):
 			await _click_lowland_option(location, chapter, "granary_keeper", "relief_read_receipt")
 			var answer: Label = location.get("dialogue_answer")
 			if not answer.visible or not answer.text.contains("Гаврила"):
@@ -876,6 +879,94 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 	map.call("reset_overview")
+
+func _check_winter_convoy_from_map(app: Node, original: WorldState, through_family: bool = false) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка цепочки зимнего обоза")
+	await process_frame
+	var tracker := app.get("tracked_task_button") as Button
+	var switch := app.get("task_switch_button") as Button
+	if tracker == null or switch == null or switch.visible:
+		failures.append("До находки накладной переключать единственное дело не требуется")
+	var secretary := app.get("cases_button") as Button
+	_click(secretary.get_global_rect().get_center())
+	var event := chapter.story_timeline.contextual_definition(chapter, "granary_roof")
+	await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), event["choices"]["inspect"])
+	if through_family:
+		await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "Искать Самуила на карте")
+		if app.get("secretary_panel").visible or not tracker.text.contains("Пропавший зимний обоз"):
+			failures.append("Ссылка после находки должна открыть именно расследование на карте")
+	else:
+		var secretary_close := app.get("secretary_close_button") as Button
+		_click(secretary_close.get_global_rect().get_center())
+	await process_frame
+	var winter_title := str(WINTER_CONVOY.tracking(chapter).get("title", ""))
+	var relief_title := str(LOWLAND_RELIEF.tracking(chapter).get("title", ""))
+	if winter_title.is_empty() or relief_title.is_empty() or switch == null or not switch.is_visible_in_tree():
+		failures.append("Найденная накладная должна открыть второе дело на карте")
+	else:
+		if not root.get_visible_rect().encloses(switch.get_global_rect()) or tracker.get_global_rect().intersects(switch.get_global_rect()):
+			failures.append("Полоса дела и переключатель должны иметь отдельные видимые области")
+		var before_switch := tracker.text
+		_click(switch.get_global_rect().get_center())
+		await process_frame
+		if tracker.text == before_switch or (not tracker.text.contains(winter_title) and not tracker.text.contains(relief_title)):
+			failures.append("Переключатель должен менять видимое дело")
+		if not tracker.text.contains(winter_title):
+			_click(switch.get_global_rect().get_center())
+			await process_frame
+		await _click_tracked_task(app, ["barracks", "castle"])
+		var location := app.get("location_scene") as Control
+		var contact_location := "castle" if through_family else "barracks"
+		var contact := "sister" if through_family else "daren"
+		var first_option := "winter_lada" if through_family else "winter_guard"
+		var method := "family" if through_family else "gate"
+		if await _open_map_contact(app, contact_location, contact, "winter_convoy"):
+			await _click_winter_option(location, chapter, contact, first_option)
+			await _close_lowland_contact(location)
+			if chapter.facts.get("winter_convoy_method") != method or WINTER_CONVOY.tracking(chapter).get("stage") != "waiting":
+				failures.append("После разговора подсказка должна вести к назначенной встрече")
+			var advance := app.get("advance_button") as Button
+			var report := app.get("period_report_panel") as Control
+			for cycle in range(chapter.calendar.cycle, chapter.story_timeline.opening_cycle("east_gate_witness")):
+				_click(advance.get_global_rect().get_center())
+				await process_frame
+				if report.visible:
+					_press_key(KEY_ESCAPE)
+					await process_frame
+			await _click_tracked_task(app, ["temple"])
+			if await _open_map_contact(app, "temple", "samuil", "winter_convoy"):
+				var testimony := "seal" if through_family else "public"
+				await _click_winter_option(location, chapter, "samuil", "winter_testimony_" + testimony)
+				if not location.get("dialogue_answer").visible:
+					failures.append("Результат разговора с Самуилом должен быть виден сразу")
+				await _close_lowland_contact(location)
+				if chapter.facts.get("bridge_testimony") != ("sealed" if through_family else "public") or not WINTER_CONVOY.tracking(chapter).is_empty():
+					failures.append("Решение в храме должно сохранить показание и закрыть поиск")
+				if through_family and chapter.facts.get("bridge_witness_refuge") != "safe_house":
+					failures.append("Семья должна получить обещанное укрытие после закрытого разговора в храме")
+				if switch.visible or not tracker.text.contains(relief_title):
+					failures.append("После разговора карта должна вернуться к оставшемуся делу Гаврилы")
+				await _click_tracked_task(app, ["granary"])
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
+
+func _click_winter_option(location: Control, state: WorldState, person_id: String, option_id: String) -> void:
+	var case_data: Dictionary = WINTER_CONVOY.case_for(state, person_id)
+	var title := str(case_data.get("options", {}).get(option_id, {}).get("title", ""))
+	if title.is_empty():
+		failures.append("В расследовании должно быть доступно действие %s" % option_id)
+		return
+	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), title)
 
 func _click_tracked_task(app: Node, expected_locations: Array[String]) -> void:
 	var tracker := app.get("tracked_task_button") as Button
@@ -889,7 +980,7 @@ func _click_tracked_task(app: Node, expected_locations: Array[String]) -> void:
 	if locations.size() != expected_locations.size() or not expected_locations.all(func(id: String) -> bool: return id in locations):
 		failures.append("На карте должны быть подсвечены только места текущей задачи: %s" % [expected_locations])
 
-func _open_lowland_contact(app: Node, location_id: String, person_id: String) -> bool:
+func _open_map_contact(app: Node, location_id: String, person_id: String, case_id: String = "lowland_relief") -> bool:
 	var map: Control = app.get("illustrated_map")
 	var marker: Button = (map.get("_markers") as Dictionary).get(location_id)
 	if marker == null or not marker.text.begins_with("✦"):
@@ -905,8 +996,8 @@ func _open_lowland_contact(app: Node, location_id: String, person_id: String) ->
 		return false
 	_click(actor.get_global_rect().get_center())
 	await process_frame
-	if not location.get("dialogue_layer").visible or location.get("active_case_id") != "lowland_relief":
-		failures.append("Первая реплика %s должна открывать дело об обозе" % person_id)
+	if not location.get("dialogue_layer").visible or location.get("active_case_id") != case_id:
+		failures.append("Первая реплика %s должна открывать дело %s" % [person_id, case_id])
 		return false
 	return true
 

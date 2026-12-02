@@ -13,6 +13,7 @@ const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.g
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
@@ -68,6 +69,8 @@ var people_list_open: bool = false
 var intro_overlay: Control
 var objectives_label: Label
 var tracked_task_button: Button
+var task_switch_button: Button
+var tracked_task_id := "relief"
 var tracked_task_locations: Array[String] = []
 var tracking_locations_shown := false
 var illustrated_map: IllustratedCapitalMap
@@ -368,13 +371,24 @@ func _create_ui() -> void:
 	objectives_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	objectives_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	objectives_panel.add_child(objectives_label)
+	var task_row := HBoxContainer.new()
+	objectives_panel.add_child(task_row)
 	tracked_task_button = Button.new()
 	tracked_task_button.name = "TrackedTask"
+	tracked_task_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tracked_task_button.custom_minimum_size.y = 42
 	tracked_task_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tracked_task_button.add_theme_color_override("font_disabled_color", Color("d6cfba"))
 	tracked_task_button.tooltip_text = "Показать нужные места на карте"
 	tracked_task_button.pressed.connect(_show_tracked_task)
-	objectives_panel.add_child(tracked_task_button)
+	task_row.add_child(tracked_task_button)
+	task_switch_button = Button.new()
+	task_switch_button.name = "SwitchTask"
+	task_switch_button.custom_minimum_size = Vector2(145, 42)
+	task_switch_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	task_switch_button.tooltip_text = "Переключить дело на карте"
+	task_switch_button.pressed.connect(_switch_tracked_task)
+	task_row.add_child(task_switch_button)
 
 	var footer := PanelContainer.new()
 	footer.custom_minimum_size = Vector2(0, 62)
@@ -1117,6 +1131,8 @@ func _add_selected_story_result() -> void:
 	secretary_case_body.add_child(result)
 
 	var event_id := str(selected_story_record.get("event_id", ""))
+	if event_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
+		_add_secretary_button("Искать Самуила на карте", _show_winter_on_map)
 	if not event_id.is_empty():
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if _topic_follows_event(topic, event_id):
@@ -1582,6 +1598,10 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var response: String = state.conversations.choose(state, person_id, option_id)
 	if response.is_empty():
 		return
+	if option_id.begins_with("winter_"):
+		tracked_task_id = "winter"
+	elif option_id.begins_with("relief_"):
+		tracked_task_id = "relief"
 	if option_id in ["relief_weigh", "relief_read_receipt"]:
 		var updated: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated)
@@ -1593,7 +1613,8 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 		_play_ui_sound("click")
 		return
 	var remaining: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
-	_show_character_dialogue(person_id, {}, "", remaining)
+	var result_text := response if option_id.begins_with("winter_testimony_") else ""
+	_show_character_dialogue(person_id, {}, result_text, remaining)
 	if person_id not in state.conversations.people_at(selected_location_id, state):
 		location_scene.remove_person(person_id)
 	_play_ui_sound("decision")
@@ -2541,6 +2562,7 @@ func _reset_city_view() -> void:
 	_close_secretary()
 	_close_location_scene()
 	_close_building_panel()
+	tracked_task_id = "relief"
 	tracking_locations_shown = false
 	illustrated_map.set_tracked_locations([])
 	illustrated_map.reset_overview()
@@ -2614,7 +2636,13 @@ func _refresh_ui(message: String) -> void:
 			cases_button.text = "Дела секретаря · %d" % open_cases
 
 func _refresh_map_guidance() -> void:
-	var task := LOWLAND_RELIEF.tracking(state)
+	var relief := LOWLAND_RELIEF.tracking(state)
+	var winter := WINTER_CONVOY.tracking(state)
+	var tasks := {"relief": relief, "winter": winter}
+	if (tasks[tracked_task_id] as Dictionary).is_empty():
+		tracked_task_id = "winter" if not winter.is_empty() else "relief"
+	var task: Dictionary = tasks[tracked_task_id]
+	var other: Dictionary = tasks["winter" if tracked_task_id == "relief" else "relief"]
 	var topics: Array[Dictionary] = []
 	if state.can_govern() and not state.calendar.is_demo_complete():
 		topics = state.conversations.pending_story_topics(state)
@@ -2628,12 +2656,19 @@ func _refresh_map_guidance() -> void:
 			var stop := LOWLAND_RELIEF.case_for(state, person_id)
 			if not stop.is_empty():
 				topics.append({"location_id": location_id, "label": stop["title"]})
+		for location_id: String in WINTER_CONVOY.TRACKING_STOPS:
+			var stop := WINTER_CONVOY.case_for(state, WINTER_CONVOY.TRACKING_STOPS[location_id])
+			if not stop.is_empty():
+				topics.append({"location_id": location_id, "label": stop["title"]})
 	illustrated_map.update_conversation_markers(topics)
 
 	tracked_task_locations.assign(task.get("stops", []))
 	var has_task := not task.is_empty()
+	(tracked_task_button.get_parent() as Control).visible = has_task
 	tracked_task_button.visible = has_task
 	tracked_task_button.disabled = tracked_task_locations.is_empty()
+	task_switch_button.visible = not other.is_empty()
+	task_switch_button.text = str(other.get("title", ""))
 	objectives_label.visible = not has_task
 	objectives_label.text = "" if has_task else state.guide.next_instruction(state)
 	if has_task:
@@ -2647,4 +2682,17 @@ func _show_tracked_task() -> void:
 		return
 	tracking_locations_shown = true
 	illustrated_map.show_tracked_locations(tracked_task_locations)
+
+func _switch_tracked_task() -> void:
+	tracked_task_id = "winter" if tracked_task_id == "relief" else "relief"
+	_refresh_map_guidance()
+	_show_tracked_task()
+
+func _show_winter_on_map() -> void:
+	_close_secretary()
+	tracked_task_id = "winter"
+	_refresh_map_guidance()
+	_show_tracked_task()
+	if not tracked_task_button.disabled:
+		tracked_task_button.grab_focus()
 

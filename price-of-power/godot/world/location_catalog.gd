@@ -21,7 +21,7 @@ const DEFINITIONS: Dictionary = {
 	"school": {"title": "Школьный двор", "hotspots": {"tikhon": Vector2(0.55, 0.57)}},
 	"granary": {"title": "Княжеские амбары", "hotspots": {"granary_keeper": Vector2(0.46, 0.54)}},
 	"embassy": {"title": "Двор послов", "hotspots": {"envoy": Vector2(0.40, 0.51), "vardan": Vector2(0.68, 0.54)}},
-	"temple": {"title": "Храмовый двор", "hotspots": {"chaplain": Vector2(0.38, 0.54), "savva": Vector2(0.65, 0.57)}},
+	"temple": {"title": "Храмовый двор", "hotspots": {"chaplain": Vector2(0.38, 0.54), "savva": Vector2(0.65, 0.57), "samuil": Vector2(0.65, 0.57)}},
 	"smithy": {"title": "Оружейная кузница", "hotspots": {"forge_master": Vector2(0.54, 0.58)}}
 }
 

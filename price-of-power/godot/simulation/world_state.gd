@@ -29,6 +29,7 @@ const CORE_CAST: Dictionary = {
 	"tikhon": {"name": "Тихон Лучин", "affection": 0, "respect": 5, "trust": 2, "courage": 35, "conscience": 79, "ambition": 48, "violence": 3},
 	"vardan": {"name": "Вардан Речной", "affection": -4, "respect": 2, "trust": -14, "courage": 74, "conscience": 21, "ambition": 88, "violence": 73},
 	"savva": {"name": "Савва Лунь", "affection": 0, "respect": 0, "trust": -4, "courage": 29, "conscience": 61, "ambition": 28, "violence": 7},
+	"samuil": {"name": "Самуил", "affection": 0, "respect": 0, "trust": 0, "courage": 36, "conscience": 73, "ambition": 18, "violence": 5},
 	"heir": {"name": "Всеволод, наследник", "affection": 62, "respect": 18, "trust": 56, "courage": 40, "conscience": 70, "ambition": 35, "violence": 5},
 	"daughter": {"name": "Милица, дочь князя", "affection": 68, "respect": 4, "trust": 61, "courage": 37, "conscience": 78, "ambition": 18, "violence": 2}
 }

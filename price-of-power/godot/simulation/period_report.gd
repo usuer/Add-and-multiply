@@ -1,6 +1,7 @@
 extends RefCounted
 
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const MAX_HIGHLIGHTS := 3
 
 const METRIC_LABELS: Dictionary = {
@@ -29,6 +30,7 @@ static func capture(state: WorldState) -> Dictionary:
 		"topics": state.conversations.pending_story_topics(state),
 		"battle_status": state.army.status,
 		"relief_status": LOWLAND_RELIEF.tracking(state).get("status", ""),
+		"winter_stage": WINTER_CONVOY.tracking(state).get("stage", ""),
 		"payment_deadline": LOWLAND_RELIEF.payment_deadline(state),
 		"grain_stage": state.grain_crisis.stage,
 		"projects": state.development.active_projects.duplicate(true),
@@ -58,6 +60,12 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 	var payment_deadline := LOWLAND_RELIEF.payment_deadline(state)
 	if not payment_deadline.is_empty() and payment_deadline != before.get("payment_deadline", ""):
 		priorities.append("Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline])
+	var winter := WINTER_CONVOY.tracking(state)
+	var last_day := state.calendar.cycle == int(winter.get("deadline", 0))
+	if winter.get("stage") == "audience" and (before.get("winter_stage") != "audience" or last_day):
+		var tip := str(winter["status"])
+		notes.append(tip)
+		priorities.append(tip)
 	for index in range(int(before["report_count"]), timeline.reports.size()):
 		var report: Dictionary = timeline.reports[index]
 		notes.append("%s. %s" % [report["title"], report["text"]])
@@ -68,7 +76,8 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			var definition := timeline.contextual_definition(state, event_id)
 			var new_case := "Новое дело у секретаря — «%s»." % definition["title"]
 			notes.append(new_case)
-			new_cases.append(new_case)
+			if event_id != WINTER_CONVOY.WITNESS_EVENT or winter.get("stage") != "audience":
+				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
 	for topic: Dictionary in topics:
 		if topic not in before["topics"]:

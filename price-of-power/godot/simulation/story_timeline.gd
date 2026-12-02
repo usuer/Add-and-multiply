@@ -646,7 +646,12 @@ func _neglect_consequence(state: WorldState, event_id: String) -> String:
 			state.facts["second_seal_investigation"] = "trail_cold"
 			return "Когда Марек послал за Саввой, в его доме уже никого не было. В печи канцелярии нашли края обгоревших листов. На одном осталась дата, а строку с именем прочитать уже нельзя."
 		"east_gate_witness":
-			return "Марек приготовил лист для допроса и так и не дождался возчика. Соседи видели, как Самуил увёз дочь из Ардена. Теперь в деле только бумага с его подписью."
+			match str(state.facts.get("winter_convoy_method", "")):
+				"gate":
+					return "Самуил дважды приходил к храму. На третий день настоятель видел его на дороге из Ардена с дочерью. Выписка Дарена осталась у Марека рядом с накладной. Самуил так и не успел объяснить, кто принял телегу."
+				"family":
+					return "Когда Лада пришла к храму, там была только записка от дочери Самуила. «Отец больше ждать не может. Мы уехали к тётке». Марек оставил накладную в деле. Подпись есть, рассказа пока нет."
+			return "Марек приготовил лист для показания и так и не дождался возчика. Соседи видели, как Самуил увёз дочь из Ардена. В деле осталась накладная с его подписью."
 		"smiths_dispute":
 			state.resources["tools"] = maxi(0, int(state.resources.get("tools", 0)) - 2)
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, -5, "Княжеский двор две недели не отвечал на остановку кузниц.")
@@ -747,6 +752,19 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 			event["summary"] = str(event["summary"]).replace("Смотрительница Марта заметила", "Дежурный писец заметил").replace("У Марты", "У писца")
 	if event_id == "dead_prince_order" and bool(state.facts.get("bridge_receipt_found", false)):
 		event["summary"] += " Марек кладёт рядом накладную из амбара. «Смотрите. В обеих бумагах приписано “через Восточные ворота”. Надо посмотреть книгу караула. По одной приписке я ведь не скажу, кто провёз мешки»."
+	if event_id == "east_gate_witness":
+		match str(state.facts.get("winter_convoy_method", "")):
+			"gate":
+				event["location"] = "Храмовый двор"
+				event["summary"] = "Самуил ждёт у стены храма. Марек показывает ему выписку, которую сделал Дарен. «Вот эта метка моя. Доски с моста сняли в понедельник. А во вторник я видел, как у Восточных ворот с моей телеги снимали мешки. Могу описать, кто их принимал».\n\nСамуил просит записать показание у Марека. Его дочь работает у человека, которому семья должна деньги. Если тот узнает о разговоре, её могут выгнать."
+			"family":
+				event["location"] = "Храмовый двор"
+				event["summary"] = "Лада передала через дочь Самуила, где встретиться. Он ждёт у церковной двери. «Телегу узнал по метке. И того, кто брал с неё мешки, могу описать. Только у дочери здесь работа. Если хозяин узнает про встречу, выгонит её. А мы ему ещё деньги должны»."
+				if COURT_AUTHORITY.is_present(state, "sister"):
+					event["summary"] += "\n\nЛада знает мельничиху, у которой можно переждать, если Самуил даст закрытое показание. Он просит не называть его имени до суда."
+					event["choices"]["seal"] = "Записать показание тайно и укрыть семью у мельничихи"
+				else:
+					event["summary"] += " Самуил просит закрыть запись и не называть его имени до суда."
 	if event_id == "dead_prince_order" and state.facts.get("marek_briefing") == "evidence_first":
 		event["summary"] += " Марек, как вы просили, сначала показывает даты. «Можно позвать человека, который записал передачу ключей. Имя в книге есть»."
 	if event_id == "smiths_dispute" and bool(state.facts.get("bridge_receipt_found", false)):
@@ -801,10 +819,12 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 			event["summary"] += " Марек приготовил копию книги, чтобы тут же проверить номера приказов."
 		if bool(state.facts.get("bridge_receipt_found", false)):
 			event["summary"] += " Савва просит накладную с Восточных ворот. Говорит, что знает, откуда в ней подпись Самуила."
-		if state.facts.get("bridge_testimony") == "sealed":
-			event["summary"] += " Показание Самуила Марек хранит отдельно. Он обещал до суда не называть его имени."
+		if _can_compare_east_gate_log(state):
+			event["summary"] += " Марек взял выписку Дарена и открытое показание Самуила. Если Савва принесёт список, писец сверит номера с записью у ворот."
 		elif state.facts.get("bridge_witness_refuge") == "safe_house":
-			event["summary"] += " Через Ладу можно спросить Самуила о подробностях, пока семья остаётся в укрытии."
+			event["summary"] += " Лада знает, как передать вопрос Самуилу, пока семья остаётся у мельничихи. Адрес хозяину его дочери не назовут."
+		elif state.facts.get("bridge_testimony") == "sealed":
+			event["summary"] += " Показание Самуила Марек хранит отдельно. Он обещал до суда не называть его имени."
 		if state.facts.get("grain_report_read") == "agent":
 			event["summary"] += " Марек отметил на карте дорогу из донесения агента. Он попросит Савву показать, где с неё свернули телеги."
 	if event_id == "market_speech":
@@ -1043,6 +1063,27 @@ func choice_gold_cost(event_id: String, choice_id: String) -> int:
 		"tikhon_pump:workshop": return 8
 	return 0
 
+func _can_compare_east_gate_log(state: WorldState) -> bool:
+	return state.facts.get("bridge_gate_log_copied", false) and state.facts.get("bridge_testimony") == "public"
+
+func _savva_corroboration(state: WorldState, choice_id: String) -> String:
+	var result := ""
+	if state.facts.get("marek_copy_saved", false):
+		state.facts["second_seal_order_proof"] = true
+		result += " Марек попросил Савву повторить номера и нашёл в своей копии строки, которые под ними шли. Два номера в книге принадлежат обычным пропускам. Канцелярия распоряжений, о которых говорит Савва, не выдавала."
+	if choice_id == "arrest":
+		return result
+	if _can_compare_east_gate_log(state):
+		state.facts["bridge_gate_log_matched"] = true
+		state.facts["second_seal_order_proof"] = true
+		if choice_id == "meet":
+			result += " Когда лекарь перевязал рану, Савва достал принесённый в часовню список."
+		result += " Марек нашёл в списке распоряжение на выдачу зерна. Даренова выписка с тем же номером относилась к обычному пропуску телеги, которую Самуил видел у Восточных ворот. «Вот откуда взяли номер. Распоряжения о выдаче под ним не было. Кто подменил бумагу, ещё придётся выяснить»."
+	elif state.facts.get("bridge_testimony") == "sealed" or state.facts.get("bridge_witness_refuge") == "safe_house":
+		state.facts["second_seal_order_proof"] = true
+		result += " Марек достал показание Самуила и сравнил его с ответами Саввы. Возчик узнал свою телегу по метке. Савва назвал, куда с неё перегрузили мешки. Оба указали на одного человека у ворот."
+	return result
+
 func choose(state: WorldState, event_id: String, choice_id: String) -> bool:
 	if not can_choose(state, event_id, choice_id):
 		return false
@@ -1065,15 +1106,9 @@ func choose(state: WorldState, event_id: String, choice_id: String) -> bool:
 				outcome += " Когда Марек дошёл до свежей расписки с вашей подписью, кто-то у весов спросил: «Это уже после похорон?» Пришлось ответить, что да. С переправы больше не присылали обещанных лодок."
 	if event_id == "granary_roof" and not COURT_AUTHORITY.is_present(state, "granary_keeper"):
 		outcome = outcome.replace("Марта нашла", "Писец нашёл").replace("Марта подняла", "Писец поднял").replace("Марта вывела", "Писец вывел").replace("Марта отправила", "Писец отправил")
-	if event_id == "savva_at_chapel" and bool(state.facts.get("marek_copy_saved", false)):
-		state.facts["second_seal_order_proof"] = true
-		outcome += " Марек попросил Савву повторить номера и нашёл в своей копии строки, которые под ними шли. Два номера в книге принадлежат обычным пропускам. Канцелярия распоряжений, о которых говорит Савва, не выдавала."
 	if event_id == "savva_at_chapel":
 		state.facts["savva_named_vardan"] = true
-	var verified_witness: bool = state.facts.get("bridge_testimony") == "sealed" or state.facts.get("bridge_witness_refuge") == "safe_house"
-	if event_id == "savva_at_chapel" and choice_id != "arrest" and verified_witness:
-		state.facts["second_seal_order_proof"] = true
-		outcome += " Марек достал показание Самуила и сравнил его с ответами Саввы. Возчик узнал свою телегу по метке. Савва назвал, куда с неё перегрузили мешки. Оба указали на одного человека у ворот."
+		outcome += _savva_corroboration(state, choice_id)
 	state.add_fatigue(4)
 	resolved[event_id] = {"choice": choice_id, "cycle": state.calendar.cycle, "outcome": outcome, "title": presented["title"], "choice_title": presented["choices"][choice_id]}
 	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "story_event_resolved", "event": event_id, "choice": choice_id})
@@ -1137,7 +1172,7 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			state.facts["granary_roof"] = "inspecting"
 			state.facts["bridge_receipt_found"] = true
 			var source := "Отец у постели говорил, что доски с моста увезли ещё в понедельник." if state.facts.get("father_warned_of_traitor", false) else "В письме плотников Марек нашёл дату снятия настила: понедельник."
-			return "Марта подняла накладную с пола и отнесла Мареку. По ней обоз во вторник приняли у Восточных ворот. В книге тем же числом записан переход по мосту в Долинную область. %s Под накладной расписался возчик Самуил. Марек велел его позвать. Над полками всё ещё капает." % source
+			return "Марта подняла накладную с пола и отнесла Мареку. По ней обоз во вторник приняли у Восточных ворот. В книге тем же числом записан переход по мосту в Долинную область. %s Под накладной расписался возчик Самуил. Его можно разыскать в городе. Над полками всё ещё капает." % source
 		"granary_roof:relocate":
 			var water_gate_repaired: bool = state.facts.get("forge_priorities") == "water_parts"
 			state.resources["grain"] = maxi(0, int(state.resources["grain"]) - (0 if water_gate_repaired else 2))
@@ -1161,15 +1196,19 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			return "Троих стражников отстранили и велели ждать допроса под надзором. «На грамоте стоял привычный знак. Что я должен был проверять?» — спросил старший. Соседние караулы теперь задерживают даже обычные пропуска, пока не увидят подпись в книге."
 		"east_gate_witness:seal":
 			state.facts["bridge_testimony"] = "sealed"
+			if state.facts.get("winter_convoy_method") == "family" and COURT_AUTHORITY.is_present(state, "sister"):
+				state.facts["bridge_witness_refuge"] = "safe_house"
+				return "Марек записал приметы человека у ворот и запечатал показание. Самуил забрал копию обещания о тайне. Лада отвела его с дочерью к мельничихе и договорилась, как передавать вызовы. «Я с утра должна была на работу», — сказала дочь. Лада осталась у двери, пока та писала записку хозяину."
 			return "Самуил описал метку на своей телеге и человека, который встретил груз. «Кому он служит, я не видел и за других не отвечу». Марек записал именно эти слова. Возчик унёс копию обещания держать его имя в тайне до суда."
 		"east_gate_witness:public":
 			state.facts["bridge_testimony"] = "public"
 			var guilds := state.factions["guilds"] as FactionState
 			guilds.react(state.calendar.cycle, 2, "Возчик подтвердил разницу между княжеской книгой и реальной выдачей.")
-			return "Самуил при старшинах показал подпись и рассказал, кто ждал его телегу. Люди начали спрашивать о грузе у караула. К вечеру хозяин, которому семья должна деньги, нашёл Самуила. Уже после разговора тот пришёл к Мареку и попросил убрать имена родных из записи."
+			return "Самуил вышел к Восточным воротам вместе с Мареком, показал старшинам подпись и рассказал, кто ждал его телегу. К вечеру хозяин снял его дочь со смены. Самуил вернулся к писцу. «Моё имя пусть стоит. Её вычеркните, она у ворот не была»."
 		"east_gate_witness:refuse":
 			state.facts["bridge_testimony"] = "document_only"
-			return "Самуил увёл дочь домой, так и не дав показаний. Марек вложил накладную в папку. Следующий, кого можно спросить о грузе, — писец с Восточных ворот."
+			var documents := "Марек оставил в папке накладную и выписку Дарена." if state.facts.get("bridge_gate_log_copied", false) else "Марек оставил в папке накладную."
+			return "Самуил забрал шапку и позвал дочь домой. Им не придётся объяснять хозяину, зачем возчика звали к князю. %s В бумагах есть дата и подпись, а кто принимал мешки, по ним пока не узнать." % documents
 		"smiths_dispute:mediate":
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, 3, "Князь лично выслушал спор ремесленников с казной.")
 			(state.characters["zlata"] as CharacterState).remember(state.calendar.cycle, "first_commission", "Вы доверили ей независимо сверить счета оружейного двора и казны.", {"respect": 4, "trust": 2})

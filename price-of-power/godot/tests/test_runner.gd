@@ -7,6 +7,7 @@ const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 
 var failures: Array[String] = []
 
@@ -62,6 +63,8 @@ func _initialize() -> void:
 	_test_questions_do_not_replace_decisions()
 	_test_forge_request_changes_the_grain_route()
 	_test_opening_evidence_creates_a_distinct_branch()
+	_test_winter_convoy_methods_preserve_distinct_evidence()
+	_test_winter_convoy_respects_the_canonical_deadline()
 	_test_recovered_grain_reaches_its_chosen_destination_once()
 	_test_grain_debt_hearing_has_distinct_settlements_and_deadlines()
 	_test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment()
@@ -81,7 +84,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 69 checks")
+		print("PASS Godot foundation: 71 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -656,6 +659,102 @@ func _test_opening_evidence_creates_a_distinct_branch() -> void:
 		state.advance_period()
 	_expect(state.story_timeline.choose(state, "savva_at_chapel", "safe_passage"), "После показаний должно быть можно встретиться с Саввой")
 	_expect(state.facts.get("second_seal_order_proof") == true, "Независимые свидетельства должны давать альтернативный путь к доказательству")
+
+func _test_winter_convoy_methods_preserve_distinct_evidence() -> void:
+	var state := WorldState.new()
+	state.advance_period()
+	_expect(WINTER_CONVOY.tracking(state).is_empty() and not WINTER_CONVOY.samuil_present(state),
+		"Поиск зимнего обоза открывается только после находки накладной")
+	_expect(state.story_timeline.choose(state, "granary_roof", "inspect"), "Игрок может спасти накладную при протечке")
+	var tracking := WINTER_CONVOY.tracking(state)
+	var stops: Array = tracking.get("stops", [])
+	_expect(tracking.get("stage") == "search" and stops.size() == 2 and "barracks" in stops and "castle" in stops,
+		"После находки карта предлагает два места поиска Самуила")
+	var snapshot := state.to_data()
+	for route: Array in [["daren", "winter_guard", "gate", "public"], ["sister", "winter_lada", "family", "seal"]]:
+		var investigation := WorldState.from_data(snapshot)
+		var person_id: String = route[0]
+		var first_choice: String = route[1]
+		var method: String = route[2]
+		var testimony: String = route[3]
+		var case_data := WINTER_CONVOY.case_for(investigation, person_id)
+		_expect(case_data.get("id") == "winter_convoy" and case_data.get("options", {}).has(first_choice),
+			"У собеседника должен открываться действительный способ поиска")
+		_expect(not investigation.conversations.choose(investigation, person_id, first_choice).is_empty()
+			and investigation.facts.get("winter_convoy_method") == method,
+			"Выбранный способ поиска должен записываться через разговор")
+		var alternative_person := "sister" if person_id == "daren" else "daren"
+		var alternative_choice := "winter_lada" if person_id == "daren" else "winter_guard"
+		_expect(investigation.conversations.choose(investigation, alternative_person, alternative_choice).is_empty()
+			and investigation.facts.get("winter_convoy_method") == method,
+			"Поздний разговор не должен заменять согласованный способ поиска")
+		var file := str(SEAL_CASE_FILE.entries(investigation))
+		_expect(file.contains("Караульная книга Восточных ворот") == (method == "gate") and not file.contains("Подмена распоряжения подтверждена"),
+			"Папка должна хранить только найденный источником документ без преждевременного вывода")
+		_expect(WINTER_CONVOY.tracking(investigation).get("stage") == "waiting"
+			and "samuil" not in investigation.conversations.people_at("temple", investigation),
+			"До назначенного периода Самуил не должен появляться во дворе храма")
+		investigation = WorldState.from_data(investigation.to_data())
+		while investigation.calendar.cycle < investigation.story_timeline.opening_cycle("east_gate_witness"):
+			investigation.advance_period()
+		var audience := WINTER_CONVOY.tracking(investigation)
+		_expect(audience.get("stage") == "audience" and audience.get("stops") == ["temple"]
+			and "samuil" in investigation.conversations.people_at("temple", investigation),
+			"После загрузки в назначенный период карта и сцена должны вести к Самуилу")
+		_expect(str(investigation.period_report.get("highlights", [])).contains("Самуил ждёт в храме"),
+			"Краткая сводка должна сообщить о встрече в тот период, когда она открылась")
+		_expect(not investigation.conversations.choose(investigation, "samuil", "winter_testimony_" + testimony).is_empty(),
+			"Самуила можно выслушать в храме")
+		var decision: Dictionary = investigation.story_timeline.resolved.get("east_gate_witness", {})
+		_expect(decision.get("choice") == testimony and investigation.facts.get("bridge_testimony") == ("public" if testimony == "public" else "sealed"),
+			"Разговор на карте должен записывать ту же судьбу показания, что и канцелярия")
+		_expect(not investigation.story_timeline.choose(investigation, "east_gate_witness", "refuse")
+			and WINTER_CONVOY.tracking(investigation).is_empty()
+			and "samuil" not in investigation.conversations.people_at("temple", investigation),
+			"После показаний канцелярия, карта и состав храма должны отразить закрытие дела")
+		_expect(investigation.facts.get("bridge_witness_refuge") == ("safe_house" if method == "family" else null),
+			"Лада может исполнить обещание укрыть семью после согласия на закрытые показания")
+		_expect(not investigation.facts.get("second_seal_order_proof", false),
+			"Показания Самуила не должны преждевременно доказывать подлог")
+		while investigation.calendar.cycle < 9:
+			investigation.advance_period()
+		var before_savva := investigation.to_data()
+		_expect(investigation.story_timeline.choose(investigation, "savva_at_chapel", "safe_passage")
+			and investigation.facts.get("second_seal_order_proof") == true,
+			"Только после разговора с Саввой запись должна помочь доказать, что приказы подложные")
+		_expect(bool(investigation.facts.get("bridge_gate_log_matched", false)) == (method == "gate"),
+			"Сверка караульной книги должна принадлежать только способу поиска через Дарена")
+		if method == "gate":
+			file = str(SEAL_CASE_FILE.entries(investigation))
+			_expect(file.contains("Подмена распоряжения подтверждена") and file.contains("Кто её устроил, пока неизвестно"),
+				"Выписка и показания подтверждают подлог, а не имя виновного")
+			var arrest := WorldState.from_data(before_savva)
+			_expect(arrest.story_timeline.choose(arrest, "savva_at_chapel", "arrest")
+				and not arrest.facts.get("bridge_gate_log_matched", false) and not arrest.facts.get("second_seal_order_proof", false),
+				"Задержание Саввы не должно подменять сверку независимых показаний")
+
+func _test_winter_convoy_respects_the_canonical_deadline() -> void:
+	var state := WorldState.new()
+	state.advance_period()
+	var repaired := WorldState.from_data(state.to_data())
+	repaired.story_timeline.choose(repaired, "granary_roof", "repair")
+	_expect(WINTER_CONVOY.tracking(repaired).is_empty(), "Ремонт амбара не должен выдавать неполученную улику")
+	state.story_timeline.choose(state, "granary_roof", "inspect")
+	var deadline := state.story_timeline.deadline_cycle("east_gate_witness")
+	while state.calendar.cycle < deadline:
+		state.advance_period()
+	_expect(not state.conversations.choose(state, "sister", "winter_lada").is_empty()
+		and WINTER_CONVOY.samuil_present(state),
+		"Выбранный в последний доступный период путь должен сразу привести к Самуилу")
+	var direct := WorldState.from_data(state.to_data())
+	_expect(direct.story_timeline.choose(direct, "east_gate_witness", "public")
+		and WINTER_CONVOY.tracking(direct).is_empty(),
+		"Канцелярия сохраняет действие над тем же показанием и закрывает путь на карте")
+	state.advance_period()
+	_expect(state.story_timeline.resolved.get("east_gate_witness", {}).get("choice") == "neglected"
+		and WINTER_CONVOY.tracking(state).is_empty()
+		and state.conversations.choose(state, "samuil", "winter_testimony_seal").is_empty(),
+		"После истечения срока Самуил уезжает, а обещание нельзя принять задним числом")
 
 func _test_recovered_grain_reaches_its_chosen_destination_once() -> void:
 	const CASE_ID := "grain_restitution"
