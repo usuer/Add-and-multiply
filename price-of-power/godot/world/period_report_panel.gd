@@ -6,6 +6,7 @@ signal archive_step_requested(step: int)
 
 var close_button: Button
 var secretary_button: Button
+var details_button: Button
 var panel: PanelContainer
 var date_label: Label
 var pager: HBoxContainer
@@ -15,6 +16,8 @@ var next_button: Button
 var scroll: ScrollContainer
 var content: VBoxContainer
 var preferred_height: float = 250.0
+var _current_report: Dictionary = {}
+var _details_open := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -75,6 +78,8 @@ func _ready() -> void:
 	column.add_child(actions)
 	secretary_button = _action("PeriodReportSecretary", "К делам секретаря", func(): secretary_requested.emit())
 	actions.add_child(secretary_button)
+	details_button = _action("PeriodReportDetails", "Подробнее", _toggle_details)
+	actions.add_child(details_button)
 	close_button = _action("PeriodReportClose", "Продолжить", func(): dismiss_requested.emit())
 	actions.add_child(close_button)
 	resized.connect(_layout_panel)
@@ -83,33 +88,73 @@ func _ready() -> void:
 func show_report(report: Dictionary, page: int, total: int, campaign_finished: bool) -> void:
 	if report.is_empty():
 		return
+	_current_report = report
+	_details_open = false
 	date_label.text = str(report.get("date", ""))
 	pager.visible = total > 1
 	page_label.text = "%d / %d" % [page, total]
 	previous_button.disabled = page <= 1
 	next_button.disabled = page >= total
+	secretary_button.visible = page == total and (campaign_finished or bool(report.get("has_secretary_items", false)))
+	secretary_button.text = "Читать эпилог" if campaign_finished else "К делам секретаря"
+	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty()
+	visible = true
+	_render_content()
+	_update_focus()
+	close_button.grab_focus()
+
+func _toggle_details() -> void:
+	_details_open = not _details_open
+	_render_content()
+
+func _render_content() -> void:
 	for child: Node in content.get_children():
 		content.remove_child(child)
 		child.queue_free()
-	var changes: Array = report.get("changes", [])
-	var notes: Array = report.get("notes", [])
-	if not notes.is_empty():
-		_add_heading("Новости")
-		for value in notes:
-			var note := Label.new()
-			note.text = "•  " + str(value)
-			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			content.add_child(note)
-	_add_changes(changes)
+	details_button.text = "Свернуть подробности" if _details_open else "Подробнее"
+	var notes: Array = _current_report.get("notes", [])
+	var changes: Array = _current_report.get("changes", [])
 	var pager_height := 52.0 if pager.visible else 0.0
-	preferred_height = clampf(175.0 + pager_height + changes.size() * 27.0 + notes.size() * 55.0, 230.0, 510.0)
+	if _details_open:
+		if not notes.is_empty():
+			_add_heading("Донесения и расчёты")
+			for value in notes:
+				_add_note("•  " + str(value))
+		_add_changes(changes)
+		preferred_height = clampf(210.0 + pager_height + changes.size() * 27.0 + notes.size() * 55.0, 285.0, 510.0)
+	else:
+		var highlights: Array = _current_report.get("highlights", [])
+		if not _current_report.has("highlights"):
+			highlights = _legacy_highlights(notes)
+		if highlights.is_empty():
+			_add_note("Период прошёл спокойно.")
+		else:
+			for value in highlights:
+				_add_note("•  " + str(value))
+		preferred_height = 230.0 + pager_height + highlights.size() * 39.0
 	_layout_panel()
-	secretary_button.visible = page == total and (campaign_finished or bool(report.get("has_secretary_items", false)))
-	secretary_button.text = "Читать эпилог" if campaign_finished else "К делам секретаря"
-	visible = true
 	scroll.set_deferred("scroll_vertical", 0)
-	_update_focus()
-	close_button.grab_focus()
+
+func _legacy_highlights(notes: Array) -> Array[String]:
+	var result: Array[String] = []
+	for value in notes:
+		var note := str(value)
+		if note.begins_with("Месячный расчёт казны"):
+			continue
+		var headline := note.get_slice(". ", 0)
+		if headline.length() > 125:
+			headline = headline.left(122).rsplit(" ", true, 1)[0] + "…"
+		if not headline.is_empty():
+			result.append(headline)
+		if result.size() == 3:
+			break
+	return result
+
+func _add_note(caption: String) -> void:
+	var note := Label.new()
+	note.text = caption
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	content.add_child(note)
 
 func _add_changes(changes: Array) -> void:
 	if changes.is_empty():
@@ -156,7 +201,7 @@ func _action(node_name: String, caption: String, callback: Callable) -> Button:
 
 func _update_focus() -> void:
 	var focus_order: Array[Button] = []
-	for button: Button in [previous_button, next_button, secretary_button, close_button]:
+	for button: Button in [previous_button, next_button, secretary_button, details_button, close_button]:
 		if button.is_visible_in_tree() and not button.disabled:
 			focus_order.append(button)
 	for index in range(focus_order.size()):

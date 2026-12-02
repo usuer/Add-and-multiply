@@ -15,6 +15,17 @@ const ORDERS: Dictionary = {
 	"archers": {"volley": "Прицельный залп", "suppress": "Подавляющий огонь", "withdraw": "Отойти за пехоту"},
 	"cavalry": {"flank": "Обойти фланг", "charge": "Ударить в лоб", "reserve": "Остаться в резерве"}
 }
+const ORDER_FORECASTS: Dictionary = {
+	"shield": {"kind": "hold", "movement": "Дружина держит строй и прикрывается щитами."},
+	"advance": {"kind": "advance", "target_id": "spears", "movement": "Короткое наступление прямо, затем возврат к строю."},
+	"hold": {"kind": "hold", "target_id": "raiders", "movement": "Дружина остаётся на рубеже и встречает натиск."},
+	"volley": {"kind": "fire", "target_id": "spears", "movement": "Стрелки дают залп со своей позиции."},
+	"suppress": {"kind": "fire", "target_id": "bows", "movement": "Стрелки ведут огонь со своей позиции."},
+	"withdraw": {"kind": "hold", "movement": "На этот ход стрелки укрываются за пехотой."},
+	"flank": {"kind": "flank", "target_id": "bows", "movement": "Короткий выход по правому краю и возврат к строю."},
+	"charge": {"kind": "charge", "target_id": "spears", "movement": "Конница выходит вперёд и затем возвращается к строю."},
+	"reserve": {"kind": "hold", "movement": "Конница остаётся в резерве и восстанавливает боевой дух."}
+}
 
 @export var status: BattleStatus = BattleStatus.NONE
 @export var turn: int = 0
@@ -62,16 +73,50 @@ func start_combat() -> bool:
 	return true
 
 func issue_order(unit_id: String, order_id: String) -> bool:
-	if status != BattleStatus.FIGHTING or not friendly.has(unit_id) or int(friendly[unit_id]["count"]) <= 0: return false
-	if not (ORDERS[unit_id] as Dictionary).has(order_id): return false
+	if not _can_order(unit_id, order_id): return false
 	pending_orders[unit_id] = order_id
 	return true
 
+func active_unit_ids() -> Array[String]:
+	var result: Array[String] = []
+	for unit_id: String in UNIT_NAMES:
+		if int(friendly.get(unit_id, {}).get("count", 0)) > 0:
+			result.append(unit_id)
+	return result
+
+func waiting_unit_ids() -> Array[String]:
+	var result: Array[String] = []
+	if status == BattleStatus.FIGHTING:
+		for unit_id: String in active_unit_ids():
+			if not pending_orders.has(unit_id):
+				result.append(unit_id)
+	return result
+
+func _can_order(unit_id: String, order_id: String) -> bool:
+	return status == BattleStatus.FIGHTING and int(friendly.get(unit_id, {}).get("count", 0)) > 0 and ORDERS.get(unit_id, {}).has(order_id)
+
+func order_forecast(unit_id: String, order_id: String = "") -> Dictionary:
+	var order := str(pending_orders.get(unit_id, "")) if order_id.is_empty() else order_id
+	if not _can_order(unit_id, order):
+		return {}
+	var forecast: Dictionary = ORDER_FORECASTS[order]
+	var target_id := order_target_id(order)
+	var target: Dictionary = enemy.get(target_id, {})
+	return {
+		"title": ORDERS[unit_id][order],
+		"target_id": target_id,
+		"target_name": str(target.get("name", "")),
+		"target_present": int(target.get("count", 0)) > 0,
+		"movement": forecast["movement"],
+		"kind": forecast["kind"]
+	}
+
+static func order_target_id(order_id: String) -> String:
+	var forecast: Dictionary = ORDER_FORECASTS.get(order_id, {})
+	return str(forecast.get("target_id", ""))
+
 func ready_to_resolve() -> bool:
-	if status != BattleStatus.FIGHTING: return false
-	for unit_id: String in friendly:
-		if int(friendly[unit_id]["count"]) > 0 and not pending_orders.has(unit_id): return false
-	return true
+	return status == BattleStatus.FIGHTING and waiting_unit_ids().is_empty()
 
 func broken_enemy_units() -> int:
 	var result := 0
@@ -133,16 +178,17 @@ func _apply_friendly_orders(enemy_losses: Dictionary, friendly_losses: Dictionar
 	for unit_id: String in pending_orders:
 		var order := str(pending_orders[unit_id])
 		var count := int(friendly[unit_id]["count"])
+		var target := order_target_id(order)
 		match "%s:%s" % [unit_id, order]:
 			"retinue:shield": friendly_losses["retinue"] = maxi(0, int(friendly_losses["retinue"]) - 2)
-			"retinue:advance": enemy_losses["spears"] += maxi(2, count / 9)
-			"retinue:hold": enemy_losses["raiders"] += maxi(1, count / 15)
-			"archers:volley": enemy_losses["spears"] += maxi(2, count / 6)
-			"archers:suppress": enemy_losses["bows"] += maxi(2, count / 8)
+			"retinue:advance": enemy_losses[target] += maxi(2, count / 9)
+			"retinue:hold": enemy_losses[target] += maxi(1, count / 15)
+			"archers:volley": enemy_losses[target] += maxi(2, count / 6)
+			"archers:suppress": enemy_losses[target] += maxi(2, count / 8)
 			"archers:withdraw": friendly_losses["archers"] = maxi(0, int(friendly_losses["archers"]) - 3)
-			"cavalry:flank": enemy_losses["bows"] += maxi(3, count / 4)
+			"cavalry:flank": enemy_losses[target] += maxi(3, count / 4)
 			"cavalry:charge":
-				enemy_losses["spears"] += maxi(3, count / 5)
+				enemy_losses[target] += maxi(3, count / 5)
 				friendly_losses["cavalry"] += 3
 			"cavalry:reserve": friendly["cavalry"]["morale"] = mini(100, int(friendly["cavalry"]["morale"]) + 3)
 

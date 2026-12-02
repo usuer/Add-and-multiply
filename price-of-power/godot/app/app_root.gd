@@ -13,6 +13,7 @@ const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.g
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 
@@ -27,6 +28,7 @@ var building_panel: PanelContainer
 var building_scroll: ScrollContainer
 var building_close_button: Button
 var battle_primary_button: Button
+var battle_order_status: Label
 var authority_confirmation: ConfirmationDialog
 var authority_selected_person: String
 var authority_selected_action: String
@@ -620,6 +622,11 @@ func _create_building_panel(layer: CanvasLayer) -> void:
 	battle_primary_button.custom_minimum_size.y = 44
 	battle_primary_button.pressed.connect(_use_battle_primary_action)
 	column.add_child(battle_primary_button)
+	battle_order_status = Label.new()
+	battle_order_status.name = "BattleOrderStatus"
+	battle_order_status.visible = false
+	battle_order_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(battle_order_status)
 	building_scroll = ScrollContainer.new()
 	building_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	building_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -658,10 +665,19 @@ func _create_building_panel(layer: CanvasLayer) -> void:
 func _layout_building_panel() -> void:
 	var viewport_rect := get_viewport().get_visible_rect()
 	var panel_size := Vector2(minf(460, viewport_rect.size.x - 56), minf(650, viewport_rect.size.y - 32))
+	var show_battle := battle_view != null and battle_view.visible
+	if show_battle:
+		panel_size.x = minf(panel_size.x, viewport_rect.size.x * 0.42)
 	building_picture.custom_minimum_size.y = minf(170, panel_size.y * 0.26)
 	building_panel.size = panel_size
 	building_panel.position = viewport_rect.position + Vector2(viewport_rect.size.x - panel_size.x - 28, (viewport_rect.size.y - panel_size.y) * 0.5)
 	building_panel.pivot_offset = panel_size * 0.5
+	if show_battle:
+		var vertical_margin := (viewport_rect.size.y - panel_size.y) * 0.5
+		battle_view.offset_left = 28
+		battle_view.offset_right = -panel_size.x - 44
+		battle_view.offset_top = vertical_margin
+		battle_view.offset_bottom = -vertical_margin
 
 func _create_secretary_panel(layer: CanvasLayer) -> void:
 	secretary_panel = PanelContainer.new()
@@ -718,6 +734,7 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 
 	resolve_opening_button = Button.new()
 	resolve_opening_button.text = "Скрепить решение печатью"
+	resolve_opening_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	resolve_opening_button.custom_minimum_size = Vector2(0, 48)
 	resolve_opening_button.pressed.connect(_resolve_opening_decision)
 	root.add_child(resolve_opening_button)
@@ -832,6 +849,7 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	secretary_title.text = "Первые решения нового князя"
 	var step_titles := ["Похороны", "Помощь деревням", "Оплата и подпись"]
 	secretary_introduction.text = "Шаг %d из 3 · %s" % [opening_step + 1, step_titles[opening_step]]
+	resolve_opening_button.text = "Скрепить решение печатью"
 	match opening_step:
 		0:
 			_add_secretary_text("Марек ждёт у двери. «У храма уже собираются люди. Спрашивают, по какой улице понесут вашего отца. Можно дать всему Ардену проститься с ним. Если хотите провести службу тише, скажите сейчас, пока я не послал глашатая».")
@@ -843,16 +861,29 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 		2:
 			_add_secretary_text(_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
 			_add_secretary_text(_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
-			_add_secretary_text("Марек подвёл счёт по обоим распоряжениям. Всего %d монет и %d мер зерна. Зерно возьмут из княжеского амбара. Осталось решить, кто платит монетами." % [decision.required_gold(), decision.required_grain()])
+			var total := {"gold": decision.required_gold(), "grain": decision.required_grain()}
+			var grain_source := "Зерно возьмут из княжеского амбара. " if decision.required_grain() > 0 else ""
+			_add_secretary_text("Итого · %s\n%sВыберите, откуда оплатить расходы." % [RESOURCE_PRICE.caption(total), grain_source])
 			for source: String in ["state", "family"]:
 				var button := Button.new()
+				var funds := state.state_treasury if source == "state" else state.family_treasury
 				button.text = "Государственная казна" if source == "state" else "Личные средства семьи"
+				var funds_caption := RESOURCE_PRICE.caption({"gold": funds})
+				button.text += " · доступно %s" % ("0 монет" if funds_caption.is_empty() else funds_caption)
+				var missing := RESOURCE_PRICE.shortfall({"gold": decision.required_gold()}, {"gold": funds})
+				if not missing.is_empty():
+					button.text += "\n" + missing
+				button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				button.custom_minimum_size.y = 44
 				button.disabled = decision.funding_source == source
 				button.pressed.connect(_choose_funding.bind(source))
 				secretary_case_body.add_child(button)
-			if not decision.can_resolve(state):
-				_add_secretary_text("Проверьте выбранный источник средств и остаток зерна.")
+			var chosen_funds := state.state_treasury if decision.funding_source == "state" else state.family_treasury
+			var reason := RESOURCE_PRICE.shortfall(total, {"gold": chosen_funds, "grain": state.resources.get("grain", 0)})
+			if not state.can_govern():
+				reason = "Князю нужно восстановиться."
+			if not reason.is_empty():
+				resolve_opening_button.text += "\n" + reason
 	if opening_step > 0:
 		_add_secretary_button("← Назад к предыдущему шагу", _set_opening_step.bind(opening_step - 1))
 	if opening_step < 2:
@@ -992,16 +1023,18 @@ func _add_story_event_card(event_id: String) -> void:
 	for choice_id: String in event["choices"]:
 		var choice := Button.new()
 		choice.text = str(event["choices"][choice_id])
-		var cost := state.story_timeline.choice_gold_cost(event_id, choice_id)
-		if cost > 0:
-			choice.text += " · %d монет" % cost
-			if state.state_treasury < cost:
-				choice.tooltip_text = "В казне не хватает денег на это распоряжение."
-		var grain_cost := state.story_timeline.choice_grain_cost(event_id, choice_id)
-		if grain_cost > 0:
-			choice.text += " · %d меры зерна" % grain_cost
-			if int(state.resources.get("grain", 0)) < grain_cost:
-				choice.tooltip_text = "В княжеском амбаре не хватает зерна."
+		var cost := {
+			"gold": state.story_timeline.choice_gold_cost(event_id, choice_id),
+			"grain": state.story_timeline.choice_grain_cost(event_id, choice_id)
+		}
+		var price := RESOURCE_PRICE.caption(cost)
+		if not price.is_empty():
+			choice.text += " · " + price
+		var reason := RESOURCE_PRICE.shortfall(cost, {"gold": state.state_treasury, "grain": state.resources.get("grain", 0)})
+		if not state.can_govern():
+			reason = "Князю нужно восстановиться."
+		if not reason.is_empty():
+			choice.text += "\n" + reason
 		choice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		choice.custom_minimum_size = Vector2(0, 40)
@@ -1374,7 +1407,9 @@ func _add_choice_section(title: String, choices: Dictionary, selected_id: String
 	secretary_case_body.add_child(row)
 	for choice_id: String in choices:
 		var button := Button.new()
-		button.text = "%s\n%s" % [choices[choice_id]["title"], choices[choice_id].get("description", "")]
+		var option: Dictionary = choices[choice_id]
+		var cost := RESOURCE_PRICE.caption({"gold": option.get("gold", option.get("cost", 0)), "grain": option.get("grain", 0)})
+		button.text = "%s · %s\n%s" % [option["title"], "Без расходов" if cost.is_empty() else cost, option["description"]]
 		button.custom_minimum_size = Vector2(0, 62)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1439,28 +1474,30 @@ func _on_building_selected(building: CityBuilding) -> void:
 	if battle_view != null:
 		battle_view.visible = show_battle
 	building_picture.visible = not show_battle
+	building_title.visible = not show_battle
 	building_status.visible = not show_battle
 	building_description.visible = not show_battle
 	building_close_button.text = "← В локацию" if management_from_location else "← К городу"
 	building_close_button.grab_focus()
-	building_title.text = "Пограничное столкновение" if show_battle else building.display_name
-	building_context.text = _building_context(building.building_id)
+	building_title.text = building.display_name
+	building_context.text = "ПОГРАНИЧНОЕ СТОЛКНОВЕНИЕ" if show_battle else _building_context(building.building_id)
 	building_picture.texture = illustrated_map.preview_for(building.building_id)
 	building_status.text = building.building_status
 	building_description.text = building.description
 	_refresh_building_actions()
 	_layout_building_panel()
 	building_scroll.scroll_vertical = 0
-	_reveal_panel(building_panel)
+	_reveal_panel(building_panel, not show_battle)
 
-func _reveal_panel(panel: Control) -> void:
+func _reveal_panel(panel: Control, animate_scale: bool = true) -> void:
 	if panel_tween != null and panel_tween.is_running():
 		panel_tween.kill()
 	panel.pivot_offset = panel.size * 0.5
-	panel.scale = Vector2(0.975, 0.975)
+	panel.scale = Vector2(0.975, 0.975) if animate_scale else Vector2.ONE
 	panel.modulate.a = 0.0
 	panel_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	panel_tween.tween_property(panel, "scale", Vector2.ONE, 0.18)
+	if animate_scale:
+		panel_tween.tween_property(panel, "scale", Vector2.ONE, 0.18)
 	panel_tween.tween_property(panel, "modulate:a", 1.0, 0.16)
 
 func _building_context(building_id: StringName) -> String:
@@ -1621,18 +1658,16 @@ func _ensure_battle_view() -> void:
 	layer.add_child(battle_view)
 	layer.move_child(battle_view, building_panel.get_index())
 	battle_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	battle_view.offset_left = 28
-	battle_view.offset_right = -505
-	battle_view.offset_top = 125
-	battle_view.offset_bottom = -125
 
 func _on_battle_unit_selected(unit_id: String) -> void:
 	selected_army_unit = unit_id
 	if building_panel.visible and selected_building != null and selected_building.building_id == &"barracks":
 		_refresh_building_actions()
+		building_scroll.set_deferred("scroll_vertical", 0)
 
 func _refresh_building_actions() -> void:
 	battle_primary_button.visible = false
+	battle_order_status.visible = false
 	for child in building_actions.get_children():
 		building_actions.remove_child(child)
 		child.queue_free()
@@ -1719,12 +1754,13 @@ func _add_development_actions(project_id: String) -> void:
 			button.pressed.connect(_change_project_workers.bind(project_id, delta))
 			workforce.add_child(button)
 	else:
-		var cost := Label.new()
-		cost.text = "Новый этап: %d монет · %d дерева · %d камня" % [definition["gold"], definition["wood"], definition["stone"]]
-		cost.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		building_actions.add_child(cost)
 		var start := Button.new()
-		start.text = "Начать строительство"
+		start.text = "Начать строительство\n" + RESOURCE_PRICE.caption(definition)
+		var shortfall := RESOURCE_PRICE.shortfall(definition, state.resources.merged({"gold": state.state_treasury}))
+		if not shortfall.is_empty():
+			start.text += "\n" + shortfall
+		start.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		start.custom_minimum_size.y = 42
 		start.disabled = not state.development.can_start(state, project_id)
 		start.pressed.connect(_start_project.bind(project_id))
 		building_actions.add_child(start)
@@ -1749,7 +1785,7 @@ func _add_technology_actions() -> void:
 		var technology_id := state.technology.active_research
 		var technology: Dictionary = TechnologyState.TECHNOLOGIES[technology_id]
 		var active := Label.new()
-		active.text = "%s · %d/%d знаний · +%d в месяц" % [technology["title"], state.technology.progress, technology["cost"], state.technology.monthly_output(state)]
+		active.text = "%s · %d из %d очков исследования · +%d в месяц" % [technology["title"], state.technology.progress, technology["cost"], state.technology.monthly_output(state)]
 		active.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(active)
 	else:
@@ -1762,7 +1798,9 @@ func _add_technology_actions() -> void:
 			description.modulate = Color("b9c2b3")
 			building_actions.add_child(description)
 			var start := Button.new()
-			start.text = "Исследовать · %d знаний" % technology["cost"]
+			var months := ceili(float(technology["cost"]) / state.technology.monthly_output(state))
+			start.text = "Исследовать · около %d мес. при текущем темпе" % months
+			start.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			start.pressed.connect(_start_research.bind(technology_id))
 			building_actions.add_child(start)
 	if not state.technology.unlocked.is_empty():
@@ -2106,8 +2144,13 @@ func _add_diplomacy_actions() -> void:
 		card_content.add_child(trade_heading)
 		for good_id: String in neighbor["goods"]:
 			var trade := Button.new()
-			trade.text = "Купить 10 %s · %d монет" % [_resource_name(good_id), state.diplomacy.pack_price(neighbor_id, good_id)]
-			trade.disabled = state.state_treasury < state.diplomacy.pack_price(neighbor_id, good_id)
+			var price := {"gold": state.diplomacy.pack_price(neighbor_id, good_id)}
+			var shortfall := RESOURCE_PRICE.shortfall(price, {"gold": state.state_treasury})
+			trade.text = "Купить 10 ед. %s · %s" % [_resource_name(good_id), RESOURCE_PRICE.caption(price)]
+			trade.disabled = not shortfall.is_empty()
+			if trade.disabled:
+				trade.text += "\n" + shortfall
+			trade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			trade.pressed.connect(_buy_diplomatic_pack.bind(neighbor_id, good_id))
 			card_content.add_child(trade)
 		var actions := HBoxContainer.new()
@@ -2159,16 +2202,29 @@ func _add_army_actions() -> void:
 		quiet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(quiet)
 		return
-	var active_units: Array[String] = []
-	for unit_id: String in state.army.friendly:
-		if int(state.army.friendly[unit_id]["count"]) > 0:
-			active_units.append(unit_id)
+	var active_units := state.army.active_unit_ids()
 	if selected_army_unit not in active_units and not active_units.is_empty():
 		selected_army_unit = active_units[0]
 	battle_view.refresh(state.army, selected_army_unit)
+	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
+		battle_primary_button.text = "Начать бой"
+		battle_primary_button.disabled = false
+		battle_primary_button.visible = true
+		_add_selected_army_orders()
+	elif state.army.status == ArmyState.BattleStatus.FIGHTING:
+		battle_primary_button.text = "Завершить ход"
+		battle_primary_button.disabled = not state.army.ready_to_resolve()
+		battle_primary_button.visible = true
+		var waiting := PackedStringArray()
+		for unit_id: String in state.army.waiting_unit_ids():
+			waiting.append(ArmyState.UNIT_NAMES[unit_id])
+		battle_order_status.text = "Все приказы готовы." if waiting.is_empty() else "Ждут приказа: %s." % ", ".join(waiting)
+		battle_order_status.modulate = Color("a9d8a6") if waiting.is_empty() else Color("f5d490")
+		battle_order_status.visible = true
+		_add_selected_army_orders()
 	var stage: String = {
 		ArmyState.BattleStatus.DEPLOYMENT: "Расстановка",
-		ArmyState.BattleStatus.FIGHTING: "Ход %d" % state.army.turn,
+		ArmyState.BattleStatus.FIGHTING: "Ход %d/%d" % [state.army.turn, ArmyState.TURN_LIMIT],
 		ArmyState.BattleStatus.VICTORY: "Победа",
 		ArmyState.BattleStatus.DEFEAT: "Поражение",
 		ArmyState.BattleStatus.RETREATED: "Войско отступило"
@@ -2185,18 +2241,6 @@ func _add_army_actions() -> void:
 		objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		objective.modulate = Color("c7d0c3")
 		building_actions.add_child(objective)
-	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
-		battle_primary_button.text = "Начать бой"
-		battle_primary_button.disabled = false
-		battle_primary_button.visible = true
-		_add_selected_army_orders()
-	elif state.army.status == ArmyState.BattleStatus.FIGHTING:
-		battle_primary_button.text = "Завершить ход"
-		battle_primary_button.disabled = not state.army.ready_to_resolve()
-		battle_primary_button.visible = true
-		if battle_primary_button.disabled:
-			battle_primary_button.text += " · приказы %d/%d" % [state.army.pending_orders.size(), active_units.size()]
-		_add_selected_army_orders()
 	if not state.army.battle_log.is_empty():
 		var last: Dictionary = state.army.battle_log.back()
 		var log := Label.new()
@@ -2213,10 +2257,6 @@ func _add_selected_army_orders() -> void:
 	caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	caption.modulate = Color("d9bd72")
 	building_actions.add_child(caption)
-	var hint := Label.new()
-	hint.text = "Выберите отряд на поле. Каждый отряд получает свой приказ."
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	building_actions.add_child(hint)
 	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
 		var deployment := HBoxContainer.new()
 		building_actions.add_child(deployment)
@@ -2228,15 +2268,34 @@ func _add_selected_army_orders() -> void:
 			depth_button.pressed.connect(_deploy_unit.bind(selected_army_unit, depth))
 			deployment.add_child(depth_button)
 		return
+
+	var forecast := Label.new()
+	forecast.name = "BattleSelectionBrief"
+	forecast.text = _army_forecast_text(state.army.order_forecast(selected_army_unit))
+	forecast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	building_actions.add_child(forecast)
 	for order_id: String in ArmyState.ORDERS[selected_army_unit]:
 		var order := Button.new()
 		order.text = str(ArmyState.ORDERS[selected_army_unit][order_id])
+		order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		order.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		order.tooltip_text = _army_forecast_text(state.army.order_forecast(selected_army_unit, order_id))
 		order.disabled = str(state.army.pending_orders.get(selected_army_unit, "")) == order_id
 		if order.disabled:
 			order.text = "✓ " + order.text
 		order.custom_minimum_size.y = 40
 		order.pressed.connect(_issue_army_order.bind(selected_army_unit, order_id))
 		building_actions.add_child(order)
+
+func _army_forecast_text(forecast: Dictionary) -> String:
+	if forecast.is_empty():
+		return "Выберите приказ для этого отряда."
+	var lines := PackedStringArray(["Приказ: %s" % forecast["title"]])
+	if not str(forecast["target_id"]).is_empty():
+		var condition := "" if bool(forecast["target_present"]) else " · цель вышла из боя"
+		lines.append("Цель: %s%s" % [forecast["target_name"], condition])
+	lines.append(str(forecast["movement"]))
+	return "\n".join(lines)
 
 func _loss_total(losses: Dictionary) -> int:
 	var result := 0
@@ -2260,7 +2319,6 @@ func _start_army_combat() -> void:
 
 func _issue_army_order(unit_id: String, order_id: String) -> void:
 	if state.army.issue_order(unit_id, order_id):
-		_refresh_ui("Приказ записан. Ход не завершится, пока остальные отряды не получат команды.")
 		_refresh_building_actions()
 
 func _resolve_army_turn() -> void:

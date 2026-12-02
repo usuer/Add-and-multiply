@@ -301,6 +301,9 @@ func _test_lowland_river_credit_matures_after_delivery() -> void:
 	state.advance_period()
 	_expect(state.facts.get("vardan_relief_leverage") == "supplied", "После доставки деревни должны знать, кто выдал зерно")
 	_expect((state.facts.get("lowland_relief", {}) as Dictionary).get("credit") == "open", "После доставки должен появиться счёт")
+	var highlights := str(state.period_report.get("highlights", []))
+	_expect(highlights.contains("расписка Гаврилы") and highlights.contains("Вардан ждёт 5 монет до середины апреля"),
+		"Краткая сводка о доставке должна сразу показать расписку и срок расчёта")
 	_expect(LOWLAND_RELIEF.choose(state, "vardan", "relief_repay").is_empty(), "Пустая казна не должна закрывать долг")
 	var snapshot := state.to_data()
 	var paid := WorldState.from_data(snapshot)

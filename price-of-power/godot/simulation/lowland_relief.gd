@@ -1,6 +1,7 @@
 extends RefCounted
 
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
+const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const CASE_ID := "lowland_relief"
 const FIRST_PERIOD := 2
 const LAST_ORDER_PERIOD := 5
@@ -9,6 +10,9 @@ const CROWN_COST := 2
 const GUILD_WOOD := 3
 const REPAYMENT := 5
 const CREDIT_PERIODS := 2
+const COURT_TRAVEL := 1
+const GUILD_TRAVEL := 2
+const RIVER_TRAVEL := 1
 const MONTHS: Array[String] = ["марта", "апреля", "мая", "июня", "июля", "августа"]
 const PERIODS: Array[String] = ["начало", "середина", "конец"]
 const PERIODS_GENITIVE: Array[String] = ["начала", "середины", "конца"]
@@ -19,6 +23,12 @@ static func available(state: WorldState) -> bool:
 
 static func vardan_on_map(state: WorldState) -> bool:
 	return not case_for(state, "vardan").is_empty()
+
+static func payment_deadline(state: WorldState) -> String:
+	var record := _record(state)
+	if _credit_open(state, record) and _is_present(state, "vardan"):
+		return _period_text(int(record["due_cycle"]), true)
+	return ""
 
 static func first_stop_pending(state: WorldState) -> bool:
 	var record := _record(state)
@@ -82,7 +92,8 @@ static func case_for(state: WorldState, person_id: String) -> Dictionary:
 		return _case("Обоз в пути", _transit_brief(state, record), {})
 	if person_id == "vardan" and _credit_open(state, record):
 		return _case("Расчёт за зерно", "Вардан кладёт перед вами расписку Гаврилы. «Все шесть мер на месте. Теперь мой черёд спросить про уговор». До %s включительно можно заплатить пять монет. Иначе до осенней выдачи его зерновые лодки первыми разгружаются у одного причала. Досмотр остаётся общим." % _period_text(int(record["due_cycle"]), true), {
-			"relief_repay": _option("Вернуть Вардану 5 монет", "В казне меньше пяти монет." if state.state_treasury < REPAYMENT else ""),
+			"relief_repay": _option("Вернуть Вардану %s" % RESOURCE_PRICE.caption({"gold": REPAYMENT}),
+				RESOURCE_PRICE.shortfall({"gold": REPAYMENT}, {"gold": state.state_treasury})),
 			"relief_grant_berth": _option("Подтвердить приоритет у одного зернового причала")
 		})
 	if not _order_open(state, record):
@@ -94,24 +105,20 @@ static func case_for(state: WorldState, person_id: String) -> Dictionary:
 					"relief_weigh": _option("Взвесить остаток зерна")
 				})
 			var grain := int(state.resources.get("grain", 0))
-			var reason := "Нужно хотя бы шесть мер зерна." if grain < SHIPMENT else ""
-			if reason.is_empty() and state.state_treasury < CROWN_COST:
-				reason = "Для возчиков нужны две монеты."
+			var cost := {"grain": SHIPMENT, "gold": CROWN_COST}
+			var reason := RESOURCE_PRICE.shortfall(cost, {"grain": grain, "gold": state.state_treasury})
 			return _case("Княжеские подводы", "В амбаре %s. Марта знает возчика, который свезёт ровно шесть мер к Гавриле за один период. «Возьмёт две монеты вперёд. Если договоритесь с Яриной или на реке, оставлю мешки здесь до вашего слова»." % _measure_text(grain), {
-				"relief_send_court": _option("Отправить княжеские подводы · 6 мер зерна и 2 монеты", reason)
+				"relief_send_court": _option("Отправить княжеские подводы\n%s · %d период" % [RESOURCE_PRICE.caption(cost), COURT_TRAVEL], reason)
 			})
 		"zlata":
-			var reason := ""
-			if int(state.resources.get("grain", 0)) < SHIPMENT:
-				reason = "Из княжеского амбара нужны шесть мер зерна."
-			elif int(state.resources.get("wood", 0)) < GUILD_WOOD:
-				reason = "На починку подвод нужны три единицы древесины."
+			var cost := {"grain": SHIPMENT, "wood": GUILD_WOOD}
+			var reason := RESOURCE_PRICE.shortfall(cost, state.resources)
 			return _case("Подводы с рынка", "Ярина показывает подводы у навеса. «Одолжу. Только у этой борт гуляет, а у той настил прогнил. Дайте досок, мои люди починят. Зерно заберём из вашего амбара. У Гаврилы будем за два периода».\n\nОна хочет сама вести выдачу, чтобы старосты видели, кто дал подводы.", {
-				"relief_send_guild": _option("Дать Ярине 6 мер зерна и 3 ед. древесины", reason)
+				"relief_send_guild": _option("Поручить доставку Ярине\n%s · %d периода" % [RESOURCE_PRICE.caption(cost), GUILD_TRAVEL], reason)
 			})
 		"vardan":
 			return _case("Зерно в долг с пристани", "Вардан приехал во двор послов с узлом пробного зерна. «Шесть мер у меня уже в лодках. Пока возчики меняют колёса, мои дойдут до Гаврилы за один период. Сегодня ничего не возьму».\n\nПосле доставки он даст два периода на возврат пяти монет. Если не платить, его зерновые лодки до осенней выдачи получат приоритет у одного причала. Караул будет проверять груз как обычно.", {
-				"relief_send_river": _option("Принять зерно Вардана в долг")
+				"relief_send_river": _option("Принять зерно Вардана в долг\nБез предоплаты · %d период · потом %s или приоритет у причала" % [RIVER_TRAVEL, RESOURCE_PRICE.caption({"gold": REPAYMENT})])
 			})
 	return {}
 
@@ -135,15 +142,15 @@ static func choose(state: WorldState, person_id: String, option_id: String) -> S
 		"relief_send_court":
 			state.resources["grain"] = int(state.resources.get("grain", 0)) - SHIPMENT
 			state.state_treasury -= CROWN_COST
-			_dispatch(state, record, "court", 1)
+			_dispatch(state, record, "court", COURT_TRAVEL)
 			return "Марта отмерила зерно и перевязала мешки княжеской бечевой. Возчик взял две монеты и копию списка. Гаврила встретит его на дороге в следующем периоде."
 		"relief_send_guild":
 			state.resources["grain"] = int(state.resources.get("grain", 0)) - SHIPMENT
 			state.resources["wood"] = int(state.resources.get("wood", 0)) - GUILD_WOOD
-			_dispatch(state, record, "guild", 2)
+			_dispatch(state, record, "guild", GUILD_TRAVEL)
 			return "Ярина позвала плотника и распорядилась подогнать подводы к амбару. «Старостам скажу, зерно княжеское, подводы наши. Пока мои люди настил переберут, успеете передать Гавриле весть»."
 		"relief_send_river":
-			_dispatch(state, record, "river", 1)
+			_dispatch(state, record, "river", RIVER_TRAVEL)
 			return "Вардан отдал узел человеку у двери. «Дайте ему знак, и отчалим. Когда Гаврила распишется, я подожду две смены. Вернёте пять монет — и сочтёмся»."
 		"relief_repay":
 			state.state_treasury -= REPAYMENT

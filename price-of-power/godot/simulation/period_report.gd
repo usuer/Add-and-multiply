@@ -1,5 +1,8 @@
 extends RefCounted
 
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const MAX_HIGHLIGHTS := 3
+
 const METRIC_LABELS: Dictionary = {
 	"state_treasury": "Казна",
 	"family_treasury": "Личные средства",
@@ -24,6 +27,9 @@ static func capture(state: WorldState) -> Dictionary:
 		"report_count": state.story_timeline.reports.size(),
 		"cases": state.story_timeline.available_events(state.calendar.cycle),
 		"topics": state.conversations.pending_story_topics(state),
+		"battle_status": state.army.status,
+		"relief_status": LOWLAND_RELIEF.tracking(state).get("status", ""),
+		"payment_deadline": LOWLAND_RELIEF.payment_deadline(state),
 		"grain_stage": state.grain_crisis.stage,
 		"projects": state.development.active_projects.duplicate(true),
 		"research_progress": state.technology.progress
@@ -38,21 +44,40 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		if prior_value != after_value:
 			changes.append({"id": key, "label": METRIC_LABELS[key], "before": prior_value, "after": after_value})
 	var notes: Array[String] = []
+	var priorities: Array[String] = []
+	var new_cases: Array[String] = []
+	var news: Array[String] = []
+	var new_topics: Array[String] = []
 	var timeline := state.story_timeline
+	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT and before.get("battle_status") != state.army.status:
+		priorities.append("Отряды готовы к расстановке. Откройте казармы на карте.")
+	var relief := LOWLAND_RELIEF.tracking(state)
+	var relief_status := str(relief.get("status", ""))
+	if not relief_status.is_empty() and (relief_status != before.get("relief_status") or relief.get("stage") == "credit"):
+		priorities.append(relief_status)
+	var payment_deadline := LOWLAND_RELIEF.payment_deadline(state)
+	if not payment_deadline.is_empty() and payment_deadline != before.get("payment_deadline", ""):
+		priorities.append("Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline])
 	for index in range(int(before["report_count"]), timeline.reports.size()):
 		var report: Dictionary = timeline.reports[index]
 		notes.append("%s. %s" % [report["title"], report["text"]])
+		news.append(str(report["title"]))
 	var cases := timeline.available_events(state.calendar.cycle)
 	for event_id: String in cases:
 		if event_id not in before["cases"]:
 			var definition := timeline.contextual_definition(state, event_id)
-			notes.append("Новое дело у секретаря — «%s»." % definition["title"])
+			var new_case := "Новое дело у секретаря — «%s»." % definition["title"]
+			notes.append(new_case)
+			new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
 	for topic: Dictionary in topics:
 		if topic not in before["topics"]:
-			notes.append("Новый разговор. %s." % topic["label"])
+			var new_topic := "Новый разговор. %s." % topic["label"]
+			notes.append(new_topic)
+			new_topics.append(new_topic)
 	if state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY and int(before["grain_stage"]) != GrainCrisis.Stage.FINDINGS_READY:
 		notes.append("Расследование недостачи завершено. Итоги доступны в управлении княжескими амбарами.")
+		priorities.append("Расследование завершено. Отчёт ждёт в управлении амбарами.")
 	if not income.is_empty():
 		var sources := PackedStringArray()
 		for label: String in income:
@@ -62,11 +87,19 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 	_append_work_progress(state, before, notes)
 	if state.campaign_outcome.generated:
 		notes.append("Первая глава завершена. Можно прочитать её итог.")
+		priorities.push_front("Первая глава завершена. Можно прочитать её итог.")
+	var highlights: Array[String] = []
+	for line: String in priorities + new_cases + news + new_topics:
+		if line not in highlights:
+			highlights.append(line)
+		if highlights.size() == MAX_HIGHLIGHTS:
+			break
 	return {
 		"cycle": state.calendar.cycle,
 		"date": state.calendar.display_date(),
 		"changes": changes,
 		"notes": notes,
+		"highlights": highlights,
 		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}

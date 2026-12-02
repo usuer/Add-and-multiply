@@ -197,6 +197,25 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 		return
 	if state.period_report.get("cycle") != 2 or not str(state.period_report.get("notes")).contains("Вода в старом амбаре"):
 		failures.append("Сводка должна показывать новый период и открывшееся дело")
+	var highlights: Array = state.period_report.get("highlights", [])
+	var compact: Array[String] = []
+	_collect_visible_label_text(overlay, compact)
+	if highlights.is_empty() or highlights.size() > 3 or not str(compact).contains(str(highlights[0])):
+		failures.append("В сводке должны оставаться только главные события перехода")
+	if str(compact).contains("Изменения при переходе"):
+		failures.append("Таблица показателей должна быть скрыта в краткой сводке")
+	if await _expand_period_details(overlay):
+		var details: Array[String] = []
+		_collect_visible_label_text(overlay, details)
+		if not str(details).contains("Изменения при переходе"):
+			failures.append("Подробности должны открывать фактические изменения показателей")
+		var detail_button := overlay.get("details_button") as Button
+		_click(detail_button.get_global_rect().get_center())
+		await process_frame
+		details.clear()
+		_collect_visible_label_text(overlay, details)
+		if str(details).contains("Изменения при переходе"):
+			failures.append("Повторное нажатие должно сворачивать подробности")
 	_click(advance.get_global_rect().get_center())
 	if state.calendar.cycle != 2:
 		failures.append("Клик из открытой сводки не должен повторно завершать период")
@@ -245,9 +264,15 @@ func _check_opening_sequence(app: Node) -> void:
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	if _find_button(body, "Отправить восемь мер") != null or _find_button(body, "Личные средства семьи") != null:
 		failures.append("Сначала надо показывать только похороны")
+	var funeral := _find_button(body, "Похороны с шествием через Арден")
+	if funeral == null or not funeral.text.contains("10 монет"):
+		failures.append("Цена похорон должна быть видна на самом варианте")
 	await _click_secretary_choice(body, scroll, "Похороны с шествием через Арден")
 	if _find_button(body, "Личные средства семьи") != null or _find_button(body, "Большое прощание") != null:
 		failures.append("Во втором шаге должны остаться только варианты помощи")
+	var grain := _find_button(body, "Отправить восемь мер")
+	if grain == null or not grain.text.contains("8 мер зерна"):
+		failures.append("Выдача зерна должна показывать точный объём на варианте")
 	await _click_secretary_choice(body, scroll, "Отправить восемь мер")
 	await _click_secretary_choice(body, scroll, "← Назад к предыдущему шагу")
 	await _click_secretary_choice(body, scroll, "Продолжить с выбранным решением")
@@ -316,14 +341,41 @@ func _check_period_archive(app: Node, state: WorldState) -> void:
 	if not earlier.is_visible_in_tree() or earlier.disabled or not later.disabled:
 		failures.append("Во второй сводке должна открываться навигация по истории")
 		return
+	var saved_report := state.period_archive[0]
+	var legacy := saved_report.duplicate(true)
+	legacy.erase("highlights")
+	legacy["notes"] = ["Старое донесение. Подробность из прежней сводки."]
+	state.period_archive[0] = legacy
 	_click(earlier.get_global_rect().get_center())
 	await process_frame
 	if date.text != state.period_archive[0]["date"] or later.disabled:
 		failures.append("Кнопка «Раньше» должна показывать дату и сверку прошлого периода")
+	var labels: Array[String] = []
+	_collect_visible_label_text(overlay, labels)
+	if not str(labels).contains("Старое донесение") or str(labels).contains("Подробность из прежней сводки"):
+		failures.append("Старый отчёт должен сначала показывать короткую сводку")
+	if await _expand_period_details(overlay):
+		labels.clear()
+		_collect_visible_label_text(overlay, labels)
+		if not str(labels).contains("Подробность из прежней сводки"):
+			failures.append("Подробности старого отчёта должны оставаться доступными")
 	_click(later.get_global_rect().get_center())
 	await process_frame
 	if date.text != state.period_report["date"]:
 		failures.append("Кнопка «Позже» должна возвращать последнюю сводку")
+	state.period_archive[0] = saved_report
+
+func _expand_period_details(report: Control) -> bool:
+	var button := report.get("details_button") as Button
+	if button == null or not button.is_visible_in_tree() or button.disabled or button.text != "Подробнее":
+		failures.append("У сводки должна быть доступная кнопка «Подробнее»")
+		return false
+	_click(button.get_global_rect().get_center())
+	await process_frame
+	if not report.visible or button.text != "Свернуть подробности":
+		failures.append("Нажатие должно раскрывать подробности внутри сводки")
+		return false
+	return true
 
 func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	state.army.begin_border_battle("ambush")
@@ -360,21 +412,98 @@ func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	await process_frame
 	if not orders.visible or not orders.disabled or not orders.text.begins_with("Завершить ход"):
 		failures.append("Команда завершения хода должна оставаться на виду и ждать приказов")
+	var waiting := app.get("battle_order_status") as Label
+	if waiting == null or not waiting.is_visible_in_tree() or not waiting.text.contains("Ждут приказа"):
+		failures.append("Рядом с завершением хода должны быть видны ожидающие отряды")
+	else:
+		for unit_id: String in ArmyState.UNIT_NAMES:
+			if not waiting.text.contains(ArmyState.UNIT_NAMES[unit_id]):
+				failures.append("До первого приказа среди ожидающих должен быть отряд %s" % unit_id)
+	_click(orders.get_global_rect().get_center())
+	if state.army.turn != 1 or not state.army.battle_log.is_empty():
+		failures.append("Нажатие при незаполненных приказах не должно завершать ход")
+	var end_turn_position := orders.get_global_rect().position
 	var army_actions := app.get("building_actions") as Control
-	for order: Array in [["retinue", "Наступать строем"], ["archers", "Прицельный залп"], ["cavalry", "Обойти фланг"]]:
-		var unit := units[order[0]] as Control
+	var order_scroll := app.get("building_scroll") as ScrollContainer
+	for order: Array in [["retinue", "Наступать строем", "spears"], ["archers", "Прицельный залп", "spears"], ["cavalry", "Обойти фланг", "bows"]]:
+		var unit_id: String = order[0]
+		var unit := units[unit_id] as Control
 		_click(unit.get_global_rect().get_center())
 		await process_frame
+		var brief := army_actions.find_child("BattleSelectionBrief", true, false) as Label
+		if brief == null or not brief.text.contains("Выберите приказ"):
+			failures.append("При выборе отряда без приказа нужна понятная подсказка")
 		var command := _find_button(army_actions, order[1])
 		if command == null:
 			failures.append("На панели должен появиться приказ для %s" % order[0])
 			continue
+		order_scroll.ensure_control_visible(command)
+		await process_frame
 		_click(command.get_global_rect().get_center())
 		await process_frame
+		_check_battle_preview(state.army, unit_id, order[2], field, army_actions)
+		if waiting != null and waiting.text.contains(ArmyState.UNIT_NAMES[unit_id]):
+			failures.append("Отряд с готовым приказом должен исчезать из списка ожидания")
+		if orders.get_global_rect().position != end_turn_position:
+			failures.append("Кнопка завершения хода должна оставаться на одном месте")
+	if orders.disabled or waiting == null or not waiting.text.contains("Все приказы готовы"):
+		failures.append("Когда готовы все приказы, завершение хода должно быть доступно")
+	var selected_archers := units["archers"] as Control
+	_click(selected_archers.get_global_rect().get_center())
+	await process_frame
+	_check_battle_preview(state.army, "archers", "spears", field, army_actions)
+	if state.army.pending_orders.get("archers") != "volley" or orders.disabled:
+		failures.append("Повторный выбор отряда должен показать его прежний приказ и сохранить готовность хода")
+	var before_resize := root.size
+	var before_scale := root.content_scale_size
+	var before_minimum := root.min_size
+	root.content_scale_size = Vector2i.ZERO
+	root.min_size = Vector2i.ZERO
+	root.size = Vector2i(720, 440)
+	await process_frame
+	await process_frame
+	if not root.get_visible_rect().encloses(orders.get_global_rect()) or field.get_global_rect().intersects(battle_controls.get_global_rect()):
+		failures.append("В компактном окне поле и панель должны быть раздельны, а завершение хода доступно")
+	var compact_cavalry := units["cavalry"] as Control
+	_click(compact_cavalry.get_global_rect().get_center())
+	await process_frame
+	if app.get("selected_army_unit") != "cavalry" or orders.disabled:
+		failures.append("В компактном окне щелчок по отряду должен сохранять действующие приказы")
+	root.size = before_resize
+	root.min_size = before_minimum
+	root.content_scale_size = before_scale
+	await process_frame
+	await process_frame
 	_click(orders.get_global_rect().get_center())
 	if state.army.battle_log.size() != 1:
 		failures.append("Видимая команда должна выполнить все три приказа одним ходом")
 	app.call("_close_building_panel")
+
+func _check_battle_preview(army: ArmyState, unit_id: String, target_id: String, field: Control, actions: Control) -> void:
+	var forecast := army.order_forecast(unit_id)
+	var brief := actions.find_child("BattleSelectionBrief", true, false) as Label
+	if forecast.get("target_id") != target_id or brief == null or not brief.text.contains(army.enemy[target_id]["name"]):
+		failures.append("Панель должна назвать фактическую цель приказа отряда %s" % unit_id)
+	elif not brief.text.contains(str(forecast.get("title"))) or not brief.text.contains(str(forecast.get("movement"))):
+		failures.append("На панели должны читаться приказ и его движение")
+	var path: PackedVector2Array = field.get("_forecast_path")
+	var target: Rect2 = field.get("_forecast_target")
+	var enemy_control := (field.get("_enemy_sprites") as Dictionary).get(target_id) as Control
+	var overlay := field.get("_order_overlay") as Control
+	if enemy_control == null or not target.has_area() or target.position != enemy_control.position:
+		failures.append("Контур цели должен выделять настоящий вражеский отряд")
+	if path.size() < 2:
+		failures.append("У залпа и манёвра должна быть видна линия приказа")
+	elif forecast.get("kind") == "fire":
+		if not target.has_point(path[-1]):
+			failures.append("Линия залпа должна доходить до цели")
+	else:
+		var source := (field.get("_friendly_buttons") as Dictionary).get(unit_id) as Control
+		var offset: Vector2 = field.call("_movement_offset", source, forecast["kind"])
+		if not (path[-1] - path[0]).is_equal_approx(offset):
+			failures.append("Стрелка движения должна показывать тот же манёвр, который отряд выполнит в анимации")
+	if overlay == null or overlay.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		failures.append("Линия приказа не должна перехватывать щелчки по отрядам")
 
 func _check_formation_depth(field: Control, unit_id: String, rank_count: int) -> void:
 	var layers: Dictionary = field.get("_figure_layers")
@@ -631,7 +760,14 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 	for location_id: String in stops:
 		var person_id: String = stops[location_id]
 		var before_visit := map_root.get_transform()
+		var grain_before := int(chapter.resources["grain"])
+		var wood_before := int(chapter.resources["wood"])
+		if location_id == "market":
+			chapter.resources["grain"] = 5
+			chapter.resources["wood"] = 1
 		if not await _open_lowland_contact(app, location_id, person_id):
+			chapter.resources["grain"] = grain_before
+			chapter.resources["wood"] = wood_before
 			break
 		if location_id == "granary":
 			await _click_lowland_option(location, chapter, person_id, "relief_weigh")
@@ -659,10 +795,18 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			await _click_tracked_task(app, ["granary", "market", "embassy"])
 			continue
 		elif location_id == "market":
-			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, person_id)
-			var route_title := str(case_data.get("options", {}).get("relief_send_guild", {}).get("title", ""))
-			if route_title.is_empty() or _find_button(location.get("dialogue_options"), route_title) == null:
-				failures.append("Подводы Ярины должны быть доступны на рынке")
+			var choices := location.get("dialogue_options") as Control
+			var scroll := location.get("dialogue_scroll") as ScrollContainer
+			var route := _find_button(choices, "Поручить доставку Ярине")
+			if route == null or not route.disabled or not route.text.contains("6 мер зерна") or not route.text.contains("3 ед. древесины") or not route.text.contains("2 периода") or not route.text.contains("Нужно ещё 1 меру зерна и 2 ед. древесины"):
+				failures.append("На доставке Ярины должны быть видны цена, срок и обе недостающие суммы")
+			if route != null:
+				await _click_secretary_choice(choices, scroll, "Поручить доставку Ярине")
+			var delivery: Dictionary = chapter.facts.get("lowland_relief", {})
+			if delivery.has("route") or chapter.resources["grain"] != 5 or chapter.resources["wood"] != 1:
+				failures.append("Нажатие на недоступную доставку не должно списывать запасы")
+			chapter.resources["grain"] = grain_before
+			chapter.resources["wood"] = wood_before
 		else:
 			var introduction: Label = location.get("dialogue_introduction")
 			if introduction.text.contains("дали мне место в совете"):
@@ -687,7 +831,7 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			failures.append("После другого дела задача должна напомнить перевозчика и дату доставки")
 		if not map_root.get_transform().is_equal_approx(before_detour):
 			failures.append("Канцелярия не должна сбрасывать вид карты в процессе открытого дела")
-		chapter.state_treasury = 0
+		chapter.state_treasury = 1
 		var advance: Button = app.get("advance_button")
 		_click(advance.get_global_rect().get_center())
 		await process_frame
@@ -703,10 +847,14 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, "vardan")
 			var repay_title := str(case_data.get("options", {}).get("relief_repay", {}).get("title", ""))
 			var repay := _find_button(location.get("dialogue_options"), repay_title) if not repay_title.is_empty() else null
-			if repay == null or not repay.disabled:
-				failures.append("При пустой казне оплата должна быть видна, но недоступна")
+			if repay == null or not repay.disabled or not repay.text.contains("5 монет") or not repay.text.contains("Нужно ещё 4 монеты"):
+				failures.append("Видимая цена долга и нехватка денег должны различаться")
+			if repay != null:
+				await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), repay_title)
+				if chapter.state_treasury != 1 or chapter.facts.get("vardan_relief_leverage") != "supplied":
+					failures.append("Нажатие на недоступную выплату не должно менять долг и казну")
 			await _click_lowland_option(location, chapter, "vardan", "relief_grant_berth")
-			if chapter.facts.get("vardan_relief_leverage") != "berth" or chapter.state_treasury != 0:
+			if chapter.facts.get("vardan_relief_leverage") != "berth" or chapter.state_treasury != 1:
 				failures.append("Ответ у посольского двора должен открыть причал и закрыть долг")
 			await _close_lowland_contact(location)
 		for step in range(2):
@@ -810,6 +958,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	var labels: Array[String] = []
+	await _expand_period_details(report)
 	_collect_label_text(report, labels)
 	if not report.visible or not str(labels).contains("Судебный писец опечатал шесть мер"):
 		failures.append("Сводка должна подтвердить, что судьи приняли мешки")
@@ -817,17 +966,22 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	app.call("_on_advance_period")
 	await process_frame
 	labels.clear()
+	await _expand_period_details(report)
 	_collect_label_text(report, labels)
 	if not str(labels).contains("Кому отдать зерно со спорного склада"):
 		failures.append("Сводка должна сообщить, когда суд готов разобрать дело")
 	app.call("_close_period_report")
-	chapter.state_treasury = 0
+	chapter.state_treasury = 1
 	app.call("_open_secretary")
 	await process_frame
 	await _show_agenda_event(app, "grain_debt_hearing", "Все шесть мер хозяину")
 	var paid_choice := _find_button(body, "Все шесть мер деревням")
-	if paid_choice == null or not paid_choice.disabled or not paid_choice.text.contains("4"):
-		failures.append("Платный вариант должен показывать цену и быть закрыт при пустой казне")
+	if paid_choice == null or not paid_choice.disabled or not paid_choice.text.contains("4 монеты") or not paid_choice.text.contains("Нужно ещё 3 монеты"):
+		failures.append("У платного решения должны быть видны цена и сумма, которой недостаёт")
+	if paid_choice != null:
+		await _click_secretary_choice(body, scroll, "Все шесть мер деревням")
+		if chapter.state_treasury != 1 or chapter.facts.has("grain_debt_verdict"):
+			failures.append("Нажатие при нехватке средств не должно списывать деньги и закрывать дело")
 	await _click_secretary_choice(body, scroll, "Все шесть мер хозяину")
 	receipt = body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("за помол ему больше ничего не должны"):
@@ -886,6 +1040,7 @@ func _check_riverside_recovery(app: Node, original: WorldState) -> void:
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	var labels: Array[String] = []
+	await _expand_period_details(report)
 	_collect_label_text(report, labels)
 	if not report.visible or not str(labels).contains("Донесение из речного квартала") or not str(labels).contains("Лука спросил"):
 		failures.append("Сводка должна показать, как прежнее решение в храме повлияло на доставку")
@@ -951,6 +1106,7 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	labels.clear()
+	await _expand_period_details(report)
 	_collect_label_text(report, labels)
 	if not report.visible or not str(labels).contains("Вторая смена у северных ворот") or not str(labels).contains("Ночлег для семей"):
 		failures.append("В финальной сводке нужны итоги проверки и расселения")
@@ -1205,6 +1361,14 @@ func _collect_label_text(node: Node, output: Array[String]) -> void:
 		output.append((node as Label).text)
 	for child in node.get_children():
 		_collect_label_text(child, output)
+
+func _collect_visible_label_text(node: Node, output: Array[String]) -> void:
+	if node is Control and not (node as Control).is_visible_in_tree():
+		return
+	if node is Label:
+		output.append((node as Label).text)
+	for child in node.get_children():
+		_collect_visible_label_text(child, output)
 
 func _check_policy_cards(app: Node) -> void:
 	var labels: Array[String] = []

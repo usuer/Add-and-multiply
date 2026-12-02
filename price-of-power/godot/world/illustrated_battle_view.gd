@@ -27,6 +27,11 @@ var _enemy_labels: Dictionary = {}
 var _figure_layers: Dictionary = {}
 var _motion_tweens: Dictionary = {}
 var _selected_unit: String = "retinue"
+var _order_overlay: Control
+var _forecast_path := PackedVector2Array()
+var _forecast_target := Rect2()
+var _forecast_anchor := Rect2()
+var _forecast_kind: String = ""
 
 func _ready() -> void:
 	clip_contents = true
@@ -37,6 +42,12 @@ func _ready() -> void:
 	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(background)
+	_order_overlay = Control.new()
+	_order_overlay.name = "OrderForecast"
+	_order_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_order_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_order_overlay.draw.connect(_draw_order_forecast)
+	add_child(_order_overlay)
 	for unit_id: String in FRIENDLY_CELLS:
 		var button := TextureButton.new()
 		button.ignore_texture_size = true
@@ -105,7 +116,7 @@ func play_turn(turn_record: Dictionary) -> void:
 		if order in ["advance", "flank", "charge"]:
 			_animate_movement(unit_id, order)
 		elif unit_id == "archers" and order in ["volley", "suppress"]:
-			_animate_arrows("bows" if order == "suppress" else "spears")
+			_animate_arrows(ArmyState.order_target_id(order))
 	var friendly_losses: Dictionary = turn_record.get("friendly_losses", {})
 	for unit_id: String in friendly_losses:
 		if int(friendly_losses[unit_id]) > 0: _flash_casualties(_friendly_buttons.get(unit_id))
@@ -120,18 +131,18 @@ func _animate_movement(unit_id: String, order: String) -> void:
 	var previous := _motion_tweens.get(unit_id) as Tween
 	if previous != null and previous.is_valid():
 		previous.kill()
-	var offset := Vector2(0, -size.y * 0.13)
-	if order == "flank":
-		var group := figures.get_parent() as Control
-		var right_clearance := size.x - group.position.x - group.size.x - 4.0
-		offset = Vector2(clampf(right_clearance, 0.0, size.x * 0.05), -size.y * 0.12)
-	if order == "charge":
-		offset.y = -size.y * 0.18
+	var offset := _movement_offset(figures.get_parent() as Control, order)
 	figures.position = Vector2.ZERO
 	var tween := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	_motion_tweens[unit_id] = tween
 	tween.tween_property(figures, "position", offset, 0.34)
 	tween.tween_property(figures, "position", Vector2.ZERO, 0.34)
+
+func _movement_offset(group: Control, kind: String) -> Vector2:
+	if kind == "flank":
+		var right_clearance := size.x - group.position.x - group.size.x - 4.0
+		return Vector2(clampf(right_clearance, 0.0, size.x * 0.05), -size.y * 0.12)
+	return Vector2(0, -size.y * (0.18 if kind == "charge" else 0.13))
 
 func _animate_arrows(target_id: String) -> void:
 	var source: TextureButton = _friendly_buttons.get("archers")
@@ -198,6 +209,59 @@ func _layout_units() -> void:
 		label.text = "%s\nБойцов: %d" % [unit.get("name", unit_id), count]
 		_set_caption_style(label, Color("662e26"), Color("cc8570"))
 		column += 1
+	_update_order_forecast()
+
+func _update_order_forecast() -> void:
+	_forecast_path.clear()
+	_forecast_target = Rect2()
+	_forecast_anchor = Rect2()
+	var forecast := _army.order_forecast(_selected_unit)
+	_forecast_kind = str(forecast.get("kind", ""))
+	if not _forecast_kind.is_empty():
+		var source := _friendly_buttons[_selected_unit] as Control
+		var figures := _figure_layers[_selected_unit] as Control
+		_forecast_anchor = Rect2(source.position, figures.size)
+		if bool(forecast["target_present"]):
+			var target_id := str(forecast["target_id"])
+			var target := _enemy_sprites[target_id] as Control
+			var target_figures := _figure_layers[target_id] as Control
+			_forecast_target = Rect2(target.position, target_figures.size)
+		if _forecast_kind == "fire" and _forecast_target.has_area():
+			_forecast_path = PackedVector2Array([_forecast_anchor.get_center(), _forecast_target.get_center()])
+		elif _forecast_kind in ["advance", "flank", "charge"]:
+			var origin := _forecast_anchor.position + Vector2(_forecast_anchor.size.x * 0.5, 0)
+			var destination := origin + _movement_offset(source, _forecast_kind)
+			_forecast_path = PackedVector2Array([origin, destination])
+	_order_overlay.queue_redraw()
+
+func _draw_order_forecast() -> void:
+	if _forecast_kind.is_empty():
+		return
+	var amber := Color("f5d17c")
+	var color := Color("9cecd5") if _forecast_kind == "fire" else amber
+	if _forecast_target.has_area():
+		var outline := _forecast_target.grow(3.0)
+		_order_overlay.draw_rect(outline, Color(0.09, 0.10, 0.06, 0.8), false, 5.0)
+		_order_overlay.draw_rect(outline, color, false, 2.0)
+	if _forecast_kind == "hold":
+		var center := _forecast_anchor.position + Vector2(_forecast_anchor.size.x * 0.5, -4.0)
+		var edge := Vector2(_forecast_anchor.size.x * 0.3, 0)
+		_order_overlay.draw_line(center - edge, center + edge, Color("27261b"), 5.0, true)
+		_order_overlay.draw_line(center - edge, center + edge, amber, 2.0, true)
+	if _forecast_path.size() < 2:
+		return
+	var start := _forecast_path[0]
+	var finish := _forecast_path[1]
+	var direction := (finish - start).normalized()
+	var tip := start.lerp(finish, 0.45) if _forecast_kind == "fire" else finish
+	var back := -direction * 11.0
+	var arrow := PackedVector2Array([tip + back.rotated(-0.55), tip, tip + back.rotated(0.55)])
+	if _forecast_kind != "fire" and _forecast_target.has_area():
+		_order_overlay.draw_dashed_line(finish, _forecast_target.get_center(), Color(color, 0.45), 1.0, 4.0)
+	_order_overlay.draw_dashed_line(start, finish, Color(0.06, 0.08, 0.06, 0.82), 5.0, 7.0)
+	_order_overlay.draw_dashed_line(start, finish, color, 2.0, 7.0)
+	_order_overlay.draw_polyline(arrow, Color("27261b"), 5.0, true)
+	_order_overlay.draw_polyline(arrow, color, 2.0, true)
 
 func _layout_group(group: Control, caption: Label, unit_id: String, count: int, depth: int, column: int, friendly: bool) -> void:
 	group.visible = count > 0
@@ -211,6 +275,7 @@ func _layout_group(group: Control, caption: Label, unit_id: String, count: int, 
 	group.position = Vector2(18.0 + column * column_width, clampf(row_center - sprites_height * 0.5, 4.0, size.y - group.size.y - 6.0))
 	caption.position = Vector2(0.0, sprites_height)
 	caption.size = Vector2(lane_width, CAPTION_HEIGHT)
+	caption.add_theme_font_size_override("font_size", 12 if lane_width < 112.0 else 14)
 	_layout_figures(unit_id, mini(count, MAX_FIGURES), depth, Vector2(lane_width, sprites_height))
 
 func _layout_figures(unit_id: String, count: int, depth: int, available: Vector2) -> void:
