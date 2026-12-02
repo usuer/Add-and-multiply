@@ -808,6 +808,7 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		if state.facts.get("grain_report_read") == "agent":
 			event["summary"] += " Марек отметил на карте дорогу из донесения агента. Он попросит Савву показать, где с неё свернули телеги."
 	if event_id == "market_speech":
+		event["summary"] += _early_relief_at_market(state)
 		match str(state.facts.get("lowland_register", "")):
 			"open": event["summary"] += " Мирон снял со столба копию сверки Лады. Он показывает толпе две разные цифры и просит назвать хозяев амбаров."
 			"sealed": event["summary"] += " Марек принёс итог сверки Лады. По нему можно назвать недостачу без разглашения имён свидетелей."
@@ -832,6 +833,11 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		else:
 			event["summary"] += " На обороте Аглая приписала: «Оставьте свиту во дворце. Мои работницы и так боятся, что их будут вызывать по одной»."
 	if event_id == "vardan_offer":
+		match str(state.facts.get("vardan_relief_leverage", "")):
+			"supplied":
+				event["summary"] += "\n\nВардан достаёт расписку за весенние мешки. «Гаврила с тех пор мне пишет, если в деревне кончается хлеб. Спросите у него, к кому он пойдёт, если вы сегодня меня выгоните»."
+			"berth":
+				event["summary"] += "\n\nВардан держит при себе грамоту на разгрузку зерна. «Весной вы дали моим лодкам место у причала. Гаврила теперь сам шлёт за ними. Мне нужно своё место и в совете, чтобы о каждом рейсе не просить у дверей»."
 		if _savva_can_testify(state):
 			event["summary"] += "\n\nСавва передал через Марека: «Я могу рассказать, когда и у кого была печать. Сначала скажите, что будет с Ильёй, если он ещё жив». Вардан говорит, что может доставить ответ от Ильи."
 			event["choices"]["accept"] = "Отдать Вардану место в совете за печать и весть об Илье"
@@ -884,6 +890,21 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		if bool(state.facts.get("court_order_exposed", false)):
 			event["summary"] += " Родные погибшего чиновника принесли прошение. Они спрашивают, сможет ли новый суд проверять и распоряжения самого князя."
 	return event
+
+func _early_relief_at_market(state: WorldState) -> String:
+	var relief: Dictionary = state.facts.get("lowland_relief", {})
+	if not bool(relief.get("delivered", false)):
+		return ""
+	match str(relief.get("route", "")):
+		"court":
+			return "\n\nГаврила кладёт к весам расписку за новый княжеский обоз. «Эти мешки я взвешивал сам. Давайте теперь найдём тех, кто принимал зимние»."
+		"guild":
+			return "\n\nЯрина приводит возчика, который отвёз новую помощь на цеховых подводах. Он знает, у кого остались копии расписок. Мирон просит не смешивать их с книгой зимних выдач."
+		"river":
+			if state.facts.get("vardan_relief_leverage") == "berth":
+				return "\n\nГаврила показывает расписку за весеннее зерно с лодок Вардана. У весов уже спорят, почему его лодки теперь пропускают к причалу первыми. Мирон просит сначала разобрать зимнюю недостачу."
+			return "\n\nГаврила приносит расписку за весеннее зерно и спрашивает, будут ли ещё лодки Вардана. Мирон просит положить её отдельно. «За эти мешки вы расписались. За зимние кто?»"
+	return ""
 
 func _family_away(state: WorldState) -> bool:
 	return state.facts.get("family_security") in ["country_cloister", "breached"]
@@ -1363,6 +1384,8 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			state.facts.erase("second_seal_holder")
 			(state.characters["vardan"] as CharacterState).remember(state.calendar.cycle, "council_bargain", "Вы признали его силу и дали место у власти вместо суда.", {"respect": 8, "trust": 3})
 			(state.characters["spouse"] as CharacterState).remember(state.calendar.cycle, "vardan_accepted", "Вы дали Вардану место в совете. Я всё ещё хочу знать, как к нему попала печать.", {"trust": -7, "resentment": 5})
+			if state.facts.has("vardan_relief_leverage"):
+				return "Вардан передал печать Мареку при свидетелях. У пристани его люди оставили телеги пустыми. Гаврила принёс новому советнику просьбу о следующем грузе. «Я с ним уже возил, — объяснил он вашему писцу. — Мне к нему проще»."
 			return "Вардан раскрыл футляр перед свидетелями и отодвинул его к Мареку. У пристани его люди оставили телеги пустыми. К вечеру у нового советника по речной торговле ждали трое просителей. Один весь день стоял у вашей двери и теперь говорит, что здесь ему ответят быстрее."
 		"vardan_offer:counterfeit":
 			state.facts["vardan_stance"] = "false_bargain"
@@ -1373,6 +1396,8 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			(state.characters["vardan"] as CharacterState).remember(state.calendar.cycle, "declared_enemy", "Вы отвергли сделку и публично назвали его врагом княжества.", {"resentment": 10, "grievance": 10})
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "vardan_refused", "Вы отказались узаконить власть Вардана ценой прекращения кризиса.", {"respect": 3})
 			var result := "Глашатай назвал Вардана врагом княжества. Дарен прислал с пристани записку. «Ключи у меня. Вардановы люди ушли до караула»."
+			if state.facts.has("vardan_relief_leverage"):
+				result += " Гаврила пришёл к Ладе: «Весной мне отвечали его лодочники. Кому теперь писать, если снова останемся без муки?»"
 			if _savva_can_testify(state):
 				result += " Савва дожидается, пока Марек прочтёт записку. «Значит, про Илью он больше ничего не скажет. Вы позовите меня, когда надо будет говорить о печати. Только скажите заранее»."
 			return result

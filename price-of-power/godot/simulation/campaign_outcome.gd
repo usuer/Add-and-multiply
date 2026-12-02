@@ -88,6 +88,7 @@ func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState
 				"unheard": result += "\nСуд по долгу так и не собрался. Лада проверяет печать у мешков: зерно всё ещё нельзя выдать."
 				_: result += "\nМешки опечатаны. Старосты и мельник ждут, кого судьи признают владельцем зерна."
 		"missed": result += " Деревни так и не получили ответа, что делать с найденным зерном."
+	result += _early_relief_in_autumn(state)
 	match str(state.facts.get("miron_grain_oversight", "")):
 		"open_weighing": result += " Горожане сверили свою долю у весов, пока писец стоял рядом с книгой."
 		"ward_receipts": result += " Зерно развезли по кварталам. Две расписки ещё предстоит сверить с получателями."
@@ -108,6 +109,23 @@ func _realm_summary(state: WorldState, rural: FactionState, guilds: FactionState
 		"open_plans": result += " Местным мастерам открыли чертежи Тихона для изготовления и ремонта насосов."
 		"guild_license": result += " Цех заплатил казне за право делать насосы и взял на себя обслуживание уже установленного."
 	return result
+
+func _early_relief_in_autumn(state: WorldState) -> String:
+	var relief: Dictionary = state.facts.get("lowland_relief", {})
+	if not bool(relief.get("delivered", false)):
+		return ""
+	match str(relief.get("route", "")):
+		"court":
+			return "\nГаврила спрашивает амбарного писаря, можно ли осенью нанять тех же возчиков. Весной он лично принял у них все шесть мер."
+		"guild":
+			return "\nКогда Лада спросила, кто знает дорогу к дальним деревням, Гаврила назвал людей, которых весной прислала Ярина. У неё же он попросил ещё раз дать подводы."
+		"river":
+			if state.facts.get("vardan_relief_leverage") == "berth":
+				return "\nИз книги пристани вынули весенний договор. До осенней выдачи для лодок Вардана с зерном держали первую очередь у одного причала. Гаврила уже спрашивает, кто повезёт следующий груз."
+			if relief.get("credit") == "paid":
+				return "\nВесенний счёт за зерно закрыли деньгами. На очередную выдачу Гаврила всё равно ищет перевозчиков, которые весной ходили от Вардана."
+			return "\nГаврила хранит расписку за зерно, доставленное лодками Вардана. Когда в деревнях снова спрашивают о муке, староста вспоминает весенний рейс."
+	return ""
 
 func _family_summary(state: WorldState) -> String:
 	var result: String

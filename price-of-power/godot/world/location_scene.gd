@@ -192,7 +192,6 @@ func configure(new_location_id: String, title: String, texture: Texture2D, hotsp
 		people_layer.remove_child(child)
 		child.queue_free()
 	person_actors.clear()
-	var focus_order: Array[Control] = [navigation_back, navigation_manage]
 	for person_id: String in people:
 		var character: CharacterState = characters[person_id]
 		var profile: Dictionary = profiles.get(person_id, {})
@@ -203,9 +202,23 @@ func configure(new_location_id: String, title: String, texture: Texture2D, hotsp
 		actor.selected.connect(func(id: String): person_selected.emit(id))
 		people_layer.add_child(actor)
 		person_actors[person_id] = actor
+	_update_people_focus()
+	call_deferred("_layout_people")
+
+func remove_person(person_id: String) -> void:
+	var actor := person_actors.get(person_id) as Control
+	if actor == null:
+		return
+	person_actors.erase(person_id)
+	people_layer.remove_child(actor)
+	actor.queue_free()
+	_update_people_focus()
+
+func _update_people_focus() -> void:
+	var focus_order: Array[Control] = [navigation_back, navigation_manage]
+	for actor: Control in person_actors.values():
 		focus_order.append(actor)
 	_cycle_focus(focus_order)
-	call_deferred("_layout_people")
 
 func show_dialogue(person_id: String, character: CharacterState, profile: Dictionary, view: Dictionary) -> void:
 	if active_person != person_id or portrait_actor == null:
@@ -235,7 +248,7 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	dialogue_prompt.text = str(case_data.get("brief", profile.get("prompt", ""))) if receipt.is_empty() else str(receipt.get("title", ""))
 	dialogue_prompt.visible = not dialogue_prompt.text.is_empty()
 	dialogue_response.text = str(receipt.get("response", ""))
-	if case_data.is_empty() and receipt.is_empty() and not str(profile.get("opening", "")).is_empty():
+	if case_data.is_empty() and receipt.is_empty() and str(view.get("answer", "")).is_empty() and not str(profile.get("opening", "")).is_empty():
 		dialogue_response.text = "«%s»" % str(profile["opening"])
 	dialogue_response.visible = not dialogue_response.text.is_empty()
 	dialogue_answer.text = str(view.get("answer", ""))
@@ -243,12 +256,16 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	for child in dialogue_options.get_children():
 		dialogue_options.remove_child(child)
 		child.queue_free()
-	dialogue_cost.visible = can_reply and not options.is_empty()
+	var field_case := str(case_data.get("id", "")).begins_with("lowland_relief")
+	var has_choices := can_reply and not options.is_empty()
+	dialogue_cost.visible = has_choices and not field_case
 	var focus_order: Array[Control] = [dialogue_close]
+	if has_choices and field_case:
+		_add_dialogue_choices(options, focus_order)
 	if can_reply and not questions.is_empty():
 		dialogue_options.add_child(_dialogue_heading("Вопросы · без последствий"))
 		_add_dialogue_choices(questions, focus_order)
-	if dialogue_cost.visible:
+	if has_choices and not field_case:
 		dialogue_options.add_child(_dialogue_heading("Как распорядиться"))
 		_add_dialogue_choices(options, focus_order)
 	var other_cases: Array = view.get("other_cases", [])
@@ -262,7 +279,7 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 			next_case.pressed.connect(_open_other_case.bind(str(other["id"])))
 			dialogue_options.add_child(next_case)
 			focus_order.append(next_case)
-	if not can_reply or (options.is_empty() and questions.is_empty() and receipt.is_empty()):
+	if not can_reply or (case_data.is_empty() and questions.is_empty() and receipt.is_empty() and dialogue_answer.text.is_empty()):
 		var complete := Label.new()
 		complete.text = "Сейчас у собеседника нет нового дела."
 		if not can_reply:
@@ -291,6 +308,9 @@ func _add_dialogue_choices(options: Dictionary, focus_order: Array[Control]) -> 
 		var choice := Button.new()
 		var option: Dictionary = options[option_id]
 		choice.text = str(option.get("title", option_id))
+		choice.disabled = bool(option.get("disabled", false))
+		if choice.disabled and not str(option.get("reason", "")).is_empty():
+			choice.text += "\n" + str(option["reason"])
 		if option.get("asked", false):
 			choice.text += " · ответ уже известен"
 		choice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -299,7 +319,8 @@ func _add_dialogue_choices(options: Dictionary, focus_order: Array[Control]) -> 
 		choice.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		choice.pressed.connect(func(): option_selected.emit(active_person, option_id))
 		dialogue_options.add_child(choice)
-		focus_order.append(choice)
+		if not choice.disabled:
+			focus_order.append(choice)
 
 func _cycle_focus(focus_order: Array[Control]) -> void:
 	for index in range(focus_order.size()):
@@ -330,8 +351,11 @@ func close_dialogue() -> void:
 	dialogue_layer.visible = false
 	active_person = ""
 	active_case_id = ""
-	if navigation_enabled and actor != null and actor.is_visible_in_tree():
-		actor.grab_focus()
+	if navigation_enabled:
+		if actor != null and actor.is_visible_in_tree():
+			actor.grab_focus()
+		elif is_visible_in_tree():
+			navigation_back.grab_focus()
 
 func _layout_people() -> void:
 	if background_texture == null or size.x < 2.0 or size.y < 2.0:

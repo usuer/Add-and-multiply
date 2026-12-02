@@ -4,6 +4,7 @@ extends Resource
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 
 const LOCATION_PEOPLE := preload("res://simulation/location_people.gd")
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 
 const FIRST_VISITS := {
 	"spouse": "«Ты сюда на минуту или можешь сесть? Я скажу детям, когда им прийти. Они сегодня уже дважды ждали у двери».",
@@ -660,6 +661,8 @@ func begin_visit(person_id: String, state: WorldState) -> String:
 	if met_people.has(person_id):
 		return ""
 	met_people[person_id] = true
+	if person_id == "vardan" and LOWLAND_RELIEF.vardan_on_map(state) and state.facts.get("vardan_stance") != "inside_council":
+		return "«Вардан Речной. Я вожу муку вниз по реке. Илва сказала, что вы ищете, чем кормить долинные деревни»."
 	if state.facts.get("prologue_met_%s" % person_id, false):
 		match person_id:
 			"secretary": return "«У храма мы толком не поговорили. Я вёл письма вашего отца. Для ваших писем у меня новая книга. Она ждёт у моего стола»."
@@ -693,13 +696,15 @@ func _person_available(person_id: String, state: WorldState) -> bool:
 			return meeting.is_empty() or state.calendar.cycle > int(meeting.get("cycle", 0))
 		return fate == "voluntary_witness"
 	if person_id == "vardan":
-		return str(state.facts.get("vardan_stance", "")) == "inside_council"
+		return state.facts.get("vardan_stance") == "inside_council" or LOWLAND_RELIEF.vardan_on_map(state)
 	return true
 
 func profile(person_id: String, state: WorldState = null) -> Dictionary:
 	var result: Dictionary = PROFILES.get(person_id, LOCATION_PEOPLE.PROFILES.get(person_id, {})).duplicate()
 	if state == null:
 		return result
+	if person_id == "vardan" and state.facts.get("vardan_stance") != "inside_council" and LOWLAND_RELIEF.vardan_on_map(state):
+		return {"role": "Речной торговец", "prompt": "Вардан ждёт у двора послов. Его люди возят грузы по реке."}
 	var request: Dictionary = REQUESTS.get(person_id, {})
 	if not request.is_empty() and (not _meets_story_conditions(request, state) or decisions.has(_key(person_id, str(request["id"])))):
 		result["prompt"] = SETTLED_TOPICS.get(person_id, "")
@@ -759,6 +764,8 @@ func available_options(person_id: String, state: WorldState = null) -> Array[Str
 	var result: Array[String] = []
 	if state != null and not _person_available(person_id, state):
 		return result
+	if state != null and person_id == "vardan" and state.facts.get("vardan_stance") != "inside_council":
+		return result
 	var city_options: Dictionary = _active_city_case(person_id, state).get("options", {})
 	for option_id: String in city_options:
 		if _decision_is_open(person_id, option_id):
@@ -793,6 +800,10 @@ func decision_cases(person_id: String, state: WorldState) -> Array[Dictionary]:
 	if state != null and state.calendar.is_demo_complete():
 		return []
 	var by_id: Dictionary = {}
+	if state != null and _person_available(person_id, state):
+		var relief := LOWLAND_RELIEF.case_for(state, person_id)
+		if not relief.is_empty():
+			by_id[relief["id"]] = relief
 	for option_id: String in available_options(person_id, state):
 		var case := _decision_case(person_id, option_id)
 		if case.is_empty():
@@ -933,6 +944,8 @@ func _main_options(person_id: String) -> Dictionary:
 	return OPTIONS.get(person_id, LOCATION_PEOPLE.OPTIONS.get(person_id, {}))
 
 func choose(state: WorldState, person_id: String, option_id: String) -> String:
+	if option_id.begins_with("relief_"):
+		return _choose_relief(state, person_id, option_id)
 	if option_id not in available_options(person_id, state):
 		return ""
 	var data := option(person_id, option_id)
@@ -955,6 +968,22 @@ func choose(state: WorldState, person_id: String, option_id: String) -> String:
 	state.add_fatigue(1)
 	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "character_conversation", "person": person_id, "option": option_id})
 	return str(data["response"])
+
+func _choose_relief(state: WorldState, person_id: String, option_id: String) -> String:
+	if not _person_available(person_id, state):
+		return ""
+	var case := LOWLAND_RELIEF.case_for(state, person_id)
+	var options: Dictionary = case.get("options", {})
+	if not options.has(option_id):
+		return ""
+	var response := LOWLAND_RELIEF.choose(state, person_id, option_id)
+	if response.is_empty() or option_id in ["relief_weigh", "relief_read_receipt"]:
+		return response
+	case["id"] = option_id
+	_record_decision(person_id, option_id, case, {"title": options[option_id]["title"], "response": response}, state.calendar.cycle)
+	last_topics[person_id] = option_id
+	state.add_fatigue(1)
+	return response
 
 func _record_decision(person_id: String, option_id: String, case: Dictionary, option_data: Dictionary, cycle: int = 1) -> void:
 	var id := str(case["id"])

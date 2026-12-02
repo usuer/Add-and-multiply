@@ -12,6 +12,8 @@ const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const RELIEF_STOPS := {"granary": "granary_keeper", "market": "zlata", "embassy": "vardan"}
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 
@@ -568,7 +570,8 @@ func _meet_in_prologue(person_id: String) -> void:
 func _finish_intro() -> void:
 	state.guide.intro_seen = true
 	state.guide.prologue_seen = true
-	state.facts["father_warned_of_traitor"] = true
+	if intro_overlay.beat_index >= 1:
+		state.facts["father_warned_of_traitor"] = true
 	intro_overlay.visible = false
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	_refresh_ui("Первое дело ждёт в канцелярии. Откройте «Дела секретаря».")
@@ -818,7 +821,8 @@ func _refresh_secretary_case() -> void:
 
 func _add_opening_visit(decision: OpeningDecision) -> void:
 	secretary_title.text = "Первые решения нового князя"
-	secretary_introduction.text = "Дело %d из 3" % (opening_step + 1)
+	var step_titles := ["Похороны", "Помощь деревням", "Оплата и подпись"]
+	secretary_introduction.text = "Шаг %d из 3 · %s" % [opening_step + 1, step_titles[opening_step]]
 	match opening_step:
 		0:
 			_add_secretary_text("Марек ждёт у двери. «У храма уже собираются люди. Спрашивают, по какой улице понесут вашего отца. Можно дать всему Ардену проститься с ним. Если хотите провести службу тише, скажите сейчас, пока я не послал глашатая».")
@@ -853,6 +857,7 @@ func _set_opening_step(step: int) -> void:
 	opening_step = step
 	secretary_close_button.grab_focus()
 	_refresh_secretary_case()
+	objectives_label.text = state.guide.next_instruction(state)
 	secretary_scroll.set_deferred("scroll_vertical", 0)
 
 
@@ -908,6 +913,7 @@ func _add_opening_followup() -> void:
 func _choose_opening_followup(response_id: String) -> void:
 	if state.opening_followup.choose(state, response_id):
 		_show_story_record({"title": state.opening_followup.title, "outcome": state.opening_followup.closing_text})
+		_refresh_ui("Разговор завершён.")
 
 func _add_available_story_events() -> void:
 	var available := state.story_timeline.available_events(state.calendar.cycle)
@@ -1524,12 +1530,20 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var response: String = state.conversations.choose(state, person_id, option_id)
 	if response.is_empty():
 		return
+	if option_id in ["relief_weigh", "relief_read_receipt"]:
+		var updated: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
+		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated)
+		_refresh_ui("Запись обновлена.")
+		_play_ui_sound("click")
+		return
 	if chosen_case.is_empty():
 		_show_character_dialogue(person_id, _find_dialogue_case(cases, location_scene.active_case_id), response, cases)
 		_play_ui_sound("click")
 		return
 	var remaining: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 	_show_character_dialogue(person_id, {}, "", remaining)
+	if person_id not in state.conversations.people_at(selected_location_id, state):
+		location_scene.remove_person(person_id)
 	_play_ui_sound("decision")
 	_refresh_ui("Решение принято и сохранено в летописи.")
 
@@ -1541,7 +1555,7 @@ func _find_dialogue_case(cases: Array[Dictionary], topic: String) -> Dictionary:
 	return {}
 
 func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "") -> void:
-	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() else {}
+	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() and answer.is_empty() else {}
 	var other_cases: Array[Dictionary] = []
 	for entry: Dictionary in cases:
 		if entry["id"] != case_data.get("id", ""):
@@ -2509,15 +2523,21 @@ func _refresh_ui(message: String) -> void:
 	var topics: Array[Dictionary] = []
 	if state.can_govern() and not state.calendar.is_demo_complete():
 		topics = state.conversations.pending_story_topics(state)
+		var first_stop := LOWLAND_RELIEF.first_stop_pending(state)
+		for location_id: String in RELIEF_STOPS:
+			if first_stop and location_id != "granary":
+				continue
+			var person_id: String = RELIEF_STOPS[location_id]
+			if person_id not in state.conversations.people_at(location_id, state):
+				continue
+			var stop := LOWLAND_RELIEF.case_for(state, person_id)
+			if not stop.is_empty():
+				topics.append({"location_id": location_id, "label": stop["title"]})
 	illustrated_map.update_conversation_markers(topics)
 	if objectives_label != null:
-		var completed := state.guide.completed_count(state)
-		var next_goal := "Все вводные цели выполнены"
-		for objective: Dictionary in state.guide.objectives(state):
-			if not bool(objective["done"]):
-				next_goal = str(objective["title"])
-				break
-		objectives_label.text = "Первые шаги %d/4 · %s" % [completed, next_goal]
+		var relief_hint := LOWLAND_RELIEF.map_hint(state)
+		objectives_label.text = state.guide.next_instruction(state) if relief_hint.is_empty() else relief_hint
+		(objectives_label.get_parent() as Control).visible = not objectives_label.text.is_empty()
 	if cases_button != null:
 		var open_cases := state.story_timeline.available_events(state.calendar.cycle).size()
 		if state.opening_decision.status != OpeningDecision.Status.RESOLVED:

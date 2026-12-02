@@ -6,6 +6,7 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 
 var failures: Array[String] = []
 
@@ -17,6 +18,8 @@ func _initialize() -> void:
 	_test_opening_decision_creates_social_memory()
 	_test_followup_conversation_remembers_response()
 	_test_opening_context_branches_into_second_seal_story()
+	_test_lowland_wagons_reserve_supplies_and_close_once()
+	_test_lowland_river_credit_matures_after_delivery()
 	_test_story_events_unlock_and_resolve_once()
 	_test_act_two_characters_remember_causal_choices()
 	_test_aglaia_talk_follows_the_forged_order()
@@ -78,7 +81,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 67 checks")
+		print("PASS Godot foundation: 69 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -219,6 +222,113 @@ func _test_opening_context_branches_into_second_seal_story() -> void:
 	_expect("dead_prince_order" in relieved.story_timeline.available_events(relieved.calendar.cycle), "На третьем цикле должен появляться приказ с печатью умершего князя")
 	_expect(relieved.story_timeline.choose(relieved, "dead_prince_order", "quiet"), "Должно быть можно начать тихое расследование второй печати")
 	_expect(str(relieved.facts.get("second_seal_investigation", "")) == "quiet", "Выбор должен сохранять направление расследования")
+
+func _test_lowland_wagons_reserve_supplies_and_close_once() -> void:
+	var state := WorldState.new()
+	_expect(not LOWLAND_RELIEF.available(state), "Дело об обозе не должно открываться до первых распоряжений")
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("partial")
+	state.opening_decision.resolve(state)
+	_expect(not LOWLAND_RELIEF.available(state), "Маршруты обоза должны открываться со второго периода")
+	state.advance_period()
+	_expect(LOWLAND_RELIEF.available(state), "После частичной выдачи Гавриле нужен следующий обоз")
+	_expect(LOWLAND_RELIEF.case_for(state, "borin").is_empty(), "Посторонний придворный не должен предлагать способы доставки")
+	_expect(LOWLAND_RELIEF.choose(state, "granary_keeper", "relief_send_court").is_empty(), "Нельзя отправить княжеские подводы до взвешивания")
+	_expect(LOWLAND_RELIEF.choose(state, "zlata", "relief_send_river").is_empty(), "Речной договор нельзя заключить с Яриной")
+	var saved := state.to_data()
+	for route: String in ["court", "guild"]:
+		var branch := WorldState.from_data(saved)
+		var person := "granary_keeper" if route == "court" else "zlata"
+		var gold := branch.state_treasury
+		var grain := int(branch.resources["grain"])
+		var wood := int(branch.resources["wood"])
+		if route == "court":
+			_expect(not LOWLAND_RELIEF.choose(branch, person, "relief_weigh").is_empty(), "Марта должна записать вес запасов")
+			branch = WorldState.from_data(branch.to_data())
+			_expect(branch.state_treasury == gold and branch.resources["grain"] == grain, "Взвешивание не должно списывать запасы")
+			_expect((LOWLAND_RELIEF.case_for(branch, person)["options"] as Dictionary).has("relief_send_court"), "После загрузки взвешивание должно открывать отправку")
+		var option := "relief_send_%s" % route
+		_expect(not LOWLAND_RELIEF.choose(branch, person, option).is_empty(), "Выбранный обоз должен отправиться")
+		_expect(branch.state_treasury == gold - (2 if route == "court" else 0)
+			and branch.resources["grain"] == grain - 6 and branch.resources["wood"] == wood - (3 if route == "guild" else 0),
+			"Подводы списывают только ресурсы для выбранного маршрута")
+		branch = WorldState.from_data(branch.to_data())
+		_expect(LOWLAND_RELIEF.choose(branch, person, option).is_empty()
+			and LOWLAND_RELIEF.choose(branch, "vardan", "relief_send_river").is_empty(), "Один заказ должен закрыть все пути повторной отправки")
+		var arrival := 3 if route == "court" else 4
+		while branch.calendar.cycle < arrival:
+			_expect(not bool((branch.facts.get("lowland_relief", {}) as Dictionary).get("delivered", false)), "Обоз не должен прибывать раньше назначенного периода")
+			branch.advance_period()
+		_expect((branch.facts.get("lowland_relief", {}) as Dictionary).get("delivered") == true, "Обоз должен прибыть в свой срок после загрузки")
+		_expect(str(branch.period_report["notes"]).contains("Зерно у Гаврилы"), "Вести о доставке должны появляться в сводке")
+		_expect(LOWLAND_RELIEF.choose(branch, "granary_keeper", "relief_read_receipt").contains("шесть мер"), "Подтверждение доставки должно ждать у Марты")
+		_expect(not LOWLAND_RELIEF.available(branch) and not branch.facts.has("vardan_relief_leverage"), "Наземные подводы закрывают дело без речного долга")
+		_expect(not branch.facts.has("bridge_receipt_found"), "Новая доставка не должна раскрывать бумаги пропавшего зимнего обоза")
+	var poor := WorldState.from_data(saved)
+	poor.resources["wood"] = 2
+	var grain := int(poor.resources["grain"])
+	_expect(LOWLAND_RELIEF.choose(poor, "zlata", "relief_send_guild").is_empty() and poor.resources["grain"] == grain,
+		"Нехватка дерева не должна частично списывать зерно")
+	var full := WorldState.new()
+	full.opening_decision.choose_funeral("modest")
+	full.opening_decision.choose_grain("full")
+	full.opening_decision.resolve(full)
+	full.advance_period()
+	_expect(not LOWLAND_RELIEF.available(full), "Деревни, которым уже отправили полный обоз, не требуют повторной выдачи")
+	while state.calendar.cycle < 6:
+		state.advance_period()
+	_expect(not LOWLAND_RELIEF.available(state) and LOWLAND_RELIEF.choose(state, "vardan", "relief_send_river").is_empty(), "После крайнего срока отправку нельзя согласовать")
+	_expect(str(state.period_report["notes"]).contains("Гаврила больше не ждёт обоз"), "Если князь тянет со сроком, решение деревень должно попасть в сводку")
+
+func _test_lowland_river_credit_matures_after_delivery() -> void:
+	var state := WorldState.new()
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("defer")
+	state.opening_decision.resolve(state)
+	state.advance_period()
+	state.state_treasury = 0
+	state.resources["grain"] = 0
+	_expect(not LOWLAND_RELIEF.choose(state, "vardan", "relief_send_river").is_empty(), "Вардан должен доставлять собственное зерно в долг")
+	_expect(state.state_treasury == 0 and state.resources["grain"] == 0 and not state.facts.has("vardan_relief_leverage"),
+		"Договор не списывает запасы и не даёт влияния до прибытия")
+	state = WorldState.from_data(state.to_data())
+	state.advance_period()
+	_expect(state.facts.get("vardan_relief_leverage") == "supplied", "После доставки деревни должны знать, кто выдал зерно")
+	_expect((state.facts.get("lowland_relief", {}) as Dictionary).get("credit") == "open", "После доставки должен появиться счёт")
+	_expect(LOWLAND_RELIEF.choose(state, "vardan", "relief_repay").is_empty(), "Пустая казна не должна закрывать долг")
+	var snapshot := state.to_data()
+	var paid := WorldState.from_data(snapshot)
+	paid.state_treasury = 5
+	_expect(not LOWLAND_RELIEF.choose(paid, "vardan", "relief_repay").is_empty() and paid.state_treasury == 0,
+		"Расплата должна списать пять монет")
+	paid = WorldState.from_data(paid.to_data())
+	paid.state_treasury = 5
+	_expect(LOWLAND_RELIEF.choose(paid, "vardan", "relief_repay").is_empty() and paid.state_treasury == 5,
+		"Закрытый счёт не должен оплачиваться повторно после загрузки")
+	_expect(paid.facts.get("vardan_relief_leverage") == "supplied" and LOWLAND_RELIEF.case_for(paid, "vardan").is_empty(),
+		"Расплата освобождает причал, а память о помощи остаётся")
+	var consent := WorldState.from_data(snapshot)
+	_expect(not LOWLAND_RELIEF.choose(consent, "vardan", "relief_grant_berth").is_empty()
+		and consent.facts.get("vardan_relief_leverage") == "berth" and LOWLAND_RELIEF.case_for(consent, "vardan").is_empty(),
+		"Личное согласие на приоритет у причала должно закрывать счёт")
+	while state.calendar.cycle < 5:
+		state.advance_period()
+	_expect(LOWLAND_RELIEF.available(state), "В последний день долг ещё можно оплатить")
+	state = WorldState.from_data(state.to_data())
+	state.advance_period()
+	_expect(state.facts.get("vardan_relief_leverage") == "berth" and not LOWLAND_RELIEF.available(state),
+		"Просрочка должна запустить заранее согласованный приоритет у причала")
+	state.advance_period()
+	var market := state.story_timeline.contextual_definition(state, "market_speech")
+	_expect(str(market["summary"]).contains("его лодки теперь пропускают к причалу первыми"),
+		"На рынке должны услышать о приоритете, который дал князь")
+	while state.calendar.cycle < 15:
+		state.advance_period()
+	var bargain := state.story_timeline.contextual_definition(state, "vardan_offer")
+	_expect(str(bargain["summary"]).contains("дали моим лодкам место"), "Вардан должен помнить, что князь дал ему причал")
+	state.story_timeline.choose(state, "vardan_offer", "refuse")
+	_expect(state.story_timeline.outcome("vardan_offer").contains("Весной мне отвечали его лодочники"),
+		"Отказ в совете должен вернуться вопросом Гаврилы о следующей доставке")
 
 func _test_story_events_unlock_and_resolve_once() -> void:
 	var state := WorldState.new()

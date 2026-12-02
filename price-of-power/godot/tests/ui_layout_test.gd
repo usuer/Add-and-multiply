@@ -1,5 +1,7 @@
 extends SceneTree
 
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
 
@@ -19,6 +21,8 @@ func _run() -> void:
 		failures.append("Escape не должен открывать меню позади вступления")
 	await _check_playable_prologue(app)
 	await process_frame
+	if not str(app.get("objectives_label").text).contains("Марек ждёт решения о похоронах"):
+		failures.append("Выход из вступления должен показывать конкретное первое действие")
 	_check_header(app, "при запуске")
 	app.call("_show_pause_menu")
 	await process_frame
@@ -124,6 +128,8 @@ func _run() -> void:
 	await _check_formal_burial(app, state)
 	_click(advance.get_global_rect().get_center())
 	await process_frame
+	if not str(app.get("objectives_label").text).contains("Начните с Марты"):
+		failures.append("После первых распоряжений карта должна вести к одному месту")
 	_check_header(app, "после завершения периода")
 	await _check_period_report(app, state, advance)
 	await _check_city_case_from_map(app, state)
@@ -156,6 +162,7 @@ func _run() -> void:
 	await _check_castle_people_picker(app, state)
 	await _check_authority_confirmation(app, state)
 	await _check_family_letter_from_secretary(app, state)
+	await _check_lowland_route_from_map(app, state)
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
@@ -169,6 +176,9 @@ func _run() -> void:
 	app.call("_on_new_campaign")
 	if location.visible or location.get("dialogue_layer").visible or app.get("modal_shade").visible:
 		failures.append("Новая кампания должна закрывать окна и разговоры предыдущей")
+	app.get("intro_overlay").skip()
+	if bool((app.get("state") as WorldState).facts.get("father_warned_of_traitor", false)):
+		failures.append("Пропуск до чтения книги не должен выдавать её сведения")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(autosave_path))
 	if failures.is_empty():
 		print("PASS UI: current period, city choices, battle input, modal focus and desktop scaling")
@@ -579,6 +589,117 @@ func _check_family_letter_from_secretary(app: Node, original: WorldState) -> voi
 			failures.append("После отправки из канцелярии оба ответа на письмо должны исчезнуть")
 	app.call("_close_secretary")
 	app.set("state", original)
+
+func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка карты Ардена")
+	await process_frame
+	var guidance := app.get("objectives_label") as Label
+	if not guidance.text.contains("Начните с Марты"):
+		failures.append("Первая подсказка по обозу должна вести к Марте")
+	var location := app.get("location_scene") as Control
+	var stops := {"granary": "granary_keeper", "market": "zlata", "embassy": "vardan"}
+	for location_id: String in stops:
+		var person_id: String = stops[location_id]
+		if not await _open_lowland_contact(app, location_id, person_id):
+			break
+		if location_id == "granary":
+			await _click_lowland_option(location, chapter, person_id, "relief_weigh")
+			if not bool((chapter.facts.get("lowland_relief", {}) as Dictionary).get("weighed", false)):
+				failures.append("Взвешивание из разговора с Мартой должно менять состояние обоза")
+			if not guidance.text.contains("Выберите, кто повезёт"):
+				failures.append("После взвешивания подсказка должна перейти к выбору перевозчика")
+			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, person_id)
+			var route_title := str(case_data.get("options", {}).get("relief_send_court", {}).get("title", ""))
+			if route_title.is_empty() or _find_button(location.get("dialogue_options"), route_title) == null:
+				failures.append("Княжеские подводы должны открываться сразу после взвешивания")
+		elif location_id == "market":
+			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, person_id)
+			var route_title := str(case_data.get("options", {}).get("relief_send_guild", {}).get("title", ""))
+			if route_title.is_empty() or _find_button(location.get("dialogue_options"), route_title) == null:
+				failures.append("Подводы Ярины должны быть доступны на рынке")
+		else:
+			var introduction: Label = location.get("dialogue_introduction")
+			if introduction.text.contains("дали мне место в совете"):
+				failures.append("Раннее знакомство с Варданом не должно раскрывать позднюю сделку")
+			await _click_lowland_option(location, chapter, person_id, "relief_send_river")
+		await _close_lowland_contact(location)
+	var order: Dictionary = chapter.facts.get("lowland_relief", {})
+	if order.get("route") != "river" or chapter.facts.has("vardan_relief_leverage"):
+		failures.append("Осмотр трёх мест не должен заключать сделку до выбора речной доставки")
+	else:
+		chapter.state_treasury = 0
+		var advance: Button = app.get("advance_button")
+		_click(advance.get_global_rect().get_center())
+		await process_frame
+		var report: Control = app.get("period_report_panel")
+		if not report.visible or chapter.facts.get("vardan_relief_leverage") != "supplied":
+			failures.append("Приход лодок должен отражаться после завершения реального хода")
+		if report.visible:
+			_press_key(KEY_ESCAPE)
+			await process_frame
+		if await _open_lowland_contact(app, "embassy", "vardan"):
+			var case_data: Dictionary = LOWLAND_RELIEF.case_for(chapter, "vardan")
+			var repay_title := str(case_data.get("options", {}).get("relief_repay", {}).get("title", ""))
+			var repay := _find_button(location.get("dialogue_options"), repay_title) if not repay_title.is_empty() else null
+			if repay == null or not repay.disabled:
+				failures.append("При пустой казне оплата должна быть видна, но недоступна")
+			await _click_lowland_option(location, chapter, "vardan", "relief_grant_berth")
+			if chapter.facts.get("vardan_relief_leverage") != "berth" or chapter.state_treasury != 0:
+				failures.append("Ответ у посольского двора должен открыть причал и закрыть долг")
+			await _close_lowland_contact(location)
+		if await _open_lowland_contact(app, "granary", "granary_keeper"):
+			await _click_lowland_option(location, chapter, "granary_keeper", "relief_read_receipt")
+			var answer: Label = location.get("dialogue_answer")
+			if not answer.visible or not answer.text.contains("Гаврила"):
+				failures.append("У Марты должна открываться расписка с подтверждением доставки")
+			await _close_lowland_contact(location)
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _open_lowland_contact(app: Node, location_id: String, person_id: String) -> bool:
+	var map: Control = app.get("illustrated_map")
+	var marker: Button = (map.get("_markers") as Dictionary).get(location_id)
+	if marker == null or not marker.text.begins_with("✦"):
+		failures.append("На карте должна быть заметна встреча для обоза в локации %s" % location_id)
+		return false
+	_click(marker.get_global_rect().get_center())
+	await process_frame
+	await process_frame
+	var location: Control = app.get("location_scene")
+	var actor: Control = (location.get("person_actors") as Dictionary).get(person_id)
+	if not location.visible or actor == null:
+		failures.append("Метка на карте должна вести к собеседнику %s" % person_id)
+		return false
+	_click(actor.get_global_rect().get_center())
+	await process_frame
+	if not location.get("dialogue_layer").visible or location.get("active_case_id") != "lowland_relief":
+		failures.append("Первая реплика %s должна открывать дело об обозе" % person_id)
+		return false
+	return true
+
+func _click_lowland_option(location: Control, state: WorldState, person_id: String, option_id: String) -> void:
+	var case_data: Dictionary = LOWLAND_RELIEF.case_for(state, person_id)
+	var title := str(case_data.get("options", {}).get(option_id, {}).get("title", ""))
+	if title.is_empty():
+		failures.append("В деле об обозе отсутствует действие %s" % option_id)
+		return
+	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), title)
+
+func _close_lowland_contact(location: Control) -> void:
+	if location.get("dialogue_layer").visible:
+		var dialogue_close: Button = location.get("dialogue_close")
+		_click(dialogue_close.get_global_rect().get_center())
+		await process_frame
+	var navigation_back: Button = location.get("navigation_back")
+	_click(navigation_back.get_global_rect().get_center())
+	await process_frame
 
 func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> void:
 	var chapter := WorldState.new()

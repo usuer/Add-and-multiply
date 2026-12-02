@@ -7,6 +7,7 @@ const PERIOD_REPORT := preload("res://simulation/period_report.gd")
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 
 const SAVE_VERSION: int = 1
 const TEXT_REVISION: int = 3
@@ -118,6 +119,9 @@ func advance_period() -> bool:
 		return false
 	_update_ruler_condition()
 	story_timeline.update(self)
+	for report: Dictionary in LOWLAND_RELIEF.update(self):
+		report.merge({"cycle": calendar.cycle, "read": false}, true)
+		story_timeline.reports.append(report)
 	COURT_AUTHORITY.update(self)
 	FAMILY_CORRESPONDENCE.update(self)
 	if grain_crisis.update(calendar.cycle):
