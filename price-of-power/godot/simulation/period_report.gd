@@ -2,6 +2,7 @@ extends RefCounted
 
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const MAX_HIGHLIGHTS := 3
 
 const METRIC_LABELS: Dictionary = {
@@ -31,6 +32,7 @@ static func capture(state: WorldState) -> Dictionary:
 		"battle_status": state.army.status,
 		"relief_status": LOWLAND_RELIEF.tracking(state).get("status", ""),
 		"winter_stage": WINTER_CONVOY.tracking(state).get("stage", ""),
+		"household_status": WITNESS_HOUSEHOLD.tracking(state).get("status", ""),
 		"payment_deadline": LOWLAND_RELIEF.payment_deadline(state),
 		"grain_stage": state.grain_crisis.stage,
 		"projects": state.development.active_projects.duplicate(true),
@@ -66,6 +68,11 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		var tip := str(winter["status"])
 		notes.append(tip)
 		priorities.append(tip)
+	var household := WITNESS_HOUSEHOLD.tracking(state)
+	var household_status := str(household.get("status", ""))
+	if not household_status.is_empty() and household_status != before.get("household_status", ""):
+		notes.append(household_status)
+		priorities.append(household_status)
 	for index in range(int(before["report_count"]), timeline.reports.size()):
 		var report: Dictionary = timeline.reports[index]
 		notes.append("%s. %s" % [report["title"], report["text"]])

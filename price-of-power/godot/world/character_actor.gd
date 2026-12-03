@@ -7,7 +7,8 @@ const COLORS: Dictionary = {
 	"spouse": Color("284d49"), "sister": Color("6a3438"), "secretary": Color("303a43"),
 	"borin": Color("6b5538"), "radomir": Color("334c3d"), "daren": Color("57343b"),
 	"zlata": Color("75502f"), "miron": Color("424d59"), "aglaia": Color("663d5f"),
-	"tikhon": Color("57604a"), "savva": Color("4f4a48"), "samuil": Color("6b5940"), "vardan": Color("493f35")
+	"tikhon": Color("57604a"), "savva": Color("4f4a48"), "samuil": Color("6b5940"),
+	"ruta": Color("63566a"), "vardan": Color("493f35")
 }
 
 var person_id: String = ""

@@ -6,6 +6,8 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const LOCATION_PEOPLE := preload("res://simulation/location_people.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
+const MAP_CASE_PREFIXES := ["relief", "winter", "witness"]
 
 const FIRST_VISITS := {
 	"spouse": "«Ты сюда на минуту или можешь сесть? Я скажу детям, когда им прийти. Они сегодня уже дважды ждали у двери».",
@@ -31,7 +33,7 @@ const LOCATION_CAST: Dictionary = {
 	"barracks": ["radomir", "daren"],
 	"market": ["zlata", "miron", "aglaia"],
 	"school": ["tikhon"],
-	"temple": ["samuil", "savva"],
+	"temple": ["samuil", "savva", "ruta"],
 	"embassy": ["vardan"]
 }
 
@@ -692,6 +694,8 @@ func _person_available(person_id: String, state: WorldState) -> bool:
 		return str(state.facts.get("family_security", "")) not in ["country_cloister", "breached"]
 	if person_id == "samuil":
 		return WINTER_CONVOY.samuil_present(state)
+	if person_id == "ruta":
+		return WITNESS_HOUSEHOLD.ruta_present(state)
 	if person_id == "savva":
 		var fate := str(state.facts.get("savva_fate", ""))
 		if fate == "protected_witness":
@@ -705,6 +709,8 @@ func _person_available(person_id: String, state: WorldState) -> bool:
 func profile(person_id: String, state: WorldState = null) -> Dictionary:
 	if person_id == "samuil":
 		return {"role": "Возчик из Долинной области"}
+	if person_id == "ruta":
+		return {"role": "Работница мельницы, дочь Самуила"}
 	var result: Dictionary = PROFILES.get(person_id, LOCATION_PEOPLE.PROFILES.get(person_id, {})).duplicate()
 	if state == null:
 		return result
@@ -806,12 +812,10 @@ func decision_cases(person_id: String, state: WorldState) -> Array[Dictionary]:
 		return []
 	var by_id: Dictionary = {}
 	if state != null and _person_available(person_id, state):
-		var relief := LOWLAND_RELIEF.case_for(state, person_id)
-		if not relief.is_empty():
-			by_id[relief["id"]] = relief
-		var winter := WINTER_CONVOY.case_for(state, person_id)
-		if not winter.is_empty():
-			by_id[winter["id"]] = winter
+		for scope: String in MAP_CASE_PREFIXES:
+			var map_case := _map_case(state, person_id, scope)
+			if not map_case.is_empty():
+				by_id[map_case["id"]] = map_case
 	for option_id: String in available_options(person_id, state):
 		var case := _decision_case(person_id, option_id)
 		if case.is_empty():
@@ -952,8 +956,9 @@ func _main_options(person_id: String) -> Dictionary:
 	return OPTIONS.get(person_id, LOCATION_PEOPLE.OPTIONS.get(person_id, {}))
 
 func choose(state: WorldState, person_id: String, option_id: String) -> String:
-	if option_id.begins_with("relief_") or option_id.begins_with("winter_"):
-		return _choose_map_case(state, person_id, option_id)
+	var scope := option_id.get_slice("_", 0)
+	if scope in MAP_CASE_PREFIXES and option(person_id, option_id).is_empty():
+		return _choose_map_case(state, person_id, option_id, scope)
 	if option_id not in available_options(person_id, state):
 		return ""
 	var data := option(person_id, option_id)
@@ -977,16 +982,26 @@ func choose(state: WorldState, person_id: String, option_id: String) -> String:
 	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "character_conversation", "person": person_id, "option": option_id})
 	return str(data["response"])
 
-func _choose_map_case(state: WorldState, person_id: String, option_id: String) -> String:
+func _map_case(state: WorldState, person_id: String, scope: String) -> Dictionary:
+	match scope:
+		"relief": return LOWLAND_RELIEF.case_for(state, person_id)
+		"winter": return WINTER_CONVOY.case_for(state, person_id)
+		"witness": return WITNESS_HOUSEHOLD.case_for(state, person_id)
+	return {}
+
+func _choose_map_case(state: WorldState, person_id: String, option_id: String, scope: String) -> String:
 	if not _person_available(person_id, state):
 		return ""
-	var winter := option_id.begins_with("winter_")
-	var case := WINTER_CONVOY.case_for(state, person_id) if winter else LOWLAND_RELIEF.case_for(state, person_id)
+	var case := _map_case(state, person_id, scope)
 	var options: Dictionary = case.get("options", {})
 	if not options.has(option_id):
 		return ""
-	var response := WINTER_CONVOY.choose(state, person_id, option_id) if winter else LOWLAND_RELIEF.choose(state, person_id, option_id)
-	if response.is_empty() or option_id in ["relief_weigh", "relief_read_receipt"] or option_id.begins_with("winter_testimony_"):
+	var response := ""
+	match scope:
+		"relief": response = LOWLAND_RELIEF.choose(state, person_id, option_id)
+		"winter": response = WINTER_CONVOY.choose(state, person_id, option_id)
+		"witness": response = WITNESS_HOUSEHOLD.choose(state, person_id, option_id)
+	if response.is_empty() or option_id in ["relief_weigh", "relief_read_receipt", "witness_listen", "witness_ask_yarina", "witness_read_reply"] or option_id.begins_with("winter_testimony_"):
 		return response
 	case["id"] = option_id
 	_record_decision(person_id, option_id, case, {"title": options[option_id]["title"], "response": response}, state.calendar.cycle)

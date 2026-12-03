@@ -51,6 +51,15 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			if facts.get("bridge_gate_log_copied", false) and not facts.get("bridge_gate_log_matched", false):
 				witness_note += "\nМарек может сверить рассказ с караульной книгой, если у Саввы сохранился список распоряжений."
 			result.append(_entry("Объяснение возчика", "Публичное показание", witness_note))
+	var household: Dictionary = facts.get("witness_household", {})
+	if household.get("choice") == "paid" and bool(household.get("settled", false)):
+		var repayment := "Кредитор расписался в получении пяти монет от казны. В расходной книге этот счёт заведён отдельно от показания о телеге."
+		var witness_cycle := int(state.story_timeline.resolved.get("east_gate_witness", {}).get("cycle", 0))
+		if witness_cycle > 0 and int(household.get("settled_cycle", 0)) > witness_cycle:
+			repayment += " Показание записали до оплаты. Сверка дат нужна при проверке самого расхода."
+		if facts.get("bridge_testimony") == "sealed":
+			repayment += " Имена остаются у писца под отдельной печатью."
+		result.append(_entry("Расписка о закрытии долга", "Отдельный расход", repayment))
 	if facts.get("missing_armory_payment", false):
 		var payment := "Ярина сверила платёж за кузнечный заказ с княжескими счетами. Строку о получателе дописали после сдачи ведомости. Возчиков с таким именем в списке дворов нет."
 		if facts.get("armory_order_mark_similarity", false):

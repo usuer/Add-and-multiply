@@ -14,6 +14,7 @@ const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
@@ -71,6 +72,7 @@ var objectives_label: Label
 var tracked_task_button: Button
 var task_switch_button: Button
 var tracked_task_id := "relief"
+var next_tracked_task_id := ""
 var tracked_task_locations: Array[String] = []
 var tracking_locations_shown := false
 var illustrated_map: IllustratedCapitalMap
@@ -1602,7 +1604,9 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 		tracked_task_id = "winter"
 	elif option_id.begins_with("relief_"):
 		tracked_task_id = "relief"
-	if option_id in ["relief_weigh", "relief_read_receipt"]:
+	elif chosen_case.get("id") == WITNESS_HOUSEHOLD.CASE_ID:
+		tracked_task_id = "witness"
+	if option_id in ["relief_weigh", "relief_read_receipt", "witness_listen", "witness_ask_yarina", "witness_read_reply"]:
 		var updated: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated)
 		_refresh_ui("Запись обновлена.")
@@ -2636,13 +2640,22 @@ func _refresh_ui(message: String) -> void:
 			cases_button.text = "Дела секретаря · %d" % open_cases
 
 func _refresh_map_guidance() -> void:
-	var relief := LOWLAND_RELIEF.tracking(state)
-	var winter := WINTER_CONVOY.tracking(state)
-	var tasks := {"relief": relief, "winter": winter}
-	if (tasks[tracked_task_id] as Dictionary).is_empty():
-		tracked_task_id = "winter" if not winter.is_empty() else "relief"
+	var tasks := {
+		"relief": LOWLAND_RELIEF.tracking(state),
+		"winter": WINTER_CONVOY.tracking(state),
+		"witness": WITNESS_HOUSEHOLD.tracking(state)
+	}
+	var active_tasks: Array[String] = []
+	for task_id: String in tasks:
+		if not (tasks[task_id] as Dictionary).is_empty():
+			active_tasks.append(task_id)
+	if tracked_task_id not in active_tasks:
+		tracked_task_id = "relief" if active_tasks.is_empty() else active_tasks[0]
+	next_tracked_task_id = ""
+	if active_tasks.size() > 1:
+		next_tracked_task_id = active_tasks[(active_tasks.find(tracked_task_id) + 1) % active_tasks.size()]
 	var task: Dictionary = tasks[tracked_task_id]
-	var other: Dictionary = tasks["winter" if tracked_task_id == "relief" else "relief"]
+	var other: Dictionary = tasks.get(next_tracked_task_id, {})
 	var topics: Array[Dictionary] = []
 	if state.can_govern() and not state.calendar.is_demo_complete():
 		topics = state.conversations.pending_story_topics(state)
@@ -2658,6 +2671,10 @@ func _refresh_map_guidance() -> void:
 				topics.append({"location_id": location_id, "label": stop["title"]})
 		for location_id: String in WINTER_CONVOY.TRACKING_STOPS:
 			var stop := WINTER_CONVOY.case_for(state, WINTER_CONVOY.TRACKING_STOPS[location_id])
+			if not stop.is_empty():
+				topics.append({"location_id": location_id, "label": stop["title"]})
+		for location_id: String in WITNESS_HOUSEHOLD.TRACKING_STOPS:
+			var stop := WITNESS_HOUSEHOLD.case_for(state, WITNESS_HOUSEHOLD.TRACKING_STOPS[location_id])
 			if not stop.is_empty():
 				topics.append({"location_id": location_id, "label": stop["title"]})
 	illustrated_map.update_conversation_markers(topics)
@@ -2684,7 +2701,9 @@ func _show_tracked_task() -> void:
 	illustrated_map.show_tracked_locations(tracked_task_locations)
 
 func _switch_tracked_task() -> void:
-	tracked_task_id = "winter" if tracked_task_id == "relief" else "relief"
+	if next_tracked_task_id.is_empty():
+		return
+	tracked_task_id = next_tracked_task_id
 	_refresh_map_guidance()
 	_show_tracked_task()
 

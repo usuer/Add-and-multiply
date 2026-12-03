@@ -8,6 +8,7 @@ const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.g
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 
 var failures: Array[String] = []
 
@@ -65,6 +66,9 @@ func _initialize() -> void:
 	_test_opening_evidence_creates_a_distinct_branch()
 	_test_winter_convoy_methods_preserve_distinct_evidence()
 	_test_winter_convoy_respects_the_canonical_deadline()
+	_test_witness_household_requires_a_real_account()
+	_test_witness_household_keeps_its_three_promises_distinct()
+	_test_witness_household_hearing_respects_sealed_accounts()
 	_test_recovered_grain_reaches_its_chosen_destination_once()
 	_test_grain_debt_hearing_has_distinct_settlements_and_deadlines()
 	_test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment()
@@ -84,7 +88,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 71 checks")
+		print("PASS Godot foundation: 74 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -755,6 +759,129 @@ func _test_winter_convoy_respects_the_canonical_deadline() -> void:
 		and WINTER_CONVOY.tracking(state).is_empty()
 		and state.conversations.choose(state, "samuil", "winter_testimony_seal").is_empty(),
 		"После истечения срока Самуил уезжает, а обещание нельзя принять задним числом")
+
+func _witness_household_fixture(testimony: String, smiths_choice: String = "mediate", cycle: int = 10) -> WorldState:
+	var state := WorldState.new()
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("partial")
+	state.opening_decision.resolve(state)
+	state.advance_period()
+	state.story_timeline.choose(state, "granary_roof", "inspect")
+	while state.calendar.cycle < 4:
+		state.advance_period()
+	state.story_timeline.choose(state, "east_gate_witness", testimony)
+	state.story_timeline.choose(state, "smiths_dispute", smiths_choice)
+	while state.calendar.cycle < cycle:
+		state.advance_period()
+	return state
+
+func _test_witness_household_requires_a_real_account() -> void:
+	var refused := _witness_household_fixture("refuse")
+	refused.facts["bridge_testimony"] = "public"
+	_expect(WITNESS_HOUSEHOLD.tracking(refused).is_empty()
+		and "ruta" not in refused.conversations.people_at("temple", refused),
+		"Слух о показании не должен создавать встречу после отказа Самуила")
+	var state := _witness_household_fixture("seal", "mediate", 9)
+	_expect(WITNESS_HOUSEHOLD.tracking(state).is_empty(), "До середины главы Рута ещё не просит вмешиваться")
+	state.advance_period()
+	_expect(WITNESS_HOUSEHOLD.tracking(state).get("stage") == "meet"
+		and "ruta" in state.conversations.people_at("temple", state),
+		"В храме должна появиться дочь свидетеля, которого ранее действительно выслушали")
+	_expect(state.conversations.choose(state, "ruta", "witness_pay").is_empty()
+		and state.conversations.choose(state, "zlata", "witness_ask_yarina").is_empty(),
+		"Герои не принимают распоряжений, пока Рута не объяснила просьбу")
+	_expect(not state.conversations.choose(state, "ruta", "witness_listen").is_empty(),
+		"Рута должна рассказать свою часть истории")
+	var waiting := WorldState.from_data(state.to_data())
+	var elsewhere := WorldState.from_data(state.to_data())
+	elsewhere.characters.erase("chaplain")
+	_expect(elsewhere.conversations.choose(elsewhere, "ruta", "witness_mediate").is_empty()
+		and WITNESS_HOUSEHOLD.tracking(elsewhere).get("stage") == "choose",
+		"Без Луки нельзя заключить договор через храм, а остальные пути остаются доступны")
+	while waiting.calendar.cycle < 14:
+		waiting.advance_period()
+	var record: Dictionary = waiting.facts.get("witness_household", {})
+	_expect(record.get("choice") == "missed"
+		and waiting.conversations.choose(waiting, "ruta", "witness_pay").is_empty(),
+		"Если князь откладывает помощь, распоряжение нельзя оплатить задним числом")
+	_expect(waiting.facts.get("bridge_testimony") == "sealed",
+		"Просьба о помощи не меняет статус закрытого показания")
+
+func _test_witness_household_keeps_its_three_promises_distinct() -> void:
+	var state := _witness_household_fixture("public", "seize")
+	state.conversations.choose(state, "ruta", "witness_listen")
+	var snapshot := state.to_data()
+	for route: Array in [["witness_mediate", "mediation"], ["witness_pay", "paid"], ["witness_work", "work"]]:
+		var branch := WorldState.from_data(snapshot)
+		var option_id: String = route[0]
+		var result: String = route[1]
+		if result == "paid":
+			branch.state_treasury = 4
+			_expect(branch.conversations.choose(branch, "ruta", option_id).is_empty() and branch.state_treasury == 4,
+				"Недостаток монет не должен списывать часть суммы")
+			branch.state_treasury = 5
+		elif result == "work":
+			_expect(branch.conversations.choose(branch, "ruta", option_id).is_empty(),
+				"Работа открывается, когда Ярина действительно её предложила")
+			_expect(not branch.conversations.choose(branch, "zlata", "witness_ask_yarina").is_empty(),
+				"О работе должно быть можно договориться на рынке")
+			branch.resources["wood"] = 1
+			_expect(branch.conversations.choose(branch, "ruta", option_id).is_empty() and branch.resources["wood"] == 1,
+				"После реквизиции цеху нужны две меры дерева, частичного расхода быть не должно")
+			branch.resources["wood"] = 2
+		var coins := branch.state_treasury
+		var wood := int(branch.resources["wood"])
+		_expect(not branch.conversations.choose(branch, "ruta", option_id).is_empty(),
+			"Подготовленный вариант помощи должен приниматься")
+		_expect(branch.state_treasury == coins - (5 if result == "paid" else 0)
+			and branch.resources["wood"] == wood - (2 if result == "work" else 0),
+			"Расходы должны соответствовать выбранному способу помощи")
+		var record: Dictionary = branch.facts.get("witness_household", {})
+		_expect(record.get("choice") == result and not record.get("settled", false)
+			and WITNESS_HOUSEHOLD.tracking(branch).get("stage") == "pending",
+			"До следующего периода карта должна показывать обещание, а не исполнение")
+		branch = WorldState.from_data(branch.to_data())
+		_expect(branch.conversations.choose(branch, "ruta", "witness_mediate").is_empty()
+			and branch.conversations.choose(branch, "ruta", "witness_read_reply").is_empty(),
+			"Загрузка не должна разрешать второе распоряжение или преждевременный ответ")
+		branch.advance_period()
+		_expect(branch.facts.get("witness_household", {}).get("settled", false)
+			and WITNESS_HOUSEHOLD.tracking(branch).get("stage") == "reply",
+			"Через период должен стать доступен разговор о том, что изменилось")
+		var reply: String = branch.conversations.choose(branch, "ruta", "witness_read_reply")
+		_expect(not reply.is_empty() and branch.facts.get("witness_household", {}).get("read_reply", false)
+			and WITNESS_HOUSEHOLD.tracking(branch).is_empty()
+			and branch.conversations.choose(branch, "ruta", "witness_read_reply").is_empty(),
+			"После ответа Руты дело закрывается один раз")
+
+func _test_witness_household_hearing_respects_sealed_accounts() -> void:
+	for testimony: String in ["seal", "public"]:
+		var branch := _witness_household_fixture(testimony)
+		branch.conversations.choose(branch, "ruta", "witness_listen")
+		branch.conversations.choose(branch, "ruta", "witness_pay")
+		while branch.calendar.cycle < 17:
+			branch.advance_period()
+		branch.story_timeline.choose(branch, "night_of_second_seal", "capital")
+		branch.advance_period()
+		branch.story_timeline.choose(branch, "new_rule", "law")
+		var hearing := COUNCIL_VERDICT.terms(branch)
+		var context := str(hearing.get("context", ""))
+		_expect(not hearing.is_empty(), "Выбор открытого порядка должен открыть слушание")
+		_expect(context.contains("Расписка о закрытии долга"),
+			"Судьи должны увидеть расписку как отдельный расход")
+		if testimony == "seal":
+			_expect(context.contains("под отдельной печатью") and not context.contains("Рута") and not context.contains("Самуил"),
+				"Расход на помощь не должен раскрывать имена закрытых свидетелей на слушании")
+		else:
+			_expect(context.contains("после показаний"),
+				"При открытых показаниях судьи должны отличить оплату долга от проверки приказов")
+		_expect(not branch.facts.get("second_seal_order_proof", false),
+			"Уплата долга не создаёт доказательства подлога")
+		branch.advance_period()
+		_expect(branch.campaign_outcome.generated
+			and str(branch.campaign_outcome.summary_lines).contains("Рута")
+			and str(branch.campaign_outcome.summary_lines).contains("расписку"),
+			"Эпилог показывает, что случилось с Рутой и её распиской")
 
 func _test_recovered_grain_reaches_its_chosen_destination_once() -> void:
 	const CASE_ID := "grain_restitution"

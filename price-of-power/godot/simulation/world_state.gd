@@ -8,6 +8,7 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 
 const SAVE_VERSION: int = 1
 const TEXT_REVISION: int = 3
@@ -30,6 +31,7 @@ const CORE_CAST: Dictionary = {
 	"vardan": {"name": "Вардан Речной", "affection": -4, "respect": 2, "trust": -14, "courage": 74, "conscience": 21, "ambition": 88, "violence": 73},
 	"savva": {"name": "Савва Лунь", "affection": 0, "respect": 0, "trust": -4, "courage": 29, "conscience": 61, "ambition": 28, "violence": 7},
 	"samuil": {"name": "Самуил", "affection": 0, "respect": 0, "trust": 0, "courage": 36, "conscience": 73, "ambition": 18, "violence": 5},
+	"ruta": {"name": "Рута", "affection": 0, "respect": 0, "trust": 0, "courage": 47, "conscience": 76, "ambition": 34, "violence": 2},
 	"heir": {"name": "Всеволод, наследник", "affection": 62, "respect": 18, "trust": 56, "courage": 40, "conscience": 70, "ambition": 35, "violence": 5},
 	"daughter": {"name": "Милица, дочь князя", "affection": 68, "respect": 4, "trust": 61, "courage": 37, "conscience": 78, "ambition": 18, "violence": 2}
 }
@@ -120,7 +122,9 @@ func advance_period() -> bool:
 		return false
 	_update_ruler_condition()
 	story_timeline.update(self)
-	for report: Dictionary in LOWLAND_RELIEF.update(self):
+	var map_reports := LOWLAND_RELIEF.update(self)
+	map_reports.append_array(WITNESS_HOUSEHOLD.update(self))
+	for report: Dictionary in map_reports:
 		report.merge({"cycle": calendar.cycle, "read": false}, true)
 		story_timeline.reports.append(report)
 	COURT_AUTHORITY.update(self)

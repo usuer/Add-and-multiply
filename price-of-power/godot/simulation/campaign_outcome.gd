@@ -38,7 +38,10 @@ func _ending_scene(state: WorldState) -> String:
 	var facts := state.facts
 	match str(facts.get("new_rule", "")):
 		"public_law":
+			var household: Dictionary = facts.get("witness_household", {})
 			if facts.get("bridge_witness_refuge") == "safe_house":
+				if bool(household.get("settled", false)) and bool(household.get("heard", false)):
+					return "На краю закрытой книги лежит письмо Самуила. Он просит заранее сообщить, если его вызовут. Марек поднимает лист. «Ответ передам через храм. Писать буду самому Самуилу»."
 				return "Лада догоняет вас у дверей суда. «Самуил пришёл сам. Дочь ждёт при мельнице, пока мы не скажем, можно ли ей снова выходить на работу». Возчик просит записать рядом с его именем, что дочь к суду не вызывали."
 			if facts.get("bridge_testimony") == "sealed":
 				return "Самуил подходит к столу, где Марек держит весеннее показание под отдельной печатью. «Если будут звать при всех, можно сперва мне сказать? Я хочу, чтобы дочь услышала от меня»."
@@ -262,7 +265,23 @@ func _power_summary(state: WorldState) -> String:
 	match str(state.facts.get("daren_watch_repair", "")):
 		"paired_posts": result += " Ключи у ворот теперь передают при свидетелях обеих служб."
 		"retained_shifts": result += " Прежние смены остались на постах до сверки книг."
+	result += _witness_household_coda(state)
 	return result
+
+func _witness_household_coda(state: WorldState) -> String:
+	var household: Dictionary = state.facts.get("witness_household", {})
+	if not bool(household.get("settled", false)) or not bool(household.get("heard", false)):
+		return ""
+	match str(household.get("choice", "")):
+		"mediation":
+			return "\nРута хранит свой экземпляр графика. «Когда понесу деньги, пусть он отмечает каждый взнос и на моём листе тоже. Я теперь сама буду сверять»."
+		"paid":
+			return "\nРута просит оставить расписку у неё. «Отец порвёт свой лист, чтобы больше про долг не вспоминать. А я сохраню. Если с нас опять спросят, будет что показать»."
+		"work":
+			return "\nРута откладывает деньги с работы у Ярины в отдельный кошель. «Долг ещё есть, только заработок теперь мой. Сама решу, сколько отнести в этот раз»."
+		"missed":
+			return "\nИз храма передали весть о Руте. Она пока остаётся на заработках и просит сказать отцу, что сама напишет, когда сможет приехать домой."
+	return ""
 
 func _crisis_summary(state: WorldState) -> String:
 	match str(state.facts.get("second_seal_crisis", "unresolved")):

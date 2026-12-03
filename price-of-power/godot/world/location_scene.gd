@@ -268,7 +268,7 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	for child in dialogue_options.get_children():
 		dialogue_options.remove_child(child)
 		child.queue_free()
-	var field_case := str(case_data.get("id", "")) in ["lowland_relief", "winter_convoy"]
+	var field_case := str(case_data.get("id", "")) in ["lowland_relief", "winter_convoy", "witness_household"]
 	var has_choices := can_reply and not options.is_empty()
 	dialogue_cost.visible = has_choices and not field_case
 	var focus_order: Array[Control] = [dialogue_close, dialogue_map]

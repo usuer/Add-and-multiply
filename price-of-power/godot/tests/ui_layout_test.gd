@@ -2,6 +2,7 @@ extends SceneTree
 
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -167,6 +168,7 @@ func _run() -> void:
 	await _check_lowland_route_from_map(app, state)
 	await _check_winter_convoy_from_map(app, state)
 	await _check_winter_convoy_from_map(app, state, true)
+	await _check_witness_household_from_map(app, state)
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
@@ -965,6 +967,105 @@ func _click_winter_option(location: Control, state: WorldState, person_id: Strin
 	var title := str(case_data.get("options", {}).get(option_id, {}).get("title", ""))
 	if title.is_empty():
 		failures.append("В расследовании должно быть доступно действие %s" % option_id)
+		return
+	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), title)
+
+func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	chapter.conversations.choose(chapter, "granary_keeper", "relief_weigh")
+	chapter.conversations.choose(chapter, "granary_keeper", "relief_send_court")
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "east_gate_witness", "public")
+	chapter.story_timeline.choose(chapter, "smiths_dispute", "seize")
+	while chapter.calendar.cycle < 9:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "savva_at_chapel", "safe_passage")
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка дела Руты")
+	await process_frame
+	var advance := app.get("advance_button") as Button
+	var report := app.get("period_report_panel") as Control
+	var switch := app.get("task_switch_button") as Button
+	var tracker := app.get("tracked_task_button") as Button
+	var location := app.get("location_scene") as Control
+	_click(advance.get_global_rect().get_center())
+	await process_frame
+	if report.visible:
+		_press_key(KEY_ESCAPE)
+		await process_frame
+	var title := str(WITNESS_HOUSEHOLD.tracking(chapter).get("title", ""))
+	if title.is_empty() or not switch.is_visible_in_tree():
+		failures.append("К середине главы новая встреча должна быть видна рядом с незакрытой доставкой")
+	else:
+		if not tracker.text.contains(title):
+			_click(switch.get_global_rect().get_center())
+			await process_frame
+		await _click_tracked_task(app, ["temple"])
+		chapter.state_treasury = 4
+		chapter.resources["wood"] = 1
+		if await _open_map_contact(app, "temple", "ruta", "witness_household"):
+			var actors: Dictionary = location.get("person_actors")
+			var ruta := actors.get("ruta") as Control
+			var savva := actors.get("savva") as Control
+			if ruta == null or savva == null or ruta.get_global_rect().intersects(savva.get_global_rect()):
+				failures.append("В храме Рута и Савва должны одновременно помещаться каждый на своём месте")
+			await _click_household_option(location, chapter, "ruta", "witness_listen")
+			var pay_label := _household_option_title(chapter, "ruta", "witness_pay")
+			var pay_button := _find_button(location.get("dialogue_options"), pay_label) if not pay_label.is_empty() else null
+			if pay_button == null or not pay_button.disabled or not pay_button.text.contains("1 монету"):
+				failures.append("Недостающая монета должна быть явно указана на недоступной кнопке помощи")
+			await _close_lowland_contact(location)
+			await _click_tracked_task(app, ["temple", "market"])
+			if await _open_map_contact(app, "market", "zlata", "witness_household"):
+				await _click_household_option(location, chapter, "zlata", "witness_ask_yarina")
+				await _close_lowland_contact(location)
+				if await _open_map_contact(app, "temple", "ruta", "witness_household"):
+					var work_label := _household_option_title(chapter, "ruta", "witness_work")
+					var work_button := _find_button(location.get("dialogue_options"), work_label) if not work_label.is_empty() else null
+					if work_button == null or not work_button.disabled:
+						failures.append("После реквизиции работа должна требовать недостающее дерево")
+					await _close_lowland_contact(location)
+				chapter.resources["wood"] = 2
+				if await _open_map_contact(app, "temple", "ruta", "witness_household"):
+					await _click_household_option(location, chapter, "ruta", "witness_work")
+					await _close_lowland_contact(location)
+					if chapter.facts.get("witness_household", {}).get("choice") != "work" or chapter.resources["wood"] != 0:
+						failures.append("Работа у Ярины должна быть подтверждена возвращением к Руте и расходом дерева")
+					_click(advance.get_global_rect().get_center())
+					await process_frame
+					if report.visible:
+						_press_key(KEY_ESCAPE)
+						await process_frame
+					await _click_tracked_task(app, ["temple"])
+					if await _open_map_contact(app, "temple", "ruta", "witness_household"):
+						await _click_household_option(location, chapter, "ruta", "witness_read_reply")
+						if not location.get("dialogue_answer").visible:
+							failures.append("Последствие должно появиться сразу в разговоре с Рутой")
+						await _close_lowland_contact(location)
+						var relief_title := str(LOWLAND_RELIEF.tracking(chapter).get("title", ""))
+						if switch.visible or relief_title.is_empty() or not tracker.text.contains(relief_title):
+							failures.append("После возвращения к Руте карта должна показать оставшееся дело")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
+
+func _household_option_title(state: WorldState, person_id: String, option_id: String) -> String:
+	var case_data: Dictionary = WITNESS_HOUSEHOLD.case_for(state, person_id)
+	return str(case_data.get("options", {}).get(option_id, {}).get("title", ""))
+
+func _click_household_option(location: Control, state: WorldState, person_id: String, option_id: String) -> void:
+	var title := _household_option_title(state, person_id, option_id)
+	if title.is_empty():
+		failures.append("В деле Руты должно быть доступно действие %s" % option_id)
 		return
 	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), title)
 

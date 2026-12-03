@@ -55,6 +55,8 @@ static func _hearing_ordered(state: WorldState) -> bool:
 	return state.facts.get("new_rule") in HEARING_RULES
 
 static func _evidence(state: WorldState) -> Dictionary:
+	var household: Dictionary = state.facts.get("witness_household", {})
+	var witness: Dictionary = state.story_timeline.resolved.get("east_gate_witness", {})
 	return {
 		"proof": bool(state.facts.get("second_seal_order_proof", false)),
 		"ledger": str(state.facts.get("fathers_ledger", "")),
@@ -63,6 +65,11 @@ static func _evidence(state: WorldState) -> Dictionary:
 		"ledger_legacy_disclosure": state.facts.get("second_seal_crisis") == "false_orders_rejected" and not state.facts.has("ledger_disclosed_night"),
 		"petition": bool(state.facts.get("court_order_exposed", false)),
 		"sealed_account": state.facts.get("bridge_testimony") == "sealed",
+		"public_account": state.facts.get("bridge_testimony") == "public",
+		"repaid_witness_debt": household.get("choice") == "paid" and bool(household.get("settled", false)),
+		"witness_cycle": int(witness.get("cycle", 0)),
+		"receipt_cycle": int(household.get("settled_cycle", 0)),
+		"year": state.calendar.year,
 		"saved_copy": bool(state.facts.get("marek_copy_saved", false)),
 		"stance": str(state.facts.get("vardan_stance", "")),
 		"seal": str(state.facts.get("second_seal_custody", ""))
@@ -78,6 +85,7 @@ static func _brief(evidence: Dictionary) -> String:
 		result += "\n«Одни приказы принесли, других у меня нет, — говорит Марек. — Я ещё не могу поручиться за весь список. И кто послал гонцов, мы пока не знаем»."
 	if evidence["sealed_account"]:
 		result += " Лист с показанием возчика он оставляет в запечатанном пакете."
+	result += _household_brief(evidence)
 	match str(evidence["ledger"]):
 		"published":
 			result += " Отцовская расходная книга лежит отдельно: она подтверждает прежние выплаты, но ничего не говорит о том, кто давал приказы этой ночью."
@@ -104,6 +112,31 @@ static func _brief(evidence: Dictionary) -> String:
 	if evidence["petition"]:
 		result += "\nЗа дверью ждут родные погибшего чиновника. Они слышали, что его увели по приказу из замка, и просят судей проверить это отдельно."
 	return result
+
+static func _household_brief(evidence: Dictionary) -> String:
+	if not evidence["repaid_witness_debt"]:
+		return ""
+	if evidence["sealed_account"]:
+		return "\nКазначей передаёт судьям второй пакет под отдельной печатью. «Расписка о закрытии долга. Прошу хранить в расходном деле». Имена из пакета в зале не читают."
+	if not evidence["public_account"]:
+		return ""
+	var result := "\nСтаршина спрашивает, зачем казна платила за человека, который рассказал о телеге. Марек кладёт перед судьёй две бумаги. «Расписка о закрытии долга. Пять монет получил кредитор»."
+	var witness_cycle := int(evidence["witness_cycle"])
+	var receipt_cycle := int(evidence["receipt_cycle"])
+	if witness_cycle > 0 and receipt_cycle > witness_cycle:
+		result += " «Деньги выдали после показаний. Вот даты». Показание — %s. Оплата — %s. Судья отдаёт расписку писцу, который ведёт дело о расходах." % [
+			_record_date(witness_cycle, int(evidence["year"])), _record_date(receipt_cycle, int(evidence["year"]))]
+	else:
+		result += " Судья просит отдельно проверить даты и передаёт расписку писцу по расходам."
+	return result
+
+static func _record_date(cycle: int, year: int) -> String:
+	var date := CampaignCalendar.new()
+	date.year = year
+	for _period in range(1, cycle):
+		if not date.advance():
+			break
+	return date.display_date().to_lower()
 
 static func _vardan_action(evidence: Dictionary) -> String:
 	match str(evidence["stance"]):
