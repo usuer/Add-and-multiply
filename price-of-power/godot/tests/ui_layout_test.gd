@@ -1015,19 +1015,29 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 			var savva := actors.get("savva") as Control
 			if ruta == null or savva == null or ruta.get_global_rect().intersects(savva.get_global_rect()):
 				failures.append("В храме Рута и Савва должны одновременно помещаться каждый на своём месте")
+			var dialogue_options: Control = location.get("dialogue_options")
+			var yarina_caption := "Спросить Ярину о работе →"
+			var ruta_caption := "Вернуться к Руте →"
+			if _find_button(dialogue_options, yarina_caption) != null:
+				failures.append("Переход к Ярине должен открыться после того, как Рута расскажет о долге")
 			await _click_household_option(location, chapter, "ruta", "witness_listen")
 			var pay_label := _household_option_title(chapter, "ruta", "witness_pay")
-			var pay_button := _find_button(location.get("dialogue_options"), pay_label) if not pay_label.is_empty() else null
+			var pay_button := _find_button(dialogue_options, pay_label) if not pay_label.is_empty() else null
 			if pay_button == null or not pay_button.disabled or not pay_button.text.contains("1 монету"):
 				failures.append("Недостающая монета должна быть явно указана на недоступной кнопке помощи")
-			await _close_lowland_contact(location)
-			await _click_tracked_task(app, ["temple", "market"])
-			if await _open_map_contact(app, "market", "zlata", "witness_household"):
+			var map: Control = app.get("illustrated_map")
+			if map.get("_tracked_locations") != ["temple", "market"]:
+				failures.append("На карте всё ещё должны быть отмечены храм и рынок")
+			if await _click_ruta_handoff(location, yarina_caption, "market", "zlata"):
+				if chapter.facts[WITNESS_HOUSEHOLD.CASE_ID].get("work_offered", false) or _find_button(dialogue_options, ruta_caption) != null:
+					failures.append("По прибытии на рынок нужно дать игроку самому спросить Ярину об условиях")
 				await _click_household_option(location, chapter, "zlata", "witness_ask_yarina")
-				await _close_lowland_contact(location)
-				if await _open_map_contact(app, "temple", "ruta", "witness_household"):
+				if await _click_ruta_handoff(location, ruta_caption, "temple", "ruta"):
+					var record: Dictionary = chapter.facts[WITNESS_HOUSEHOLD.CASE_ID]
+					if not record.get("work_offered", false) or record.has("choice") or chapter.state_treasury != 4 or chapter.resources["wood"] != 1:
+						failures.append("После разговора с Яриной решение остаётся за игроком, а средства не списываются")
 					var work_label := _household_option_title(chapter, "ruta", "witness_work")
-					var work_button := _find_button(location.get("dialogue_options"), work_label) if not work_label.is_empty() else null
+					var work_button := _find_button(dialogue_options, work_label) if not work_label.is_empty() else null
 					if work_button == null or not work_button.disabled:
 						failures.append("После реквизиции работа должна требовать недостающее дерево")
 					await _close_lowland_contact(location)
@@ -1063,6 +1073,14 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 	app.get("illustrated_map").reset_overview()
+
+func _click_ruta_handoff(location: Control, caption: String, location_id: String, person_id: String) -> bool:
+	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), caption)
+	if location.get("location_id") != location_id or location.get("active_person") != person_id \
+		or location.get("active_case_id") != WITNESS_HOUSEHOLD.CASE_ID or not location.get("dialogue_layer").visible:
+		failures.append("Кнопка «%s» должна открыть разговор по делу Руты в нужной локации" % caption)
+		return false
+	return true
 
 func _use_ruta_report_shortcut(app: Node, report: Control) -> void:
 	var map_followup := report.get("map_followup_button") as Button

@@ -7,6 +7,7 @@ signal back_requested
 signal person_selected(person_id: String)
 signal option_selected(person_id: String, option_id: String)
 signal new_case_requested(person_id: String, case_id: String)
+signal contact_requested(location_id: String, person_id: String, case_id: String)
 signal management_requested(location_id: String)
 
 var location_id: String = ""
@@ -274,6 +275,16 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	var focus_order: Array[Control] = [dialogue_close, dialogue_map]
 	if has_choices and field_case:
 		_add_dialogue_choices(options, focus_order)
+	var next_contact: Dictionary = view.get("next_contact", {})
+	if can_reply and not next_contact.is_empty():
+		var visit := Button.new()
+		visit.text = str(next_contact["caption"])
+		visit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		visit.custom_minimum_size.y = 42
+		visit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		visit.pressed.connect(contact_requested.emit.bind(str(next_contact["location_id"]), str(next_contact["person_id"]), str(next_contact["case_id"])))
+		dialogue_options.add_child(visit)
+		focus_order.append(visit)
 	if can_reply and not questions.is_empty():
 		dialogue_options.add_child(_dialogue_heading("Вопросы · без последствий"))
 		_add_dialogue_choices(questions, focus_order)

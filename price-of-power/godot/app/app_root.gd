@@ -418,6 +418,7 @@ func _create_ui() -> void:
 	location_scene.person_selected.connect(_open_character_dialogue)
 	location_scene.option_selected.connect(_choose_character_dialogue)
 	location_scene.new_case_requested.connect(_open_character_dialogue)
+	location_scene.contact_requested.connect(_visit_story_contact)
 	location_scene.management_requested.connect(_open_location_management)
 	layer.add_child(location_scene)
 	# Godot uses sibling order for GUI hit testing, regardless of z_index.
@@ -1609,7 +1610,8 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 		tracked_task_id = "witness"
 	if option_id in ["relief_weigh", "relief_read_receipt", "witness_listen", "witness_ask_yarina", "witness_read_reply"]:
 		var updated: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
-		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated)
+		var next_contact := WITNESS_HOUSEHOLD.next_contact(state, person_id) if option_id == "witness_ask_yarina" else {}
+		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated, "", next_contact)
 		_refresh_ui("Запись обновлена.")
 		_play_ui_sound("click")
 		return
@@ -1632,18 +1634,21 @@ func _find_dialogue_case(cases: Array[Dictionary], topic: String) -> Dictionary:
 				return case_data
 	return {}
 
-func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "") -> void:
+func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "", next_contact: Dictionary = {}) -> void:
 	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() and answer.is_empty() else {}
 	var other_cases: Array[Dictionary] = []
 	for entry: Dictionary in cases:
 		if entry["id"] != case_data.get("id", ""):
 			other_cases.append(entry)
+	if case_data.get("id") == WITNESS_HOUSEHOLD.CASE_ID:
+		next_contact = WITNESS_HOUSEHOLD.next_contact(state, person_id)
 	var view := {
 		"case": case_data,
 		"introduction": introduction,
 		"questions": state.conversations.question_options(person_id, state),
 		"receipt": receipt,
 		"answer": answer,
+		"next_contact": next_contact,
 		"can_reply": state.can_govern(),
 		"other_cases": other_cases
 	}

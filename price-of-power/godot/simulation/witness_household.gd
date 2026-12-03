@@ -40,6 +40,16 @@ static func ruta_present(state: WorldState) -> bool:
 	var record: Dictionary = state.facts.get(CASE_ID, {})
 	return _stage(state, record) in ["meet", "choose", "reply"] and _is_present(state, "ruta")
 
+static func next_contact(state: WorldState, person_id: String) -> Dictionary:
+	var record: Dictionary = state.facts.get(CASE_ID, {})
+	if _stage(state, record) != "choose" or not _is_present(state, "ruta"):
+		return {}
+	if person_id == "ruta" and _can_ask_yarina(state, record):
+		return {"location_id": "market", "person_id": "zlata", "case_id": CASE_ID, "caption": "Спросить Ярину о работе →"}
+	if person_id == "zlata" and record.get("work_offered", false):
+		return {"location_id": "temple", "person_id": "ruta", "case_id": CASE_ID, "caption": "Вернуться к Руте →"}
+	return {}
+
 static func case_for(state: WorldState, person_id: String) -> Dictionary:
 	if not _is_present(state, "ruta") or not _is_present(state, person_id):
 		return {}
@@ -153,9 +163,9 @@ static func _opening_brief(state: WorldState) -> String:
 	return "Рута держит расписку кончиками пальцев. «Слова отца остались у Марека. Хозяин об этом не спрашивал. Но хочет весь старый долг сразу, а до того удерживает моё жалованье. Я хочу понять, что делать с работой»."
 
 static func _choice_case(state: WorldState, record: Dictionary) -> Dictionary:
-	var brief := "«Я могу платить из заработка, если хозяин примет по частям. Лука умеет удостоверить такой уговор. Или можно закрыть счёт из казны под расписку. После того, как отец дал показания, люди всё равно спросят, за что за нас заплатили»."
+	var brief := "Я могу платить из заработка, если хозяин примет по частям. Лука умеет удостоверить такой уговор. Или можно закрыть счёт из казны под расписку. После того, как отец дал показания, люди всё равно спросят, за что за нас заплатили."
 	if state.facts.get("bridge_testimony") == "sealed":
-		brief = "«Лука может записать, сколько я буду платить из жалованья. Другой выход — казна закроет пять монет под расписку. Тогда отец попросит держать её отдельно от того, что записал Марек»."
+		brief = "Лука может записать, сколько я буду платить из жалованья. Другой выход — казна закроет пять монет под расписку. Тогда отец попросит держать её отдельно от того, что записал Марек."
 	var debt_cost := {"gold": DEBT}
 	var luka_reason := "" if _is_present(state, "chaplain") else "Лука сейчас не может принять стороны."
 	var options := {
@@ -164,13 +174,15 @@ static func _choice_case(state: WorldState, record: Dictionary) -> Dictionary:
 			RESOURCE_PRICE.shortfall(debt_cost, {"gold": state.state_treasury}))
 	}
 	if record.get("work_offered", false) and _is_present(state, "zlata"):
-		brief += " Ярина готова платить Руте напрямую за приём железа. Долг прежнему хозяину останется."
+		brief += " Ярина готова взять меня на приём железа и платить мне в руки. Долг всё равно придётся отдавать прежнему хозяину."
 		var title := "Помочь Руте перейти на работу к Ярине"
 		var work_cost := {"wood": _work_cost(state)}
 		if _work_cost(state) > 0:
 			title += " · " + RESOURCE_PRICE.caption(work_cost)
 		options["witness_work"] = _binding(state, title, RESOURCE_PRICE.shortfall(work_cost, state.resources))
-	return _case("Что делать с долгом Руты", brief, options)
+	elif _can_ask_yarina(state, record):
+		brief += " Ярина говорила, что ей нужны люди на складе. Вы могли бы спросить, взяла бы она меня?"
+	return _case("Что делать с долгом Руты", "«%s»" % brief, options)
 
 static func _return_reply(choice: String) -> String:
 	match choice:
