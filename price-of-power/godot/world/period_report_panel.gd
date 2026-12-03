@@ -2,10 +2,12 @@ extends Control
 
 signal dismiss_requested
 signal secretary_requested
+signal map_followup_requested
 signal archive_step_requested(step: int)
 
 var close_button: Button
 var secretary_button: Button
+var map_followup_button: Button
 var details_button: Button
 var panel: PanelContainer
 var date_label: Label
@@ -76,6 +78,8 @@ func _ready() -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	column.add_child(actions)
+	map_followup_button = _action("PeriodReportMapFollowup", "", func(): map_followup_requested.emit())
+	actions.add_child(map_followup_button)
 	secretary_button = _action("PeriodReportSecretary", "К делам секретаря", func(): secretary_requested.emit())
 	actions.add_child(secretary_button)
 	details_button = _action("PeriodReportDetails", "Подробнее", _toggle_details)
@@ -85,7 +89,7 @@ func _ready() -> void:
 	resized.connect(_layout_panel)
 	_layout_panel()
 
-func show_report(report: Dictionary, page: int, total: int, campaign_finished: bool) -> void:
+func show_report(report: Dictionary, page: int, total: int, campaign_finished: bool, map_caption: String = "") -> void:
 	if report.is_empty():
 		return
 	_current_report = report
@@ -95,6 +99,8 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 	page_label.text = "%d / %d" % [page, total]
 	previous_button.disabled = page <= 1
 	next_button.disabled = page >= total
+	map_followup_button.text = map_caption
+	map_followup_button.visible = page == total and not map_caption.is_empty()
 	secretary_button.visible = page == total and (campaign_finished or bool(report.get("has_secretary_items", false)))
 	secretary_button.text = "Читать эпилог" if campaign_finished else "К делам секретаря"
 	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty()
@@ -201,7 +207,7 @@ func _action(node_name: String, caption: String, callback: Callable) -> Button:
 
 func _update_focus() -> void:
 	var focus_order: Array[Button] = []
-	for button: Button in [previous_button, next_button, secretary_button, details_button, close_button]:
+	for button: Button in [previous_button, next_button, map_followup_button, secretary_button, details_button, close_button]:
 		if button.is_visible_in_tree() and not button.disabled:
 			focus_order.append(button)
 	for index in range(focus_order.size()):

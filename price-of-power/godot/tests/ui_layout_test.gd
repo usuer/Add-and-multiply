@@ -1039,15 +1039,21 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 						failures.append("Работа у Ярины должна быть подтверждена возвращением к Руте и расходом дерева")
 					_click(advance.get_global_rect().get_center())
 					await process_frame
-					if report.visible:
-						_press_key(KEY_ESCAPE)
-						await process_frame
-					await _click_tracked_task(app, ["temple"])
+					await _use_ruta_report_shortcut(app, report)
 					if await _open_map_contact(app, "temple", "ruta", "witness_household"):
 						await _click_household_option(location, chapter, "ruta", "witness_read_reply")
 						if not location.get("dialogue_answer").visible:
 							failures.append("Последствие должно появиться сразу в разговоре с Рутой")
 						await _close_lowland_contact(location)
+						var reopen := app.get("period_report_button") as Button
+						_click(reopen.get_global_rect().get_center())
+						await process_frame
+						var map_followup := report.get("map_followup_button") as Button
+						if not report.visible or map_followup == null or map_followup.is_visible_in_tree():
+							failures.append("В повторно открытых итогах переход должен исчезать после ответа Руты")
+						if report.visible:
+							_press_key(KEY_ESCAPE)
+							await process_frame
 						var relief_title := str(LOWLAND_RELIEF.tracking(chapter).get("title", ""))
 						if switch.visible or relief_title.is_empty() or not tracker.text.contains(relief_title):
 							failures.append("После возвращения к Руте карта должна показать оставшееся дело")
@@ -1057,6 +1063,35 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 	app.get("illustrated_map").reset_overview()
+
+func _use_ruta_report_shortcut(app: Node, report: Control) -> void:
+	var map_followup := report.get("map_followup_button") as Button
+	if not report.visible or map_followup == null or not map_followup.is_visible_in_tree():
+		failures.append("Итоги с ответом Руты должны предложить переход к ней на карте")
+		if report.visible:
+			_press_key(KEY_ESCAPE)
+			await process_frame
+		await _click_tracked_task(app, ["temple"])
+		return
+	var previous := report.get("previous_button") as Button
+	_click(previous.get_global_rect().get_center())
+	await process_frame
+	if map_followup.is_visible_in_tree():
+		failures.append("Архивная страница итогов не должна предлагать переход к Руте")
+	var next := report.get("next_button") as Button
+	_click(next.get_global_rect().get_center())
+	await process_frame
+	if not map_followup.is_visible_in_tree() or map_followup.text != "К Руте на карте":
+		failures.append("На текущей странице должен быть переход «К Руте на карте»")
+		_press_key(KEY_ESCAPE)
+		await process_frame
+		await _click_tracked_task(app, ["temple"])
+		return
+	_click(map_followup.get_global_rect().get_center())
+	await create_timer(0.44).timeout
+	var map := app.get("illustrated_map") as Control
+	if report.visible or app.get("tracked_task_id") != "witness" or map.get("_tracked_locations") != ["temple"]:
+		failures.append("Переход из итогов должен открыть выбранное дело и подсветить храм")
 
 func _household_option_title(state: WorldState, person_id: String, option_id: String) -> String:
 	var case_data: Dictionary = WITNESS_HOUSEHOLD.case_for(state, person_id)

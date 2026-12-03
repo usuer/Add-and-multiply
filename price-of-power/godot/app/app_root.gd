@@ -428,6 +428,7 @@ func _create_ui() -> void:
 	period_report_panel.z_index = 80
 	period_report_panel.dismiss_requested.connect(_close_period_report)
 	period_report_panel.secretary_requested.connect(_open_secretary)
+	period_report_panel.map_followup_requested.connect(_show_task_on_map.bind("witness"))
 	period_report_panel.archive_step_requested.connect(_step_period_report)
 	layer.add_child(period_report_panel)
 	_create_intro_overlay(layer)
@@ -1134,7 +1135,7 @@ func _add_selected_story_result() -> void:
 
 	var event_id := str(selected_story_record.get("event_id", ""))
 	if event_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
-		_add_secretary_button("Искать Самуила на карте", _show_winter_on_map)
+		_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
 	if not event_id.is_empty():
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if _topic_follows_event(topic, event_id):
@@ -2520,7 +2521,10 @@ func _step_period_report(step: int) -> void:
 	var latest_index := state.period_archive.size()
 	period_report_index = clampi(period_report_index + step, 0, latest_index)
 	var report: Dictionary = state.period_report if period_report_index == latest_index else state.period_archive[period_report_index]
-	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated)
+	var map_caption := ""
+	if period_report_index == latest_index and report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
+		map_caption = "К Руте на карте"
+	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption)
 
 func _close_period_report() -> void:
 	if not period_report_panel.visible:
@@ -2707,9 +2711,14 @@ func _switch_tracked_task() -> void:
 	_refresh_map_guidance()
 	_show_tracked_task()
 
-func _show_winter_on_map() -> void:
+func _show_task_on_map(task_id: String) -> void:
+	_close_period_report()
 	_close_secretary()
-	tracked_task_id = "winter"
+	if building_panel.visible:
+		_close_building_panel()
+	if location_scene.visible:
+		_close_location_scene()
+	tracked_task_id = task_id
 	_refresh_map_guidance()
 	_show_tracked_task()
 	if not tracked_task_button.disabled:

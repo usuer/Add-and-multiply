@@ -70,7 +70,8 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		priorities.append(tip)
 	var household := WITNESS_HOUSEHOLD.tracking(state)
 	var household_status := str(household.get("status", ""))
-	if not household_status.is_empty() and household_status != before.get("household_status", ""):
+	var household_changed: bool = not household_status.is_empty() and household_status != before.get("household_status", "")
+	if household_changed:
 		notes.append(household_status)
 		priorities.append(household_status)
 	for index in range(int(before["report_count"]), timeline.reports.size()):
@@ -116,6 +117,7 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"changes": changes,
 		"notes": notes,
 		"highlights": highlights,
+		"ruta_reply": household_changed and household.get("stage") == "reply",
 		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}
