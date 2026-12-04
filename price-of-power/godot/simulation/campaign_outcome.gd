@@ -159,10 +159,19 @@ func _family_summary(state: WorldState) -> String:
 	match str(state.facts.get("family_guard_handoff", "")):
 		"introduced": result += " Милица уже знает караульных по именам и сама относит им ключ."
 		"delegated": result += " Адела знает обе смены у детской и сама утверждает замену дежурных."
-	match str(state.facts.get("family_letter_reply", "")):
-		"ready_to_discuss": result += " Собственного свидетеля она уже согласилась прислать к караулу."
-		"awaiting_guards": result += " Условия, присланные вами в письме, она ещё не смогла проверить."
-		"trust_through_lada": result += " Через Ладу вы снова начали переписываться, и место укрытия осталось в семье."
+	if away:
+		match str(state.facts.get("family_guard_review_result", "")):
+			"day_visit":
+				result += "\nПосле проверки Адела привезла детей на день. Всеволод оставил в замке новую тетрадь: «Чтобы было зачем вернуться». На ночлег они уехали за город."
+			"reviewed":
+				result += "\nЧеловек Аделы сверил книгу с караулом. «Я теперь знаю, кто дежурит. Детям я пока ничего не обещала», — передала она через Ладу."
+			"unverified":
+				result += "\nПроверяющий не смог подтвердить, кто принял караул. Адела оставила детей за городом и попросила сначала назвать ответственного за ночную смену."
+			_:
+				match str(state.facts.get("family_letter_reply", "")):
+					"ready_to_discuss": result += " Собственного свидетеля она уже согласилась прислать к караулу."
+					"awaiting_guards": result += " Условия, присланные вами в письме, она ещё не смогла проверить."
+					"trust_through_lada": result += " Через Ладу вы снова начали переписываться, и место укрытия осталось в семье."
 	return result
 
 func _border_summary(state: WorldState) -> String:
@@ -260,6 +269,14 @@ func _power_summary(state: WorldState) -> String:
 	var note := str(verdict.get("epilogue", ""))
 	if not note.is_empty():
 		result += " " + note
+	var night_review: Dictionary = state.facts.get("night_order_review", {})
+	if not night_review.is_empty():
+		if verdict.get("choice") != "publish_record":
+			result += " Сверка подтвердила подмену одного ночного приказа." if night_review.get("result") == "confirmed" else " После сверки части ночных бумаг всё ещё не хватает."
+		if night_review.get("choice") == "sealed":
+			result += " Имена караульных хранятся у писца под печатью."
+		else:
+			result += " Старшины слышали вывод сверки и знают, какие смены приняли эти бумаги."
 	result += _vardan_compensation_coda(state)
 	if state.facts.get("ilya_reply") == "letter":
 		result += "\nУ Саввы осталось письмо брата. Он просит у Марека чистый лист. «Адреса у меня нет. Но я напишу сейчас, а то потом опять не решусь»."
@@ -338,6 +355,8 @@ func _vardan_compensation_coda(state: WorldState) -> String:
 	return "\nСделка защищает лодочников Вардана от преследования за прежние рейсы. Пострадавшие ещё ждут решения о том, как требовать возмещения."
 
 func _build_hook(state: WorldState) -> String:
+	if state.facts.get("own_payment_registered", false):
+		return "В зале суда поставили два стула перед столом писца. «Один для перевозчика, второй для вас, князь», — говорит он. На княжеском стуле лежит та самая копия вызова."
 	if bool(state.facts.get("court_order_exposed", false)):
 		if bool(state.facts.get("court_petition_referred", false)):
 			return "Судьи приняли прошение семьи. У выхода один из родственников спрашивает Марека: «Если дело дойдёт до княжеского приказа, кто вызовет князя?» Марек берёт вопрос в протокол."
@@ -409,6 +428,10 @@ func _build_hook(state: WorldState) -> String:
 				return "У Марека остался письменный отказ. Староста последней северной заставы просит решить, эвакуировать ли семьи перед холодами."
 		return "Илва просит ещё раз прочесть посланную на север грамоту. «Ответа с подписью у нас нет. Когда старосты спросят, можно ли вести обоз, что вы хотите, чтобы я сказала?»"
 	if str(state.facts.get("family_security", "")) in ["country_cloister", "breached"]:
+		match str(state.facts.get("family_guard_review_result", "")):
+			"day_visit": return "У двери детской караульный держит закрытую тетрадь Всеволода. Мальчик оставил её у отца намеренно. Лада просит узнать у Аделы, когда забрать."
+			"reviewed": return "Адела прислала просьбу показать проверяющему и следующую смену. «Того дежурного я теперь знаю по имени. Пусть он скажет, кто сменит его ночью»."
+			"unverified": return "Лада вернулась без детей. «Книгу показали. Кто именно будет дежурить ночью, у двери так и не сказали». На новом письме Адела оставила место для ответа."
 		return "Лада приносит письмо Аделы. «Она спрашивает, чьё имя вы назовёте детям перед первой ночью дома. Хочет услышать это при обоих караулах»."
 	if int(state.facts.get("debt_to_family", 0)) > 0:
 		return "Семейный управляющий и воевода дожидаются конца совета. Один принёс расписку, другой список нужд на границе. Адела просит сперва назвать, что именно тебе под силу вернуть к обещанному сроку."

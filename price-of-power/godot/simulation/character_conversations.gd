@@ -10,6 +10,23 @@ const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const VARDAN_COMPENSATION_CASE := "vardan_compensation"
 const MAP_CASE_PREFIXES := ["relief", "winter", "witness", "roof"]
+const STORY_EVENT_CONTACTS := {
+	"granary_roof": {"person_id": "granary_keeper", "location_id": "granary", "scope": "roof"},
+	"dead_prince_order": {"person_id": "daren", "location_id": "barracks", "scope": "decree"},
+	"aglaia_letter": {
+		"person_id": "aglaia", "location_id": "market", "scope": "house",
+		"introduction": "Аглая пришла на рынок из Дома семи фонарей: дело касается Милены, которая у неё работает."
+	},
+	"milena_account": {
+		"person_id": "aglaia", "location_id": "market", "scope": "milena",
+		"introduction": "Аглая пришла поговорить о Милене после допроса у городской стражи."
+	},
+	"savva_at_chapel": {
+		"person_id": "chaplain", "location_id": "temple", "scope": "chapel",
+		"introduction": "Лука протягивает переданную ему записку Саввы. Решение о встрече ещё за вами."
+	},
+	"family_warning": {"person_id": "spouse", "location_id": "castle", "scope": "family"}
+}
 const GRAIN_REPAYMENT_QUESTIONS := ["ask_grain_debt_creditor", "ask_grain_debt_receipts"]
 const MIRON_PLEDGE_APPROACH := {
 	"listen": {
@@ -958,6 +975,14 @@ func decision_cases(person_id: String, state: WorldState) -> Array[Dictionary]:
 			case["options"] = {}
 			by_id[id] = case
 		by_id[id]["options"][option_id] = option(person_id, option_id)
+	# These contacts provide another way to reach existing timeline decisions.
+	# Append them after established conversations without changing their priority.
+	for event_id: String in STORY_EVENT_CONTACTS:
+		if event_id == "granary_roof":
+			continue
+		var story_case := case_for_story_event(person_id, state, event_id)
+		if not story_case.is_empty():
+			by_id[story_case["id"]] = story_case
 	var result: Array[Dictionary] = []
 	for case: Dictionary in by_id.values():
 		result.append(case)
@@ -1099,7 +1124,7 @@ func _main_options(person_id: String) -> Dictionary:
 
 func choose(state: WorldState, person_id: String, option_id: String) -> String:
 	var scope := option_id.get_slice("_", 0)
-	if scope in MAP_CASE_PREFIXES and option(person_id, option_id).is_empty():
+	if (scope in MAP_CASE_PREFIXES or not _story_event_for_scope(scope).is_empty()) and option(person_id, option_id).is_empty():
 		return _choose_map_case(state, person_id, option_id, scope)
 	if option_id not in available_options(person_id, state):
 		return ""
@@ -1155,14 +1180,21 @@ func _map_case(state: WorldState, person_id: String, scope: String) -> Dictionar
 		"relief": return LOWLAND_RELIEF.case_for(state, person_id)
 		"winter": return WINTER_CONVOY.case_for(state, person_id)
 		"witness": return WITNESS_HOUSEHOLD.case_for(state, person_id)
-		"roof": return _granary_roof_case(state, person_id)
-	return {}
+	return case_for_story_event(person_id, state, _story_event_for_scope(scope))
 
-func _granary_roof_case(state: WorldState, person_id: String) -> Dictionary:
-	if state == null or person_id != "granary_keeper" or not _person_available(person_id, state) or state.calendar.is_demo_complete():
+func _story_event_for_scope(scope: String) -> String:
+	for event_id: String in STORY_EVENT_CONTACTS:
+		if STORY_EVENT_CONTACTS[event_id]["scope"] == scope:
+			return event_id
+	return ""
+
+func case_for_story_event(person_id: String, state: WorldState, event_id: String) -> Dictionary:
+	var contact: Dictionary = STORY_EVENT_CONTACTS.get(event_id, {})
+	if state == null or contact.get("person_id") != person_id or not _person_available(person_id, state) or state.calendar.is_demo_complete():
 		return {}
 	var timeline := state.story_timeline
-	var event_id := "granary_roof"
+	if timeline.definition(event_id).is_empty():
+		return {}
 	if state.calendar.cycle > timeline.deadline_cycle(event_id) or event_id not in timeline.available_events(state.calendar.cycle):
 		return {}
 	var event := timeline.contextual_definition(state, event_id)
@@ -1180,8 +1212,12 @@ func _granary_roof_case(state: WorldState, person_id: String) -> Dictionary:
 			reason = "Князю нужно восстановиться."
 		elif not timeline.can_choose(state, event_id, choice_id) and reason.is_empty():
 			reason = "Решение сейчас недоступно."
-		options["roof_" + choice_id] = {"title": title, "disabled": not reason.is_empty(), "reason": reason}
-	return {"id": event_id, "title": event["title"], "brief": event["summary"], "options": options}
+		options[str(contact["scope"]) + "_" + choice_id] = {"title": title, "disabled": not reason.is_empty(), "reason": reason}
+	var brief := str(event["summary"])
+	var introduction := str(contact.get("introduction", ""))
+	if not introduction.is_empty():
+		brief = introduction + "\n\n" + brief
+	return {"id": event_id, "title": event["title"], "brief": brief, "options": options}
 
 func _choose_map_case(state: WorldState, person_id: String, option_id: String, scope: String) -> String:
 	if not _person_available(person_id, state):
@@ -1190,14 +1226,15 @@ func _choose_map_case(state: WorldState, person_id: String, option_id: String, s
 	var options: Dictionary = case.get("options", {})
 	if not options.has(option_id):
 		return ""
-	if scope == "roof":
+	var event_id := _story_event_for_scope(scope)
+	if not event_id.is_empty():
 		if bool(options[option_id].get("disabled", false)):
 			return ""
-		if not state.story_timeline.choose(state, "granary_roof", option_id.trim_prefix("roof_")):
+		if not state.story_timeline.choose(state, event_id, option_id.trim_prefix(scope + "_")):
 			return ""
 		# The timeline owns this decision, its resource cost and fatigue. Do not
 		# create a second conversation receipt/history entry for the same choice.
-		return str(state.story_timeline.resolved["granary_roof"]["outcome"])
+		return str(state.story_timeline.resolved[event_id]["outcome"])
 	var response := ""
 	match scope:
 		"relief": response = LOWLAND_RELIEF.choose(state, person_id, option_id)

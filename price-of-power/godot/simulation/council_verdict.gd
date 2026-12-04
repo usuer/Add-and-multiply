@@ -3,6 +3,7 @@ extends RefCounted
 const TITLE := "Слушание о второй печати"
 const HEARING_RULES := ["public_law", "conditional_amnesty", "secret_purge"]
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
+const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 
 static func terms(state: WorldState) -> Dictionary:
 	if state.calendar.is_demo_complete() or state.facts.has("council_verdict") or not _hearing_ordered(state):
@@ -18,14 +19,17 @@ static func terms(state: WorldState) -> Dictionary:
 		separation = "Отдельно передать судьям прошение семьи погибшего чиновника"
 	elif not evidence["ledger_complete"]:
 		separation = "Выделить проверку прежних выплат в отдельное дело"
+	var options := {
+		"publish_record": {"title": publication, "enabled": enabled},
+		"handle_vardan": {"title": _vardan_action(evidence), "enabled": enabled},
+		"separate_claims": {"title": separation, "enabled": enabled}
+	}
+	if rule == "public_law" and evidence["ledger"] == "network_reactivated":
+		options["register_own_payment"] = {"title": "Внести собственную выплату перевозчику в открытое дело", "enabled": enabled}
 	return {
 		"title": TITLE,
 		"context": _brief(evidence, rule),
-		"options": {
-			"publish_record": {"title": publication, "enabled": enabled},
-			"handle_vardan": {"title": _vardan_action(evidence), "enabled": enabled},
-			"separate_claims": {"title": separation, "enabled": enabled}
-		}
+		"options": options
 	}
 
 static func choose(state: WorldState, choice_id: String) -> String:
@@ -41,6 +45,7 @@ static func choose(state: WorldState, choice_id: String) -> String:
 		"publish_record": result = _publish(state, evidence)
 		"handle_vardan": result = _hear_vardan(state, evidence)
 		"separate_claims": result = _separate_claims(state, evidence)
+		"register_own_payment": result = _register_own_payment(state)
 	state.add_fatigue(2)
 	_record(state, choice_id, str(choice["title"]), result)
 	state.facts["council_verdict"]["reactions"] = POLITICAL_BRIEF.reactions_since(state, reactions_before)
@@ -61,12 +66,17 @@ static func _hearing_ordered(state: WorldState) -> bool:
 static func _evidence(state: WorldState) -> Dictionary:
 	var household: Dictionary = state.facts.get("witness_household", {})
 	var witness: Dictionary = state.story_timeline.resolved.get("east_gate_witness", {})
+	var night_review: Dictionary = state.facts.get("night_order_review", {})
 	return {
-		"proof": bool(state.facts.get("second_seal_order_proof", false)),
+		"earlier_proof": bool(state.facts.get("second_seal_order_proof", false)),
+		"night_order_confirmed": NIGHT_ORDERS.confirmed(state),
+		"night_review_choice": str(night_review.get("choice", "")),
+		"night_review_result": str(night_review.get("result", "")),
 		"ledger": str(state.facts.get("fathers_ledger", "")),
 		"ledger_complete": state.facts.get("fathers_ledger") in ["published", "inner_circle", "network_reactivated"],
 		"ledger_disclosed_night": bool(state.facts.get("ledger_disclosed_night", false)) or bool(state.facts.get("renewed_payment_disclosed", false)),
 		"ledger_legacy_disclosure": state.facts.get("second_seal_crisis") == "false_orders_rejected" and not state.facts.has("ledger_disclosed_night"),
+		"own_payment_disclosed": bool(state.facts.get("renewed_payment_disclosed", false)),
 		"petition": bool(state.facts.get("court_order_exposed", false)),
 		"sealed_account": state.facts.get("bridge_testimony") == "sealed",
 		"public_account": state.facts.get("bridge_testimony") == "public",
@@ -82,7 +92,7 @@ static func _evidence(state: WorldState) -> Dictionary:
 	}
 
 static func _brief(evidence: Dictionary, rule: String) -> String:
-	var result := "Караульный кладёт перед судьёй приказ. «Вот по этой грамоте я ночью открыл склад. Старшина хочет знать, чей приказ я исполнил». Вы уже решили, как теперь разбирать такие дела. Марек спрашивает, с чего начать дело о ночных приказах."
+	var result := "У дверей суда ждёт старшина от складов. «Караул ушёл по грамоте со знаком князя. Люди спрашивают, кто велел ему уйти». Марек спрашивает, чему дать ход первым."
 	match rule:
 		"public_law":
 			result += "\n\nПриказы теперь сверяют по открытому реестру. В этом деле суд может огласить только то, что уже проверили."
@@ -90,12 +100,18 @@ static func _brief(evidence: Dictionary, rule: String) -> String:
 			result += "\n\nУ рядовых участников есть три дня, чтобы назвать нанимателей и вернуть похищенное. Судьи всё ещё выясняют, кто разослал приказы."
 		"secret_purge":
 			result += "\n\nДарен проверяет служащих двора за закрытыми дверями. По делу о ночных приказах судьи могут дать городу выписку из протокола без имён свидетелей."
-	if evidence["proof"]:
-		result += "\n\nМарек сверил спорные приказы с книгой канцелярии. «Эти грамоты у нас не выдавали. Кто послал гонца, мы ещё не знаем»."
-		if evidence["saved_copy"]:
-			result += " В сохранённой по вашему приказу копии у тех же номеров стоят другие распоряжения."
+	if evidence["night_order_confirmed"]:
+		result += "\n\nМарек показывает протокол сверки. «Подтвердили подмену одного ночного приказа о смене караула. Кто послал гонца, мы ещё не знаем»."
+	elif evidence["night_review_result"] == "incomplete":
+		result += "\n\nМарек показывает выписку о сверке. «По ночному приказу остались расхождения. Бумаг пока не хватает, чтобы подтвердить подлог. Кто послал гонца, мы ещё не знаем»."
 	else:
-		result += "\n\n«Часть грамот расходится с книгой, — говорит Марек. — Остальные ещё надо найти. Кто послал гонцов, мы пока не знаем»."
+		result += "\n\n«Ночной приказ ещё не прошёл отдельную сверку, — говорит Марек. — Кто послал гонца, мы ещё не знаем»."
+	if evidence["night_review_choice"] == "sealed":
+		result += " Имена караульных хранятся отдельно под печатью."
+	if evidence["earlier_proof"]:
+		result += " Подлог в прежнем деле о дорожной печати подтверждён отдельно."
+		if evidence["saved_copy"]:
+			result += " В сохранённой тогда копии книги у тех номеров стоят другие распоряжения."
 	if evidence["sealed_account"]:
 		result += " Закрытое показание возчика остаётся у судей под печатью."
 	result += _household_brief(evidence)
@@ -111,6 +127,11 @@ static func _brief(evidence: Dictionary, rule: String) -> String:
 				result += "\n\nМарек понижает голос. «Расходная книга пока у меня. Она подтверждает прежние выплаты. Велите передать её суду, заведём отдельное дело»."
 		"stolen_page":
 			result += "\n\nПоследняя страница расходной книги пропала. По прежним выплатам у суда остались только уцелевшие листы."
+	if rule == "public_law" and evidence["ledger"] == "network_reactivated":
+		if evidence["own_payment_disclosed"]:
+			result += "\n\n«Свежую расписку с вашей подписью Марек уже прочитал на площади, — говорит судья. — Если велите внести её в открытое дело, канцелярия вывесит дату. Объяснять, за что ушли деньги, будете вы»."
+		else:
+			result += "\n\nМарек кладёт свежую расписку отдельно от книги отца. «Эту выплату перевозчику разрешили вы. Если передадим её судьям, на разбор придётся прийти самому»."
 	match str(evidence["stance"]):
 		"in_custody":
 			result += "\n\n«Вардан пока под стражей, — докладывает Дарен. — В зал его не привели»."
@@ -164,10 +185,10 @@ static func _record_date(cycle: int, year: int) -> String:
 static func _vardan_action(evidence: Dictionary) -> String:
 	match str(evidence["stance"]):
 		"in_custody":
-			return "Оставить Вардана под стражей до проверки передачи печати" if evidence["proof"] else "Освободить Вардана под обязательство явиться к судьям"
+			return "Оставить Вардана под стражей до проверки передачи печати" if evidence["earlier_proof"] else "Освободить Вардана под обязательство явиться к судьям"
 		"inside_council":
 			return "Сохранить сделку и попросить Вардана объяснить оттиск на ночной грамоте"
-	return "Вызвать Вардана на слушание по ночным грамотам" if evidence["proof"] else "Сначала вызвать свидетелей по ночным грамотам"
+	return "Вызвать Вардана на слушание по ночным грамотам" if evidence["night_order_confirmed"] else "Сначала вызвать свидетелей по ночным грамотам"
 
 static func _publish(state: WorldState, evidence: Dictionary) -> String:
 	var result := ""
@@ -175,21 +196,21 @@ static func _publish(state: WorldState, evidence: Dictionary) -> String:
 		result = "Марек дал глашатаю выписку. Старшина попросил полный протокол. «Имена остались у судей», — ответил Марек."
 	else:
 		result = "Глашатай прочитал протокол старшинам, пока те ждали у дверей зала."
-	if evidence["proof"]:
-		result += " Караульный услышал, какие грамоты признали подложными, и попросил копию. «Отнесу старшине. Меня за ту ночь с поста сняли». Имени заказчика суд пока не назвал."
+	if evidence["night_order_confirmed"]:
+		result += " Караульный услышал, что приказ со склада признали подложным, и попросил копию. «Отнесу старшине. Меня за ту ночь с поста сняли». Остальные приказы и имя заказчика суду ещё предстоит проверить."
 	else:
-		result += " Прочли только проверенные расхождения и список недостающих грамот. Старшина спросил, кто виноват. «Пока нет имени, которое судья готов подписать», — сказал Марек."
+		result += " Огласили расхождения в бумагах и объяснили, как будет идти сверка. Ночной приказ пока не признали подложным. Старшина спросил, кто виноват. «Пока нет имени, которое судья готов подписать», — сказал Марек."
 	if evidence["petition"]:
 		result += " Родные чиновника услышали протокол. Их прошение осталось без ответа."
-	_react(state, "guilds", 3 if evidence["proof"] else 1, "Двор огласил, какие распоряжения проверены и какие ещё требуют сверки.")
+	_react(state, "guilds", 3 if evidence["night_order_confirmed"] else 1, "Двор огласил, какие распоряжения проверены и какие ещё требуют сверки.")
 	return result
 
 static func _hear_vardan(state: WorldState, evidence: Dictionary) -> String:
 	match str(evidence["stance"]):
 		"in_custody":
-			if evidence["proof"]:
+			if evidence["earlier_proof"]:
 				_react(state, "guilds", 2, "Судьи назначили проверку обстоятельств передачи печати и сохранили меру задержания.")
-				return "Вардан остался под стражей. Судья велел Дарену найти тех, кто видел передачу печати. «Грамоты подложные. Нам ещё предстоит установить, кто их разослал»."
+				return "Вардан остался под стражей по прежнему делу о передаче печати. Судья велел Дарену найти тех, кто её видел. «С ночным приказом будем разбираться отдельно»."
 			state.facts["vardan_stance"] = "released_for_hearing"
 			state.justice.prisoners = maxi(0, state.justice.prisoners - 1)
 			_react(state, "guilds", -2, "Вардана освободили до слушания. Владельцы разграбленных складов требуют объяснений.")
@@ -203,9 +224,9 @@ static func _hear_vardan(state: WorldState, evidence: Dictionary) -> String:
 			vardan.remember(state.calendar.cycle, "council_hearing", "Вы сохранили условия сделки и предложили ему ответить на вопросы о печати.", {"trust": 2})
 			_react(state, "guilds", -1, "Вардан сохранит место в совете, пока судьи спрашивают его об условиях передачи печати.")
 			return "Марек огласил условия сделки. Вардан сохранил место в совете и согласился ответить, у кого была печать до передачи и видел ли он тогда ночную грамоту. Судья записал, о чём его спросят. Пока заказчика ночных приказов не назвали."
-	if evidence["proof"]:
+	if evidence["night_order_confirmed"]:
 		state.facts["vardan_hearing"] = "summons_issued"
-		return "Судья назначил дату и отправил гонца с вызовом для Вардана. «Дату вывесим сегодня. Явку обещать пока не могу»."
+		return "Судья назначил дату и отправил гонца с вызовом для Вардана. Хочет спросить, у кого была печать, когда появился подложный ночной приказ со склада. «Дату вывесим сегодня. Явку обещать пока не могу»."
 	state.facts["vardan_hearing"] = "witnesses_first"
 	return "Марек оставил у дверей писца. «Кому ночью дали грамоту, принесите сам лист и скажите, кто его передал». Судьи выслушают этих людей и тогда решат, звать ли Вардана."
 
@@ -223,6 +244,12 @@ static func _separate_claims(state: WorldState, evidence: Dictionary) -> String:
 		result += " За старыми расписками послали в архив. Судья велел пока оставить графу получателей пустой."
 	_react(state, "nobility", -2, "Суд проверит прежние выплаты отдельно от подложных грамот.")
 	return result
+
+static func _register_own_payment(state: WorldState) -> String:
+	state.facts["own_payment_registered"] = true
+	_react(state, "nobility", -2, "Знать недовольна, что суд в открытом заседании потребует объяснений от самого князя.")
+	_react(state, "guilds", 3, "Старшины готовы дать показания о плате перевозчику, поскольку суд запросит объяснение и у самого князя.")
+	return "Марек подал судьям свежую расписку с вашей подписью. Писарь записал шесть монет перевозчику и выдал две копии вызова: одну для канцелярии, другую вам в руки. «Объясните на заседании, за что вы заплатили». Прошлые расходы и ночные приказы остаются в своих папках."
 
 static func _react(state: WorldState, faction_id: String, amount: int, reason: String) -> void:
 	var faction := state.factions[faction_id] as FactionState
@@ -242,9 +269,9 @@ static func _ending_note(state: WorldState, choice: String, stance: String) -> S
 			var account := "Судьи огласили протокол."
 			if state.facts.get("new_rule") == "secret_purge":
 				account = "Городу дали выписку из протокола без имён свидетелей."
-			if state.facts.get("second_seal_order_proof", false):
-				return account + " Подложные приказы опознали. Кто послал гонцов, ещё предстоит выяснить."
-			return account + " Судьи перечислили расхождения в бумагах. Пока обвинение никому не предъявили."
+			if NIGHT_ORDERS.confirmed(state):
+				return account + " Подлог ночного приказа со склада подтверждён. Кто его разослал, ещё предстоит выяснить."
+			return account + " Судьи перечислили расхождения в бумагах. Ночной приказ пока не признан подложным."
 		"handle_vardan":
 			match stance:
 				"released_for_hearing": return "Вардан освобождён до слушания. Он обязался явиться по вызову."
@@ -257,4 +284,6 @@ static func _ending_note(state: WorldState, choice: String, stance: String) -> S
 			if state.facts.get("court_petition_referred", false):
 				return "Судьи приняли отдельное прошение о приказе из княжеского замка. Семья ждёт даты слушания."
 			return "Прежние платежи и ночные грамоты записаны как два разных дела."
+		"register_own_payment":
+			return "Судьи внесли свежую выплату перевозчику в открытое дело и выдали князю вызов. Теперь ему самому предстоит объяснить расход."
 	return "Новый порядок вступил в силу. Совет разошёлся, так и не решив, что делать с уликами по ночным приказам."

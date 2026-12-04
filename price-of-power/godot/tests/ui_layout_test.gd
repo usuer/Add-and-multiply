@@ -3,6 +3,8 @@ extends SceneTree
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
+const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
+const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -151,6 +153,7 @@ func _run() -> void:
 	await _check_family_letter_from_secretary(app, state)
 	await _check_lowland_route_from_map(app, state)
 	await _check_granary_roof_from_marta(app, state)
+	await _check_dead_prince_order_from_report(app, state)
 	await _check_winter_convoy_from_map(app, state)
 	await _check_winter_convoy_from_map(app, state, true)
 	await _check_winter_convoy_secretary_fallback(app, state)
@@ -912,6 +915,45 @@ func _check_seal_dossier(app: Node) -> void:
 	if title.text != "Дело о второй печати" or back == null:
 		failures.append("Папка должна открываться отдельной страницей с возвратом")
 		return
+	var state := app.get("state") as WorldState
+	var entries := SEAL_CASE_FILE.entries(state)
+	var picker := body.get_node_or_null("SealDossierEvidence") as OptionButton
+	if picker == null or picker.item_count != entries.size():
+		failures.append("Материалы дела должны иметь список всех доступных записей")
+	else:
+		var visible_text: Array[String] = []
+		_collect_visible_label_text(body, visible_text)
+		var shown_entries := 0
+		for entry: Dictionary in entries:
+			if visible_text.has(str(entry["text"])):
+				shown_entries += 1
+		if shown_entries != 1 or not visible_text.has(str(entries[0]["text"])):
+			failures.append("Досье должно сначала показывать только первую выбранную запись, а не все материалы сразу")
+		if entries.size() > 1:
+			for target in [entries.size() - 1, 0]:
+				scroll.ensure_control_visible(picker)
+				await process_frame
+				_click(picker.get_global_rect().get_center())
+				await process_frame
+				if not picker.get_popup().visible:
+					failures.append("Список материалов должен открываться настоящим нажатием")
+					break
+				var popup := picker.get_popup()
+				for step in range(picker.item_count + 1):
+					if popup.get_focused_item() == target:
+						break
+					_press_key(KEY_DOWN)
+					await process_frame
+				_press_key(KEY_ENTER)
+				await process_frame
+				visible_text.clear()
+				_collect_visible_label_text(body, visible_text)
+				shown_entries = 0
+				for entry: Dictionary in entries:
+					if visible_text.has(str(entry["text"])):
+						shown_entries += 1
+				if picker.selected != target or shown_entries != 1 or not visible_text.has(str(entries[target]["text"])):
+					failures.append("Выбор материала должен заменять единственную открытую запись в досье: выбрано %d, ожидалось %d, видно %d" % [picker.selected, target, shown_entries])
 	_click(back.get_global_rect().get_center())
 	await process_frame
 	if title.text != "Дела княжеской канцелярии":
@@ -1160,6 +1202,70 @@ func _check_granary_roof_from_marta(app: Node, original: WorldState) -> void:
 	app.call("_close_secretary")
 	app.call("_close_period_report")
 	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
+
+func _check_dead_prince_order_from_report(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка грамоты о переводе")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var action := report.get("secretary_button") as Button
+	if not report.visible or not action.is_visible_in_tree() or action.text != "К грамоте о переводе":
+		failures.append("Сводка третьего периода должна вести к грамоте о переводе Ильи")
+	else:
+		var fatigue_before := chapter.ruler_fatigue
+		var previous_investigation: Variant = chapter.facts.get("second_seal_investigation")
+		_click(action.get_global_rect().get_center())
+		await process_frame
+		var location := app.get("location_scene") as Control
+		if report.visible or not location.visible or location.get("location_id") != "barracks" \
+			or location.get("active_person") != "daren" or location.get("active_case_id") != "dead_prince_order" \
+			or not location.get("dialogue_layer").visible:
+			failures.append("Грамота о переводе должна открываться в разговоре с Дареном в казармах")
+		if chapter.facts.get("second_seal_investigation") != previous_investigation \
+			or chapter.story_timeline.resolved.has("dead_prince_order") or chapter.ruler_fatigue != fatigue_before:
+			failures.append("Переход из сводки к Дарену не должен автоматически выбирать способ розыска")
+		var event := chapter.story_timeline.contextual_definition(chapter, "dead_prince_order")
+		var quiet := str(event.get("choices", {}).get("quiet", ""))
+		var resolved_before := chapter.story_timeline.resolved.size()
+		await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), quiet)
+		if chapter.story_timeline.resolved.get("dead_prince_order", {}).get("choice") != "quiet" \
+			or chapter.story_timeline.resolved.size() != resolved_before + 1 \
+			or chapter.facts.get("second_seal_investigation") != "quiet" or chapter.ruler_fatigue != fatigue_before + 4:
+			failures.append("Личный выбор у Дарена должен один раз записывать каноническое решение о грамоте и его усталость")
+		var answer := location.get("dialogue_answer") as Label
+		if not answer.visible or answer.text != chapter.story_timeline.outcome("dead_prince_order"):
+			failures.append("У Дарена должен сразу появляться канонический результат выбранной проверки")
+		var fatigue_after := chapter.ruler_fatigue
+		var record: Dictionary = chapter.story_timeline.resolved.get("dead_prince_order", {}).duplicate(true)
+		await _close_lowland_contact(location)
+		app.call("_on_illustrated_building_selected", &"barracks")
+		await process_frame
+		var daren := (location.get("person_actors") as Dictionary).get("daren") as Control
+		if daren == null:
+			failures.append("После выбора по грамоте Дарен должен оставаться доступен в казармах")
+		else:
+			_click(daren.get_global_rect().get_center())
+			await process_frame
+			if chapter.ruler_fatigue != fatigue_after or chapter.story_timeline.resolved.get("dead_prince_order", {}) != record \
+				or _find_button(location.get("dialogue_options"), quiet) != null:
+				failures.append("Повторный разговор с Дареном не должен повторять решение о грамоте или расход сил")
+	app.call("_close_location_scene")
+	app.call("_open_secretary")
+	await process_frame
+	await _check_seal_dossier(app)
+	app.call("_close_secretary")
+	app.call("_close_period_report")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 	app.get("illustrated_map").reset_overview()
@@ -1630,7 +1736,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 		failures.append("При пустом амбаре и казне игрок должен получить подписанную грамоту")
 	await _check_gavrila_grain_reserve(app, chapter, body, scroll)
 	app.call("_close_secretary")
-	await _check_grain_report_after_choice(app, report)
+	await _check_grain_report_after_choice(app, report, "К отцовской книге")
 	await _check_gavrila_grain_final_review(app, chapter, body, scroll)
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
@@ -1706,14 +1812,14 @@ func _click_grain_report_case(app: Node, report: Control, caption: String, event
 		app.call("_open_secretary")
 		await _show_agenda_event(app, event_id, option_caption)
 
-func _check_grain_report_after_choice(app: Node, report: Control) -> void:
+func _check_grain_report_after_choice(app: Node, report: Control, expected_caption: String = "К делам секретаря") -> void:
 	var reopen := app.get("period_report_button") as Button
 	await process_frame
 	_click(reopen.get_global_rect().get_center())
 	await process_frame
 	var button := report.get("secretary_button") as Button
-	if not report.visible or not button.is_visible_in_tree() or button.text != "К делам секретаря":
-		failures.append("После решения повторно открытая сводка должна вести к делам секретаря")
+	if not report.visible or not button.is_visible_in_tree() or button.text != expected_caption:
+		failures.append("После решения повторно открытая сводка должна вести к следующему делу «%s», а не к уже выбранному: %s" % [expected_caption, button.text])
 	app.call("_close_period_report")
 
 func _check_riverside_recovery(app: Node, original: WorldState) -> void:
@@ -1993,6 +2099,50 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	var title := app.get("secretary_title") as Label
 	var finish := app.get("advance_button") as Button
+	var night_terms := NIGHT_ORDERS.terms(chapter)
+	var night_report := app.get("period_report_panel") as Control
+	app.call("_open_period_report")
+	await process_frame
+	if await _open_latest_report_contact(night_report, "К сверке ночных приказов"):
+		if str(app.get("secretary_page")) != "night_review" or title.text != NIGHT_ORDERS.TITLE \
+			or chapter.facts.has("night_order_review") or chapter.facts.has("new_rule") or chapter.facts.has("council_verdict"):
+			failures.append("После ночи тревоги сводка должна открывать отдельную сверку, не выбирая вывод и порядок суда")
+		var sealed_title := str(night_terms.get("options", {}).get("sealed", {}).get("title", ""))
+		await _click_secretary_choice(body, scroll, sealed_title)
+		var review: Dictionary = chapter.facts.get("night_order_review", {})
+		if review.get("choice") != "sealed" or review.get("result") != "confirmed" or review.get("cycle") != 18 \
+			or bool(chapter.facts.get("second_seal_order_proof", false)):
+			failures.append("Закрытая сверка должна отдельно подтвердить ночной приказ, не придумывая ранний подлог")
+		var review_labels: Array[String] = []
+		_collect_visible_label_text(body, review_labels)
+		if str(app.get("secretary_page")) != "night_review" or review.is_empty() \
+			or not review_labels.has(str(review.get("outcome", ""))) or not NIGHT_ORDERS.terms(chapter).is_empty():
+			failures.append("Принятая сверка должна показывать свой канонический результат вместо новых вариантов")
+		for option: Dictionary in night_terms.get("options", {}).values():
+			if _find_button(body, str(option["title"])) != null:
+				failures.append("После сверки альтернативные распоряжения о ночных бумагах должны исчезнуть")
+		var night_save_path := "user://test_ui_night_review_%d.json" % OS.get_process_id()
+		var write_error := CampaignSaveService.save_campaign(chapter, night_save_path)
+		var restored := CampaignSaveService.load_campaign(night_save_path)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(night_save_path))
+		var restored_review: Dictionary = restored.facts.get("night_order_review", {}) if restored != null else {}
+		var same_review: bool = restored_review.get("choice") == review.get("choice") and restored_review.get("result") == review.get("result") \
+			and restored_review.get("outcome") == review.get("outcome") and restored_review.get("choice_title") == review.get("choice_title") \
+			and int(restored_review.get("cycle", -1)) == int(review.get("cycle", -2)) \
+			and restored_review.get("reactions", []) == review.get("reactions", [])
+		if write_error != OK or restored == null or not same_review:
+			failures.append("Сохранение должно переносить выбранный вывод и текст сверки ночных приказов")
+		elif restored != null:
+			chapter = restored
+			app.set("state", chapter)
+			app.call("_refresh_ui", "Сверка ночных приказов восстановлена")
+			review_labels.clear()
+			_collect_visible_label_text(body, review_labels)
+			if not review_labels.has(str(review["outcome"])) or not NIGHT_ORDERS.terms(chapter).is_empty():
+				failures.append("После загрузки отдельная страница сверки должна показывать сохранённый результат без повторного выбора")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	var saved_night_review: Dictionary = chapter.facts.get("night_order_review", {}).duplicate(true)
 	if finish.text != "Завершить главу":
 		failures.append("Последняя кнопка перехода должна предупреждать, что закончится глава")
 	_click(finish.get_global_rect().get_center())
@@ -2041,6 +2191,8 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 		failures.append("После решения об открытом суде нужно показать новый отклик цехов")
 	if chapter.facts.get("new_rule") != "public_law" or chapter.facts.has("council_verdict"):
 		failures.append("Новый порядок суда должен открывать отдельное слушание без автоматического вердикта")
+	if saved_night_review.is_empty() or chapter.facts.get("night_order_review", {}) != saved_night_review:
+		failures.append("Решение о порядке суда должно сохранять уже выполненную сверку ночных приказов")
 	await _click_secretary_choice(body, scroll, "К слушанию о второй печати →")
 	if title.text != "Слушание о второй печати":
 		failures.append("Из итога решения о порядке суда должно открываться отдельное слушание")
@@ -2054,6 +2206,8 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	var verdict: Dictionary = chapter.facts.get("council_verdict", {})
 	if verdict.get("choice") != "publish_record" or _find_button(body, "Огласить, что установлено") != null:
 		failures.append("Слушание должно сохранить выбранное распоряжение и скрыть варианты")
+	if chapter.facts.get("night_order_review", {}) != saved_night_review:
+		failures.append("Распоряжение слушания не должно заменять сохранённый результат ночной сверки")
 	if scroll.get_h_scroll_bar().visible:
 		failures.append("Слушание должно помещаться без прокрутки вправо")
 	await _click_secretary_choice(body, scroll, "← К последним решениям")

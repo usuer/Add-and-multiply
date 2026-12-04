@@ -10,10 +10,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			text += " Она согласилась ждать до осенних сборов."
 		result.append({"title": "Семейная расписка", "text": text})
 
-	if facts.get("family_letter_reply") == "awaiting_guards":
-		result.append({"title": "Караул у детской", "text": "Адела спрашивает, кто покажет её человеку книгу смен. Она ждёт имени, прежде чем говорить с детьми о возвращении."})
-	elif facts.get("family_letter_reply") == "ready_to_discuss":
-		result.append({"title": "Караул у детской", "text": "Адела согласилась прислать своего свидетеля. Ему ещё предстоит сверить, кого ставят к двери детей."})
+	var family := _family_guard_text(facts)
+	if not family.is_empty():
+		result.append({"title": "Караул у детской", "text": family})
 
 	if facts.get("rural_repair") == "winter_credit":
 		var delivered := int(facts.get("autumn_grain_delivery", -1))
@@ -49,12 +48,37 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		if bool(facts.get("court_petition_referred", false)):
 			petition = "Семья получила расписку о приёме прошения. Теперь она ждёт дату отдельного слушания о приказе из замка."
 		result.append({"title": "Прошение семьи чиновника", "text": petition})
+	if facts.get("own_payment_registered", false):
+		result.append({"title": "Выплата за лодки с подписью князя", "text": "Судьи приняли вашу расписку. Вам предстоит объяснить, что вы поручили перевозчику и за что заплатили. Решения по выплате пока нет."})
+	var review: Dictionary = facts.get("night_order_review", {})
+	if not review.is_empty():
+		var inquiry := "Судьям предстоит выяснить, кто принёс подложную грамоту к складу и от чьего имени действовал."
+		if review.get("result") == "incomplete":
+			inquiry = "Писец записал, какие материалы уцелели. Судьи ждут людей, которые видели, как ночную бумагу передали караулу."
+		result.append({"title": "Ночные грамоты", "text": inquiry})
 	if facts.get("grain_restitution_result") == "registered" and facts.get("grain_debt_verdict", "") in ["", "unheard"]:
 		result.append({
 			"title": "Зерно под печатью судей",
 			"text": "Шесть мер с речного склада заперты. Мельник предъявил расписку о помоле, старосты просят выдать зерно деревням. Распоряжения судей пока нет."
 		})
 	return result
+
+static func _family_guard_text(facts: Dictionary) -> String:
+	match str(facts.get("family_guard_review_result", "")):
+		"day_visit":
+			return "Семья приезжала днём. Адела ещё не решила, можно ли оставаться в замке на ночь, и просит назвать обе смены у детской."
+		"reviewed":
+			return "Проверяющий сверил книгу с караулом. Дети пока за городом. День возвращения оставили за Аделой."
+		"unverified":
+			return "Караул у детской не подтвердили. Адела ждёт имени того, кто отвечает за ночную смену."
+	if facts.has("family_guard_review_due"):
+		return "Лада назначила проверку. Отчёт о том, кто стоит у детской, ещё не пришёл."
+	match str(facts.get("family_letter_reply", "")):
+		"awaiting_guards":
+			return "Адела спрашивает, кто покажет её человеку книгу смен. Она ждёт имени, прежде чем говорить с детьми о возвращении."
+		"ready_to_discuss":
+			return "Адела согласилась прислать своего свидетеля. Ему ещё предстоит сверить, кого ставят к двери детей."
+	return ""
 
 static func _north_gate_text(facts: Dictionary) -> String:
 	var shelter := str(facts.get("north_shelter_result", ""))

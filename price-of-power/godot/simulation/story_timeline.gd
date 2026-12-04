@@ -39,6 +39,11 @@ const DEFINITIONS: Dictionary = {
 		"summary": "Стража задержала Милену у Восточных ворот. В её рукаве нашли письмо с номерами накладных на княжеское зерно и припиской «принять второй рукой». Марек хочет узнать по номерам, кому предназначались мешки.\n\nАглая, хозяйка дома, где работает Милена, говорит, что письмо оставил постоялец. Она просит выслушать Милену без стражи или отпустить её на ночь, чтобы самой разыскать гостя. Дарен хочет допросить Милену и забрать письмо.",
 		"choices": {"question": "Выслушать Милену и Аглаю по отдельности", "deal": "Отпустить Милену и дать Аглае ночь на поиски", "guard": "Поручить Дарену допрос и передать ему письмо"}
 	},
+	"milena_account": {
+		"cycle": 6, "title": "Милена просит больше не вызывать её в караул", "location": "Дом семи фонарей",
+		"summary": "После допроса Милена вернулась к Аглае. Ей велели каждый вечер отмечаться у Восточных ворот. «За дверь выхожу и думаю, что опять не вернусь к ужину. Я могу сказать судье, где взяла лист. Только у себя и без караульного».\n\nВы можете попросить судью принять её добровольное показание дома или прекратить вызовы, оставив письмо и прежнюю запись в деле.",
+		"choices": {"private": "Попросить судью выслушать Милену дома, с её согласия", "release": "Снять обязанность отмечаться и сохранить письмо"}
+	},
 	"market_speech": {
 		"cycle": 7, "title": "Мирон на Рыночной площади", "location": "Городской рынок",
 		"summary": "Мирон, бывший городской судья, привёл на рынок старост из Долинной области. В книге амбара стоит, что деревням выдали всё положенное зерно. Старосты говорят, что мешков было меньше. «Я хочу, чтобы они сами рассказали князю, сколько получили. И чтобы двор ответил при них, что уже проверено».\n\nДарен ждёт у края площади. Он спрашивает, оставить ли караул на месте или велеть людям разойтись.",
@@ -199,11 +204,15 @@ func available_events(cycle: int) -> Array[String]:
 
 func opening_cycle(event_id: String) -> int:
 	var first_cycle := int(DEFINITIONS[event_id]["cycle"])
+	if event_id == "milena_account":
+		var letter: Dictionary = resolved.get("aglaia_letter", {})
+		return maxi(first_cycle, int(letter.get("cycle", 0)) + 1)
 	if event_id == "northern_terms":
 		return maxi(first_cycle, _northern_offer_cycle() + 1)
 	if event_id == "north_gate_relief":
 		var night: Dictionary = resolved.get("night_of_second_seal", {})
-		return maxi(first_cycle, int(night.get("cycle", 0)) + 1)
+		var final_cycle := CampaignCalendar.MONTH_NAMES.size() * CampaignCalendar.Period.size()
+		return mini(final_cycle, maxi(first_cycle, int(night.get("cycle", 0)) + 1))
 	if event_id in ["scout_report", "border_consequence"]:
 		var border: Dictionary = resolved.get("border_courier", {})
 		return maxi(first_cycle, int(border.get("cycle", first_cycle)) + 2)
@@ -236,6 +245,9 @@ func deadline_cycle(event_id: String) -> int:
 
 func _is_unlocked(event_id: String) -> bool:
 	var border: Dictionary = resolved.get("border_courier", {})
+	if event_id == "milena_account":
+		var letter: Dictionary = resolved.get("aglaia_letter", {})
+		return letter.get("choice") == "guard" and bool(letter.get("followup_applied", false))
 	if event_id == "northern_terms":
 		return _northern_offer_cycle() > 0 and opening_cycle(event_id) <= deadline_cycle(event_id)
 	if event_id == "north_gate_relief":
@@ -324,7 +336,7 @@ func _apply_delayed_results(state: WorldState) -> void:
 				_add_report(state.calendar.cycle, "Показания сошлись не полностью", "Писец принёс оба объяснения. Обе запомнили серый плащ. По словам Милены, гость сунул письмо ей в рукав. Аглая говорит, что он оставил лист рядом с монетами за комнату. В обеих записях место для имени осталось пустым.")
 			elif choice == "guard":
 				state.facts["aglaia_witness_silent"] = true
-				_add_report(state.calendar.cycle, "Задержанная изменила показания", "Утром Дарен принёс признание: Милена говорит, что сама взяла письмо у постояльца. На вопрос об имени она, по словам караульного, повторила «не знаю». Дарен просит считать допрос оконченным.")
+				_add_report(state.calendar.cycle, "Милена вернулась к Аглае", "Утром Дарен принёс запись караульного. Там сказано, что Милена сама взяла письмо у постояльца и не назвала его имени. Под её именем стоит подпись караульного. Аглая забрала Милену домой. До решения судьи ей велели каждый вечер отмечаться у ворот.")
 			letter["followup_applied"] = true
 			resolved["aglaia_letter"] = letter
 
@@ -710,6 +722,9 @@ func _neglect_consequence(state: WorldState, event_id: String) -> String:
 			(state.characters["aglaia"] as CharacterState).remember(state.calendar.cycle, "ignored_arrest", "Княжеский двор оставил её работницу в руках стражи и не выслушал объяснение.", {"trust": -4, "resentment": 4})
 			state.facts["aglaia_letter"] = "lost"
 			return "Милену увели в городскую тюрьму. Когда Марек запросил письмо, в описи осталась только строка о приёме. Самого листа нет. Милена говорит, что теперь говорить ей больше не о чем."
+		"milena_account":
+			state.facts["milena_account"] = "lapsed"
+			return "Срок отмечаться закончился. На последний вызов Аглая проводила Милену до ворот. Судья так и не поговорил с ней отдельно. Письмо и запись караульного остались в деле."
 		"market_speech":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "ignored_speech", "Князь не ответил на публичный вопрос о пропавшем зерне.", {"respect": -2, "grievance": 3})
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, -2, "Вопрос Мирона о зерновых книгах остался без ответа двора.")
@@ -914,11 +929,17 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 			event["summary"] += " После разговора в школе лекари приготовили посуду для проб, а Тихон отметил место для забора воды выше по реке."
 		if state.facts.get("fever_recovery") == "well_watch":
 			event["summary"] += " После обхода колодцев уже известно, каким дворам нужен запасной источник воды."
-	if event_id == "aglaia_invitation" and (state.characters["aglaia"] as CharacterState).trust < 0:
-		if resolved.get("aglaia_letter", {}).get("choice") == "guard":
-			event["summary"] += " На обороте Аглая приписала: «Ваших стражников не приводите. Милена до сих пор вздрагивает, когда видит людей Дарена»."
-		else:
-			event["summary"] += " На обороте Аглая приписала: «Оставьте свиту во дворце. Мои работницы и так боятся, что их будут вызывать по одной»."
+	if event_id == "aglaia_invitation":
+		var milena := str(state.facts.get("milena_account", ""))
+		if milena == "voluntary":
+			event["summary"] += " Аглая добавила: «Милена по вечерам снова у нашей двери. Если пришлёте своего человека, пусть назовётся ей. Так я смогу его впустить»."
+		elif milena == "closed":
+			event["summary"] += " Аглая добавила: «Уговор про Милену помню. За игру отвечает мой человек, её в это впутывать не будем»."
+		elif (state.characters["aglaia"] as CharacterState).trust < 0:
+			if resolved.get("aglaia_letter", {}).get("choice") == "guard":
+				event["summary"] += " На обороте Аглая приписала: «Ваших стражников не приводите. Милена до сих пор вздрагивает, когда видит людей Дарена»."
+			else:
+				event["summary"] += " На обороте Аглая приписала: «Оставьте свиту во дворце. Мои работницы и так боятся, что их будут вызывать по одной»."
 	if event_id == "vardan_offer":
 		match str(state.facts.get("vardan_relief_leverage", "")):
 			"supplied":
@@ -955,7 +976,7 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		if bool(state.facts.get("miron_public_witnesses", false)):
 			event["summary"] += " Двое цеховых старшин ждут Мирона на площади. Они готовы при всех сравнить подлинные бумаги с приказами, которые принесли ночью."
 		if bool(state.facts.get("second_seal_order_proof", false)):
-			event["summary"] += " Марек принёс проверенные записи из книги приказов. Ими можно подтвердить подлог, не раскрывая, где находится Савва."
+			event["summary"] += " Марек принёс записи о прежней подмене. Они объяснят, зачем караулу остановить спорные телеги до сверки ночных грамот. Савву звать на площадь не придётся."
 		match str(state.facts.get("market_watch", "")):
 			"neighbors": event["summary"] += " Лавочники с рынка узнали одного из возчиков, приехавших за зерном по ночной грамоте. Они готовы повторить это перед глашатаем."
 			"inspectors": event["summary"] += " Вечерняя смена Дарена уже стоит у выезда с рынка и знает, как отправить задержанный груз обратно к складам."
@@ -972,7 +993,7 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		if state.facts.get("vardan_stance") == "in_custody":
 			event["summary"] += " Вардан под стражей. Его самого в зале нет."
 		if _has_full_ledger(state) and bool(state.facts.get("second_seal_order_proof", false)):
-			event["summary"] += "\n\nМарек положил старые платежи отца и подложные приказы в две папки. Для каждой у судей свои бумаги."
+			event["summary"] += "\n\nМарек отделил старые платежи от документов о прежней подмене. Ночные грамоты лежат отдельно. Судьи могут сверить их с караульными записями."
 		if bool(state.facts.get("court_order_exposed", false)):
 			event["summary"] += " Родные погибшего чиновника принесли прошение. Они спрашивают, сможет ли новый суд проверять и распоряжения самого князя."
 	return event
@@ -1338,6 +1359,14 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			state.facts["aglaia_met"] = true
 			state.facts["aglaia_letter"] = "with_guard"
 			return "Дарен увёз Милену и письмо к своим писцам. Аглая проводила их до двери. До вечера из её дома прислали три записки. Постоянные гости отменили встречи с дворцовыми чиновниками."
+		"milena_account:private":
+			state.facts["milena_account"] = "voluntary"
+			(state.characters["aglaia"] as CharacterState).remember(state.calendar.cycle, "milena_voluntary", "Судья пришёл к Милене без караула и дал ей самой решить, что сказать.", {"trust": 3, "resentment": -2})
+			return "Судья пришёл один. Милена сама позвала Аглаю остаться. «Гость подал мне сложенный лист у лестницы. Велел отнести его к воротам. Что в нём было, я узнала уже у стражи». Имени она не назвала. Судья записал только её слова, дал ей прочитать запись и отменил вечерние явки."
+		"milena_account:release":
+			state.facts["milena_account"] = "closed"
+			(state.characters["aglaia"] as CharacterState).remember(state.calendar.cycle, "milena_released", "Вы избавили Милену от вызовов, оставив письмо и прежнюю запись в деле.", {"trust": 2})
+			return "Писарь вычеркнул Милену из списка вечерних явок. Аглая показала ей отметку судьи, и та впервые с допроса сама вышла за покупками. Письмо осталось у Дарена. Новых показаний в деле нет."
 		"market_speech:listen":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "market_listener", "Неизвестный ему человек выслушал речь до конца и не попытался её сорвать.", {"respect": 2})
 			state.facts["miron_met_in_disguise"] = true
@@ -1420,7 +1449,12 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			state.facts["savva_fate"] = "voluntary_witness"
 			state.facts["second_seal_holder"] = "vardan"
 			(state.characters["savva"] as CharacterState).remember(state.calendar.cycle, "safe_passage", "Вы дали ему возможность явиться самому и отвечать без пытки.", {"trust": 10, "respect": 5})
-			return "Савва предъявил гарантию у кухонных ворот и сам пришёл к Мареку. Он вынул список и ткнул пальцем в два номера. «За побег Ильи заплатил Вардан Речной. Эти две грамоты он потребовал с меня за услугу. И печать оставил у себя»."
+			var account := "Савва предъявил гарантию у кухонных ворот и сам пришёл к Мареку. Он вынул список и ткнул пальцем в два номера. «За побег Ильи заплатил Вардан Речной. Эти две грамоты он потребовал с меня за услугу. И печать оставил у себя»."
+			var guest_alias := str(state.facts.get("aglaia_guest_alias", ""))
+			if not guest_alias.is_empty() and resolved.get("aglaia_letter", {}).get("choice") == "deal":
+				state.facts["aglaia_alias_match"] = true
+				account += "\n\nНа краю списка Марек нашёл имя, которое передала Аглая: %s. «У этой строки расписывались за воз», — сказал Савва. Кто пользовался именем, он не видел." % guest_alias
+			return account
 		"fever_outbreak:quarantine":
 			state.state_treasury -= 6
 			state.public_health = mini(100, state.public_health + 2)
@@ -1569,7 +1603,7 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 				return "К рассвету склады отбиты. Связные Радомира предупредили обоз на северной дороге. Возчики успели вывести груз под прикрытие гарнизона."
 			if state.facts.get("market_watch") == "inspectors":
 				return "Вечерняя смена Дарена остановила первые телеги у рынка и вернула зерно под охрану. Радомир держит северные ворота, пока городская стража проверяет склады."
-			return "К рассвету склады отбиты, а поддельные приказы собраны. Пока вы возвращали караулы на посты, Радомир удерживал городские ворота без новых подкреплений."
+			return "К рассвету склады отбиты. Смотритель оставил Мареку грамоту, по которой его смене велели уйти. Пока вы возвращали караулы на посты, Радомир удерживал городские ворота без новых подкреплений."
 		"night_of_second_seal:border":
 			state.facts["second_seal_crisis"] = "border_held"
 			(state.characters["daren"] as CharacterState).remember(state.calendar.cycle, "capital_command", "Вы доверили ему охрану столицы, пока сами отправились к воротам.", {"trust": 6, "respect": 5})
@@ -1597,10 +1631,13 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 				return "Мирон показал на грамоту, которую возчики принесли к складу. «До рассвета ни одна телега по ней не уедет. Пойдите и сами скажите своим людям». Старшины разошлись по складам, и караул остался на месте."
 			if bool(state.facts.get("second_seal_order_proof", false)):
 				state.public_order = mini(100, state.public_order + 2)
-				return "Марек разложил на столе ночные приказы и копию реестра. Старшины увидели, что номера повторяются, а писец, чьё имя стояло под приказом, в тот день был в отъезде. Склады остались под охраной. О старых платежах княжеского дома спорят до утра."
+				var account := "Марек показал старшинам, как однажды подменили грамоту с настоящим номером. Старшины попросили караул остаться у складов до проверки ночных бумаг."
+				if state.facts.get("marek_copy_saved", false):
+					account += " Получатель ночного приказа оставил грамоту Мареку. У того сохранилась копия реестра, по которой можно её проверить."
+				return account + " О старых платежах княжеского дома спорят до утра."
 			if state.facts.get("market_watch") == "neighbors":
 				state.public_order = mini(100, state.public_order + 2)
-				return "Лавочники привели на площадь возчика, которого знали по караульному списку. Он показал грамоту, полученную уже после закрытия склада. Люди разобрались, какие приказы поддельные. Спор о роли вашего отца продолжался до утра."
+				return "Лавочники привели на площадь знакомого возчика. Он показал грамоту, полученную уже после закрытия склада. Старшины велели подождать со всеми ночными вывозами до сверки. Спор о роли вашего отца продолжался до утра."
 			state.public_order = maxi(0, state.public_order - 5)
 			if not _has_full_ledger(state):
 				return "Глашатай зачитал ночные грамоты и уцелевшие бумаги из архива. Часть горожан вернула караулу ключи, другие говорят, что без утраченных страниц им снова предлагают поверить на слово. Склады удержали, но площадь не разошлась до утра."

@@ -13,6 +13,7 @@ const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
@@ -21,12 +22,17 @@ const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 const PERIOD_CASE_CAPTIONS := {
-	"granary_roof": "К делу о протечке", "grain_restitution": "К найденному зерну",
-	"grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"
+	"granary_roof": "К делу о протечке", "dead_prince_order": "К грамоте о переводе",
+	"aglaia_letter": "К делу о письме", "milena_account": "К разговору о Милене",
+	"savva_at_chapel": "К записке Саввы", "grain_restitution": "К найденному зерну",
+	"family_warning": "К делу о детской", "grain_debt_hearing": "К суду о зерне",
+	"rural_repair": "К просьбе Гаврилы", "fathers_ledger": "К отцовской книге",
+	"night_of_second_seal": "К ночной тревоге", "new_rule": "К решению о суде"
 }
 const PERIOD_MAP_CAPTIONS := {
 	"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
-	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила"
+	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
+	"night_review": "К сверке ночных приказов"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
@@ -102,6 +108,7 @@ var closing_case_return: String = "finish_review"
 var opening_step: int = 0
 var agenda_section: String = ""
 var dossier_return_page: String = "agenda"
+var night_review_return_page: String = "agenda"
 var political_return_page: String = "agenda"
 var political_groups: Array[String] = []
 var political_group_index: int = 0
@@ -880,6 +887,9 @@ func _refresh_secretary_case() -> void:
 		"hearing":
 			_add_council_hearing()
 			return
+		"night_review":
+			_add_night_review()
+			return
 		"winter_search":
 			_add_winter_search()
 			return
@@ -904,6 +914,8 @@ func _refresh_secretary_case() -> void:
 			elif winter.get("stage") == "audience":
 				_add_secretary_button("К Самуилу в храм", _visit_samuil)
 			_add_available_story_events()
+			if selected_story_record.get("event_id") != "night_of_second_seal":
+				_add_night_review_link()
 			_add_council_hearing_link()
 			var followup_available := state.opening_followup.status == OpeningFollowup.Status.AVAILABLE
 			var first_conversation := followup_available and state.calendar.cycle == 1
@@ -1189,6 +1201,10 @@ func _add_story_history() -> void:
 	var history := state.story_timeline.resolved_history(6)
 	history.append_array(state.conversations.decision_history())
 	history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["cycle"]) > int(b["cycle"]))
+	var night_review: Dictionary = state.facts.get("night_order_review", {})
+	if not night_review.is_empty():
+		history.push_front({"cycle": int(night_review["cycle"]), "title": NIGHT_ORDERS.TITLE, "choice": night_review["choice_title"],
+			"outcome": night_review["outcome"], "reactions": night_review.get("reactions", [])})
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	if not verdict.is_empty():
 		history.push_front({"cycle": int(verdict["cycle"]), "title": "Дело о подложных приказах", "choice": verdict["title"], "outcome": verdict["outcome"], "reactions": verdict.get("reactions", [])})
@@ -1261,6 +1277,8 @@ func _add_selected_story_result() -> void:
 	_add_political_reactions(selected_story_record.get("reactions", []))
 
 	var event_id := str(selected_story_record.get("event_id", ""))
+	if event_id == "night_of_second_seal" and selected_story_record.get("fresh", false):
+		_add_night_review_link()
 	if event_id == "granary_roof":
 		var winter := WINTER_CONVOY.tracking(state)
 		if winter.get("stage") == "search":
@@ -1342,11 +1360,12 @@ func _add_family_letter() -> void:
 		secretary_case_body.add_child(choice)
 
 func _reply_to_family_letter(choice_id: String) -> void:
+	var letter := FAMILY_CORRESPONDENCE.terms(state)
 	var response := FAMILY_CORRESPONDENCE.choose(state, choice_id)
 	if response.is_empty():
 		return
 	_refresh_ui("Ответ Аделе передан через Ладу.")
-	_show_story_record({"title": "Ответ Аделе", "outcome": response})
+	_show_story_record({"title": str(letter.get("title", "Ответ Аделе")), "outcome": response})
 
 func _set_seal_dossier(open: bool, return_page: String = "agenda") -> void:
 	dossier_return_page = return_page
@@ -1372,12 +1391,58 @@ func _add_council_hearing_link() -> void:
 	var terms := COUNCIL_VERDICT.terms(state)
 	if terms.is_empty():
 		return
-	_add_secretary_page_link("Дело о подложных приказах · решение до конца главы", "hearing")
+	_add_secretary_page_link("Слушание о второй печати · решение до конца главы", "hearing")
+
+func _add_night_review_link() -> void:
+	if not NIGHT_ORDERS.terms(state).is_empty():
+		_add_secretary_button("Сверить ночные приказы", _open_night_review.bind(secretary_page))
+
+func _open_night_review(return_page: String = "agenda") -> void:
+	_close_period_report()
+	if not secretary_panel.visible:
+		_open_secretary()
+	night_review_return_page = return_page
+	selected_story_record.clear()
+	_set_secretary_page("night_review")
+
+func _add_night_review() -> void:
+	var terms := NIGHT_ORDERS.terms(state)
+	var reviewed: Dictionary = state.facts.get("night_order_review", {})
+	secretary_title.text = NIGHT_ORDERS.TITLE
+	secretary_introduction.text = "Что установлено о грамотах, которые предъявили в ночь тревоги."
+	resolve_opening_button.visible = false
+	var back_caption := "← К делам канцелярии"
+	match night_review_return_page:
+		"finish_review": back_caption = "← К последним решениям"
+		"hearing", "closing_case": back_caption = "← К распоряжению о деле"
+		"dossier": back_caption = "← К материалам дела"
+	_add_secretary_page_link(back_caption, night_review_return_page)
+	if not reviewed.is_empty():
+		_add_secretary_text(str(reviewed["outcome"]))
+		_add_political_reactions(reviewed.get("reactions", []))
+		return
+	if terms.is_empty():
+		_add_secretary_text("Сверка сейчас недоступна.")
+		return
+	_add_secretary_text(str(terms["context"]))
+	for choice_id: String in terms["options"]:
+		var option: Dictionary = terms["options"][choice_id]
+		var caption := str(option["title"])
+		if not str(option.get("reason", "")).is_empty():
+			caption += "\n" + str(option["reason"])
+		var choice := _add_secretary_button(caption, _choose_night_review.bind(choice_id))
+		choice.disabled = not option["enabled"]
+
+func _choose_night_review(choice_id: String) -> void:
+	if not NIGHT_ORDERS.choose(state, choice_id).is_empty():
+		_play_ui_sound("decision")
+		_refresh_ui("Сверка ночных приказов внесена в материалы дела.")
+		_set_secretary_page("night_review")
 
 func _add_council_hearing() -> void:
 	var terms := COUNCIL_VERDICT.terms(state)
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
-	secretary_title.text = str(terms.get("title", "Дело о подложных приказах"))
+	secretary_title.text = str(terms.get("title", COUNCIL_VERDICT.TITLE))
 	secretary_introduction.text = "После вашего распоряжения судьи вернулись к ночным грамотам. Решите, что делать с делом, до конца главы." if verdict.is_empty() else "Распоряжение внесено в летопись."
 	resolve_opening_button.visible = false
 	if secretary_page == "closing_case" and closing_case_return == "finish_review":
@@ -1393,6 +1458,7 @@ func _add_council_hearing() -> void:
 		_add_secretary_text("Сейчас дело недоступно.")
 		return
 	_add_secretary_text(str(terms["context"]))
+	_add_night_review_link()
 	if not SEAL_CASE_FILE.entries(state).is_empty():
 		_add_secretary_page_link("Свериться с материалами дела", "dossier")
 	for choice_id: String in terms["options"]:
@@ -1503,23 +1569,47 @@ func _select_political_group(index: int) -> void:
 
 func _add_seal_dossier() -> void:
 	secretary_title.text = "Дело о второй печати"
-	secretary_introduction.text = "Собранные сведения и то, что по ним пока нельзя установить."
+	secretary_introduction.text = "Выберите запись, чтобы посмотреть, что известно и что ещё предстоит выяснить."
 	resolve_opening_button.visible = false
 	var back := Button.new()
 	back.text = "← К распоряжению о деле" if dossier_return_page in ["hearing", "closing_case"] else "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
 	back.grab_focus()
-	for entry: Dictionary in SEAL_CASE_FILE.entries(state):
-		var heading := Label.new()
-		heading.text = "%s · %s" % [entry["title"], entry["status"]]
-		heading.modulate = Color("d9bd72")
-		heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		secretary_case_body.add_child(heading)
-		var detail := Label.new()
-		detail.text = str(entry["text"])
-		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		secretary_case_body.add_child(detail)
+	_add_seal_dossier_next_step()
+	var entries := SEAL_CASE_FILE.entries(state)
+	if entries.is_empty():
+		return
+	var picker := OptionButton.new()
+	picker.name = "SealDossierEvidence"
+	picker.custom_minimum_size.y = 44
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for entry: Dictionary in entries:
+		picker.add_item(str(entry["title"]))
+	picker.selected = 0
+	secretary_case_body.add_child(picker)
+	var status := _add_secretary_text(str(entries[0]["status"]), Color("d9bd72"))
+	var detail := _add_secretary_text(str(entries[0]["text"]))
+	picker.item_selected.connect(func(index: int):
+		status.text = str(entries[index]["status"])
+		detail.text = str(entries[index]["text"])
+	)
+
+func _add_seal_dossier_next_step() -> void:
+	if not NIGHT_ORDERS.terms(state).is_empty():
+		_add_night_review_link()
+		return
+	var winter := WINTER_CONVOY.tracking(state)
+	if winter.get("stage") == "audience":
+		_add_secretary_button("К Самуилу в храм", _visit_samuil)
+		return
+	if winter.get("stage") == "search":
+		_add_secretary_button("Разыскать Самуила", _show_winter_search)
+		return
+	for event_id: String in state.story_timeline.available_events(state.calendar.cycle):
+		if event_id in ["dead_prince_order", "aglaia_letter", "milena_account", "savva_at_chapel", "night_of_second_seal"]:
+			_add_secretary_button(PERIOD_CASE_CAPTIONS[event_id], _open_case_route.bind(event_id))
+			return
 
 func _visit_story_contact(location_id: String, person_id: String, requested_topic: String) -> void:
 	_close_secretary()
@@ -1639,6 +1729,9 @@ func _add_chapter_review() -> void:
 		_add_secretary_button(str(entry["title"]), _open_closing_case.bind(entry))
 
 func _open_closing_case(entry: Dictionary, return_page: String = "finish_review") -> void:
+	if entry["kind"] == "night_review":
+		_open_night_review(return_page)
+		return
 	if entry["kind"] == "autumn_reserve":
 		_open_granary_management()
 		return
@@ -1878,7 +1971,8 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var roof_choice: bool = chosen_case.get("id") == "granary_roof"
 	if roof_choice and not WINTER_CONVOY.tracking(state).is_empty():
 		tracked_task_id = "winter"
-	var result_text := response if roof_choice or option_id.begins_with("winter_testimony_") else ""
+	var canonical := CharacterConversations.STORY_EVENT_CONTACTS.has(chosen_case.get("id", ""))
+	var result_text := response if canonical or option_id.begins_with("winter_testimony_") else ""
 	_show_character_dialogue(person_id, {}, result_text, remaining)
 	_play_ui_sound("decision")
 	_refresh_ui("Решение принято и сохранено в летописи.")
@@ -2848,6 +2942,8 @@ func _period_report_map_case() -> String:
 		return "samuil"
 	if state.period_report.get("samuil_search", false) and WINTER_CONVOY.tracking(state).get("stage") == "search":
 		return "samuil_search"
+	if not NIGHT_ORDERS.terms(state).is_empty():
+		return "night_review"
 	if state.period_report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		return "witness"
 	if state.period_report.get("miron_pledge", false) and POLITICAL_BRIEF.miron_pledge_open(state):
@@ -2876,6 +2972,8 @@ func _open_report_map_followup() -> void:
 			_visit_samuil()
 		"samuil_search":
 			_show_winter_search()
+		"night_review":
+			_open_night_review()
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
@@ -2883,6 +2981,8 @@ func _period_report_case() -> String:
 	var timeline := state.story_timeline
 	var cycle := state.calendar.cycle
 	var available := timeline.available_events(cycle)
+	if "night_of_second_seal" in available:
+		return "night_of_second_seal"
 	for event_id: String in PERIOD_CASE_CAPTIONS:
 		if event_id in available and timeline.opening_cycle(event_id) == cycle:
 			return event_id
@@ -2892,9 +2992,10 @@ func _open_report_secretary() -> void:
 	_open_case_route(_period_report_case())
 
 func _open_case_route(event_id: String) -> void:
-	if event_id == "granary_roof" and "granary_keeper" in state.conversations.people_at("granary", state):
+	var contact: Dictionary = CharacterConversations.STORY_EVENT_CONTACTS.get(event_id, {})
+	if not contact.is_empty() and not state.conversations.case_for_story_event(contact["person_id"], state, event_id).is_empty():
 		_close_period_report()
-		_visit_story_contact("granary", "granary_keeper", event_id)
+		_visit_story_contact(contact["location_id"], contact["person_id"], event_id)
 		return
 	_open_secretary()
 	if not event_id.is_empty():
@@ -3042,8 +3143,13 @@ func _refresh_map_guidance() -> void:
 	var topics: Array[Dictionary] = []
 	if state.can_govern() and not state.calendar.is_demo_complete():
 		topics = state.conversations.pending_story_topics(state)
-		if "granary_roof" in state.story_timeline.available_events(state.calendar.cycle) and "granary_keeper" in state.conversations.people_at("granary", state):
-			topics.append({"location_id": "granary", "label": "Вода в старом амбаре"})
+		for event_id: String in state.story_timeline.available_events(state.calendar.cycle):
+			var contact: Dictionary = CharacterConversations.STORY_EVENT_CONTACTS.get(event_id, {})
+			if contact.is_empty():
+				continue
+			var event_case: Dictionary = state.conversations.case_for_story_event(contact["person_id"], state, event_id)
+			if not event_case.is_empty():
+				topics.append({"location_id": contact["location_id"], "label": event_case["title"]})
 		var first_stop := LOWLAND_RELIEF.first_stop_pending(state)
 		for location_id: String in LOWLAND_RELIEF.TRACKING_STOPS:
 			if first_stop and location_id != "granary":

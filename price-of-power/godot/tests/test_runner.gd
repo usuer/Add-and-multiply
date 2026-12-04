@@ -6,6 +6,7 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
@@ -59,6 +60,7 @@ func _initialize() -> void:
 	_test_northern_terms_change_the_crossing_without_rewriting_the_battle()
 	_test_north_gate_relief_changes_supply_or_shelter()
 	_test_north_shelter_follows_the_gate_check()
+	_test_late_night_preserves_gate_relief_and_shelter()
 	_test_personal_choices_follow_location_and_health()
 	_test_location_content_references()
 	_test_city_dilemmas_offer_distinct_free_choices()
@@ -87,16 +89,18 @@ func _initialize() -> void:
 	_test_case_file_only_contains_discovered_evidence()
 	_test_renaming_preserves_save_roles_and_existing_text()
 	_test_family_correspondence_tracks_promises_and_safeguards()
+	_test_family_guard_review_waits_for_the_night()
 	_test_family_conversations_close_with_different_outcomes()
 	_test_council_hearing_requires_evidence_to_keep_vardan_in_custody()
 	_test_council_hearing_separates_charges_and_records_inaction()
+	_test_night_order_review_distinguishes_the_evidence()
 	_test_political_directions_record_actual_reactions()
 	_test_miron_hearing_promise_can_be_kept_or_repaired()
 	_test_late_audiences_reach_the_epilogue()
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 80 checks")
+		print("PASS Godot foundation: 83 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -686,6 +690,23 @@ func _test_fathers_agreement_has_a_public_or_private_cost() -> void:
 	_expect(public.story_timeline.choose(public, "night_of_second_seal", "expose")
 		and public.facts.get("renewed_payment_disclosed") == true
 		and not public.facts.has("quiet_crossing_help"), "Оглашение лишает частной помощи и открывает вторую, собственную выплату князя")
+	while public.calendar.cycle < 18:
+		public.advance_period()
+	var without_receipt := WorldState.from_data(without_payments.to_data())
+	without_receipt.advance_period()
+	_expect(without_receipt.story_timeline.choose(without_receipt, "new_rule", "law")
+		and not COUNCIL_VERDICT.terms(without_receipt).get("options", {}).has("register_own_payment"),
+		"Без своей выплаты нельзя записать в суде расход только по старой книге")
+	_expect(public.story_timeline.choose(public, "new_rule", "law"), "Князь может установить открытый суд после оглашения книги")
+	var treasury := public.state_treasury
+	var referral := COUNCIL_VERDICT.choose(public, "register_own_payment")
+	_expect(referral.contains("шесть монет перевозчику") and public.facts.get("own_payment_registered") == true
+		and public.state_treasury == treasury, "Суд должен записать фактический расход князя без повторной оплаты")
+	public = WorldState.from_data(public.to_data())
+	_expect(COUNCIL_VERDICT.choose(public, "register_own_payment").is_empty(), "Передачу собственной расписки нельзя повторить после загрузки")
+	public.advance_period()
+	_expect(public.campaign_outcome.generated and str(public.campaign_outcome.summary_lines).contains("в открытое дело и выдали князю вызов"),
+		"Эпилог должен показать последствие передачи собственной расписки судьям")
 
 func _test_every_story_choice_has_working_outcome() -> void:
 	for event_id: String in StoryTimeline.DEFINITIONS:
@@ -702,6 +723,8 @@ func _test_every_story_choice_has_working_outcome() -> void:
 				state.story_timeline.resolved["night_of_second_seal"] = {"choice": "capital", "cycle": 17}
 			if event_id == "east_gate_witness":
 				state.story_timeline.resolved["granary_roof"] = {"choice": "inspect", "cycle": 2}
+			if event_id == "milena_account":
+				state.story_timeline.resolved["aglaia_letter"] = {"choice": "guard", "cycle": 5, "followup_applied": true}
 			if event_id == "grain_restitution":
 				state.story_timeline.resolved["east_gate_witness"] = {"choice": "seal", "cycle": 4}
 				state.story_timeline.resolved["savva_at_chapel"] = {"choice": "safe_passage", "cycle": 9}
@@ -1522,6 +1545,47 @@ func _test_family_correspondence_tracks_promises_and_safeguards() -> void:
 	_expect(evacuated.facts.get("family_letter_reply") == "ready_to_discuss", "После решения о совместной проверке Адела должна пересмотреть ответ")
 	_expect("spouse" not in evacuated.conversations.people_at("castle", evacuated), "Согласие на проверку не должно переносить семью во дворец")
 
+func _test_family_guard_review_waits_for_the_night() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 11:
+		state.advance_period()
+	_expect(state.story_timeline.choose(state, "family_warning", "evacuate"), "На семейной линии сначала нужно вывести детей из замка")
+	state.advance_period()
+	_expect(not FAMILY_CORRESPONDENCE.choose(state, "guarantee").is_empty(), "После отъезда князь должен письменно открыть возможность проверки")
+	while state.calendar.cycle < 16:
+		state.advance_period()
+	var public_law := WorldState.from_data(state.to_data())
+	_expect(state.story_timeline.choose(state, "divided_command", "joint"), "Общий штаб даёт проверяемое распоряжение о карауле")
+	state.advance_period()
+	_expect(not FAMILY_CORRESPONDENCE.choose(state, "share_guard_copy").is_empty(), "Лада должна принять распоряжение о сверке с дневной встречей")
+	state.advance_period()
+	_expect(state.facts.has("family_guard_review_due") and not state.facts.has("family_guard_review_result"),
+		"Семья не должна приезжать, пока исход ночной тревоги ещё не записан")
+	var safe := WorldState.from_data(state.to_data())
+	_expect(FAMILY_CORRESPONDENCE.choose(safe, "invite_guard_review").is_empty(), "Загрузка сохраняет отправленное распоряжение, в том числе отложенное")
+	_expect(safe.story_timeline.choose(safe, "night_of_second_seal", "capital"), "Игрок ещё может восстановить караул")
+	safe.advance_period()
+	_expect(safe.facts.get("family_guard_review_result") == "day_visit"
+		and str(safe.campaign_outcome.summary_lines).contains("привезла детей на день")
+		and "spouse" not in safe.conversations.people_at("castle", safe),
+		"Когда проверка подтверждена, Адела привозит семью на встречу, сохраняя ночлег за городом")
+	state.advance_period()
+	_expect(state.facts.get("second_seal_crisis") == "command_collapsed" and state.facts.get("family_guard_review_result") == "unverified"
+		and not str(state.campaign_outcome.summary_lines).contains("привезла детей на день"),
+		"Провал охраны должен сорвать визит, даже если его предложили до ночи")
+	_expect(public_law.story_timeline.choose(public_law, "divided_command", "daren"), "Назначение городских смен отдельно ещё не открывает проверку")
+	public_law.advance_period()
+	_expect(public_law.story_timeline.choose(public_law, "night_of_second_seal", "capital"), "Город должен пережить ночь перед слушанием")
+	public_law.advance_period()
+	_expect(FAMILY_CORRESPONDENCE.terms(public_law).is_empty() and public_law.story_timeline.choose(public_law, "new_rule", "law"),
+		"В последнем периоде только открытый реестр позволяет выполнить обещание")
+	_expect(not FAMILY_CORRESPONDENCE.choose(public_law, "invite_guard_review").is_empty(), "Сверку без встречи можно назначить в последний период")
+	public_law.advance_period()
+	_expect(public_law.facts.get("family_guard_review_result") == "reviewed"
+		and str(public_law.campaign_outcome.summary_lines).contains("сверил книгу с караулом")
+		and not str(public_law.campaign_outcome.summary_lines).contains("привезла детей на день"),
+		"Проверка по открытому реестру должна дойти до эпилога, не назначая встречу с детьми")
+
 func _test_family_conversations_close_with_different_outcomes() -> void:
 	var state := WorldState.new()
 	while state.calendar.cycle < 11:
@@ -1584,6 +1648,66 @@ func _test_council_hearing_separates_charges_and_records_inaction() -> void:
 	state.advance_period()
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	_expect(verdict.get("choice") == "passed_over" and COUNCIL_VERDICT.terms(state).is_empty(), "Глава должна записать, если совет разошёлся без распоряжения")
+
+func _test_night_order_review_distinguishes_the_evidence() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 3:
+		state.advance_period()
+	state.story_timeline.choose(state, "dead_prince_order", "quiet")
+	state.conversations.choose(state, "secretary", "keep_copy")
+	while state.calendar.cycle < 9:
+		state.advance_period()
+	state.story_timeline.choose(state, "savva_at_chapel", "arrest")
+	_expect(state.facts.get("second_seal_order_proof") == true and NIGHT_ORDERS.terms(state).is_empty(),
+		"Прежняя подмена уже проверена, но до Ночи отдельная сверка открываться не должна")
+	while state.calendar.cycle < 17:
+		state.advance_period()
+	for route: Array in [["capital", "sealed", true], ["border", "open", false]]:
+		var branch := WorldState.from_data(state.to_data())
+		var stand: String = route[0]
+		var mode: String = route[1]
+		var verified: bool = route[2]
+		_expect(branch.story_timeline.choose(branch, "night_of_second_seal", stand) and not NIGHT_ORDERS.confirmed(branch),
+			"Даже уцелевшие ночные бумаги надо сверить отдельно")
+		var guilds := branch.factions["guilds"] as FactionState
+		var military := branch.factions["military"] as FactionState
+		var guild_disposition := guilds.disposition
+		var military_disposition := military.disposition
+		var review := NIGHT_ORDERS.choose(branch, mode)
+		_expect(not review.is_empty() and NIGHT_ORDERS.confirmed(branch) == verified,
+			"Бумаги отбитого склада подтверждают подмену, а остатки после пожара могут её не подтвердить")
+		if mode == "sealed":
+			_expect(military.disposition == military_disposition + 1 and review.contains("запечатал список караульных"),
+				"Закрытая сверка оставляет имена у писца")
+		else:
+			_expect(guilds.disposition == guild_disposition - 1 and review.contains("Старшины услышали вывод"),
+				"Открытая сверка даёт городу увидеть, что спорных бумаг не хватает")
+		branch = WorldState.from_data(branch.to_data())
+		var record: Dictionary = branch.facts.get("night_order_review", {})
+		var status := "Одна подмена подтверждена" if verified else "Сверка не дала достаточных сведений"
+		_expect(record.get("choice") == mode and record.get("outcome") == review and NIGHT_ORDERS.choose(branch, mode).is_empty()
+			and str(SEAL_CASE_FILE.entries(branch)).contains(status), "После загрузки в досье должен остаться фактический итог сверки")
+		branch.advance_period()
+		_expect(branch.story_timeline.choose(branch, "new_rule", "law"), "Порядок слушаний можно выбрать после ночной сверки")
+		var hearing := str(COUNCIL_VERDICT.terms(branch).get("context", ""))
+		_expect(hearing.contains("Прежний подлог") or hearing.contains("Подлог в прежнем деле"),
+			"Суд должен отличать прежний подлог от ночной грамоты")
+		_expect(hearing.contains("Имена караульных хранятся отдельно под печатью") == (mode == "sealed"),
+			"Суд должен помнить, как хранятся имена караульных")
+		var verdict := COUNCIL_VERDICT.choose(branch, "publish_record")
+		var conclusion := "признали подложным" if verified else "пока не признали подложным"
+		_expect(verdict.contains(conclusion) and (not verified or not verdict.contains("пока не признали подложным")),
+			"Суд оглашает только тот вывод о ночной грамоте, который удалось подтвердить")
+		branch.advance_period()
+		var summary := str(branch.campaign_outcome.summary_lines)
+		var audience_note := "Имена караульных хранятся у писца под печатью" if mode == "sealed" else "Старшины слышали вывод сверки"
+		_expect(summary.contains(audience_note), "В эпилоге остаётся выбранный порядок оглашения ночной сверки")
+	var closed := WorldState.from_data(state.to_data())
+	closed.story_timeline.choose(closed, "night_of_second_seal", "capital")
+	closed.advance_period()
+	closed.story_timeline.choose(closed, "new_rule", "purge")
+	_expect(NIGHT_ORDERS.choose(closed, "open").is_empty() and not NIGHT_ORDERS.choose(closed, "sealed").is_empty(),
+		"Закрытая проверка не оглашает имена, но оставляет способ сверить найденную бумагу")
 
 func _test_vardan_compensation_reaches_hearing_and_epilogue() -> void:
 	var state := WorldState.new()
@@ -1792,7 +1916,9 @@ func _test_campaign_conversation_payoffs() -> void:
 	without_witnesses.facts.erase("miron_public_witnesses")
 	(without_witnesses.characters["miron"] as CharacterState).respect = 0
 	without_witnesses.story_timeline.choose(without_witnesses, "night_of_second_seal", "expose")
-	_expect(without_witnesses.story_timeline.outcome("night_of_second_seal").contains("копию реестра"), "Улика Марека должна влиять на огласку и без поддержки Мирона")
+	_expect(without_witnesses.story_timeline.outcome("night_of_second_seal").contains("как однажды подменили грамоту")
+		and not NIGHT_ORDERS.confirmed(without_witnesses),
+		"Прежняя подмена должна помочь уговорить караул остаться у складов до новой сверки")
 	(state.characters["miron"] as CharacterState).respect = 0
 	_expect(state.story_timeline.choose(state, "night_of_second_seal", "expose"), "У игрока должна оставаться возможность обнародовать улики")
 	_expect(state.story_timeline.outcome("night_of_second_seal").contains("двух цеховых старшин"), "Свидетели должны изменить исход даже при низком уважении Мирона")
@@ -1935,6 +2061,22 @@ func _test_north_shelter_follows_the_gate_check() -> void:
 	_expect(saved.story_timeline.reports == yard.story_timeline.reports, "Загрузка эпилога не должна повторять расселение")
 	state.advance_period()
 	_expect(state.facts.get("north_shelter_result") == "unassigned", "Временный ночлег должен остаться без продолжения при пропуске")
+
+func _test_late_night_preserves_gate_relief_and_shelter() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 18:
+		state.advance_period()
+	_expect("north_gate_relief" not in state.story_timeline.available_events(18)
+		and state.story_timeline.choose(state, "night_of_second_seal", "capital"),
+		"Очередь у ворот не должна появляться раньше Ночи, которую ещё можно разыграть в последнем периоде")
+	_expect(state.story_timeline.choose(state, "north_gate_relief", "families")
+		and state.story_timeline.choose(state, "north_shelter", "parish_hosts"),
+		"Последняя Ночь должна оставить оба решения доступными до эпилога")
+	state = WorldState.from_data(state.to_data())
+	state.advance_period()
+	_expect(state.campaign_outcome.generated and state.facts.get("north_gate_relief") == "families"
+		and state.facts.get("north_shelter_result") == "parish_homes",
+		"При поздней Ночи эпилог учитывает как порядок у ворот, так и согласованный ночлег")
 
 func _test_personal_choices_follow_location_and_health() -> void:
 	var state := WorldState.new()
