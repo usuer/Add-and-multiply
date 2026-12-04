@@ -9,6 +9,7 @@ const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
+var manual_save_path := "user://test_ui_manual_%d.json" % OS.get_process_id()
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -18,6 +19,7 @@ func _run() -> void:
 	var scene := load("res://app/app_root.tscn") as PackedScene
 	var app := scene.instantiate()
 	app.set("autosave_path", autosave_path)
+	app.set("save_path", manual_save_path)
 	root.add_child(app)
 	await process_frame
 	await process_frame
@@ -25,6 +27,7 @@ func _run() -> void:
 	if app.get("pause_overlay").visible:
 		failures.append("Escape не должен открывать меню позади вступления")
 	await _check_playable_prologue(app)
+	app.call("_close_secretary")
 	await process_frame
 	await _check_opening_map_interface(app)
 	_check_header(app, "при запуске")
@@ -108,7 +111,7 @@ func _run() -> void:
 		failures.append("Кнопка «К первым решениям» должна открывать канцелярию без смены даты")
 	await _check_opening_sequence(app)
 	app.call("_close_secretary")
-	await _check_formal_burial(app, state)
+	state = await _check_formal_burial(app, state)
 	await _check_opening_family_guide(app, state)
 	await process_frame
 	if not advance.is_visible_in_tree() or advance.disabled:
@@ -176,10 +179,9 @@ func _run() -> void:
 	app.call("_on_new_campaign")
 	if location.visible or location.get("dialogue_layer").visible or app.get("modal_shade").visible:
 		failures.append("Новая кампания должна закрывать окна и разговоры предыдущей")
-	app.get("intro_overlay").skip()
-	if bool((app.get("state") as WorldState).facts.get("father_warned_of_traitor", false)):
-		failures.append("Пропуск до чтения книги не должен выдавать её сведения")
+	await _check_skipped_prologue_evidence(app)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(autosave_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path))
 	if failures.is_empty():
 		print("PASS UI: current period, city choices, battle input, modal focus and desktop scaling")
 		quit(0)
@@ -187,6 +189,68 @@ func _run() -> void:
 		for failure in failures:
 			push_error(failure)
 		quit(1)
+
+func _check_skipped_prologue_evidence(app: Node) -> void:
+	root.size = Vector2i(1024, 700)
+	await process_frame
+	await process_frame
+	var intro := app.get("intro_overlay") as Control
+	var fresh := app.get("state") as WorldState
+	var state_funds := fresh.state_treasury
+	var family_funds := fresh.family_treasury
+	var grain := int(fresh.resources["grain"])
+	var skip := intro.get("skip_button") as Button
+	_click(skip.get_global_rect().get_center())
+	await process_frame
+	_check_fresh_opening_wizard(app)
+	if bool(fresh.facts.get("father_warned_of_traitor", false)) or fresh.state_treasury != state_funds \
+		or fresh.family_treasury != family_funds or int(fresh.resources["grain"]) != grain:
+		failures.append("Пропуск до чтения книги не должен выдавать её сведения или списывать средства")
+	app.call("_on_new_campaign")
+	app.call("_on_new_campaign")
+	await process_frame
+	var next := intro.get("next_button") as Button
+	_click(next.get_global_rect().get_center())
+	await process_frame
+	var back := intro.get("back_button") as Button
+	_click(back.get_global_rect().get_center())
+	await process_frame
+	if int(intro.get("beat_index")) != 0:
+		failures.append("Назад из записи о зерне должен возвращать к первому кадру, не стирать уже прочитанное")
+	_click(skip.get_global_rect().get_center())
+	await process_frame
+	var after_back := app.get("state") as WorldState
+	_check_fresh_opening_wizard(app)
+	if not bool(after_back.facts.get("father_warned_of_traitor", false)):
+		failures.append("Прочитанная запись отца должна оставаться известной после Назад и пропуска вступления")
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _click_secretary_choice(body, scroll, "Провести похороны в кругу семьи")
+	await _click_secretary_choice(body, scroll, "Отправить восемь мер")
+	await _click_secretary_choice(body, scroll, "Личные средства семьи")
+	if after_back.state_treasury != state_funds or after_back.family_treasury != family_funds \
+		or int(after_back.resources["grain"]) != grain:
+		failures.append("Выбор семейной оплаты в новом деле также не должен списывать расходы до печати")
+	var seal := app.get("resolve_opening_button") as Button
+	_click(seal.get_global_rect().get_center())
+	await process_frame
+	if not intro.visible or intro.get("burial_plan") != "modest":
+		failures.append("После семейной оплаты нужно показать именно выбранные скромные похороны")
+	else:
+		for phase in range(2):
+			_click(next.get_global_rect().get_center())
+			await process_frame
+		if intro.visible or not bool(after_back.facts.get("burial_seen", false)) \
+			or str(app.get("secretary_page")) != "opening_receipt" \
+			or _find_button(body, "Поговорить с Аделой") == null:
+			failures.append("Семейная оплата должна после похорон предлагать прямой разговор с Аделой")
+		if after_back.state_treasury != state_funds or after_back.family_treasury != family_funds - 4 \
+			or int(after_back.resources["grain"]) != grain - 8:
+			failures.append("Скромные похороны из семейных средств должны один раз списывать четыре монеты семьи и восемь мер амбара")
+		await _click_secretary_choice(body, scroll, "К карте Ардена")
+		if app.get("secretary_panel").visible or intro.visible or after_back.calendar.cycle != 1:
+			failures.append("Кнопка квитанции «К карте Ардена» должна выходить на карту без пропуска периода")
+	app.call("_close_secretary")
 
 func _check_opening_map_interface(app: Node) -> void:
 	var guide := app.get("guide_button") as Button
@@ -269,7 +333,7 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 	_click(reopen.get_global_rect().get_center())
 	await process_frame
 	var marta := overlay.get("map_followup_button") as Button
-	if not marta.is_visible_in_tree() or marta.text != "К Марте в амбары":
+	if not marta.is_visible_in_tree() or marta.text != "Обсудить зерно для дальних деревень":
 		failures.append("Сводка должна вести к Марте, если дальние деревни остались без зерна")
 	else:
 		_click(marta.get_global_rect().get_center())
@@ -353,17 +417,39 @@ func _check_playable_prologue(app: Node) -> void:
 	await process_frame
 	var hint := intro.get("hint_label") as Label
 	if not body.text.contains("Теперь вы правите Арденом") or not hint.text.contains("Дела секретаря") \
-		or not hint.text.contains("Завершить период") or not hint.text.contains("треть месяца"):
+		or not hint.text.contains("Завершить период") or not hint.text.contains("треть месяца") or next.text != "К первым решениям":
 		failures.append("Перед картой вступление должно объяснить переход власти, первые действия и длительность хода")
 	_click(next.get_global_rect().get_center())
 	await process_frame
 	if intro.visible:
-		failures.append("Последняя сцена должна выводить в город")
+		failures.append("Последняя сцена должна открывать первые решения без оставшегося вступления")
 		intro.call("skip")
+	_check_fresh_opening_wizard(app)
+	if not bool((app.get("state") as WorldState).facts.get("father_warned_of_traitor", false)):
+		failures.append("После прочитанной записи о зерне её сведения должны сохраняться при переходе к первым решениям")
+
+func _check_fresh_opening_wizard(app: Node) -> void:
+	var state := app.get("state") as WorldState
+	var body := app.get("secretary_case_body") as Control
+	var introduction := app.get("secretary_introduction") as Label
+	if not app.get("secretary_panel").visible or app.get("intro_overlay").visible \
+		or state.opening_decision.status == OpeningDecision.Status.RESOLVED or not state.opening_decision.funeral_plan.is_empty() \
+		or int(app.get("opening_step")) != 0 or not introduction.text.contains("Похороны"):
+		failures.append("После завершения или пропуска вступления должен сразу открываться неподписанный первый шаг о похоронах")
+	if _find_button(body, "Похороны с шествием через Арден") == null \
+		or _find_button(body, "Отправить восемь мер") != null or _find_button(body, "Личные средства семьи") != null:
+		failures.append("Первый шаг должен предлагать только похороны, без преждевременного выбора помощи и оплаты")
+	if not root.get_visible_rect().encloses((app.get("secretary_panel") as Control).get_global_rect()) \
+		or (app.get("secretary_scroll") as ScrollContainer).get_h_scroll_bar().visible:
+		failures.append("Первый шаг должен помещаться в поддерживаемом окне без прокрутки вправо")
 
 func _check_opening_sequence(app: Node) -> void:
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var state := app.get("state") as WorldState
+	var funds_before := state.state_treasury
+	var family_before := state.family_treasury
+	var grain_before := int(state.resources["grain"])
 	if _find_button(body, "Отправить восемь мер") != null or _find_button(body, "Личные средства семьи") != null:
 		failures.append("Сначала надо показывать только похороны")
 	var funeral := _find_button(body, "Похороны с шествием через Арден")
@@ -372,7 +458,6 @@ func _check_opening_sequence(app: Node) -> void:
 	await _click_secretary_choice(body, scroll, "Похороны с шествием через Арден")
 	if _find_button(body, "Личные средства семьи") != null or _find_button(body, "Большое прощание") != null:
 		failures.append("Во втором шаге должны остаться только варианты помощи")
-	var state := app.get("state") as WorldState
 	var before_question := state.to_data()
 	await _click_secretary_choice(body, scroll, "Спросить Гаврилу о зимнем обозе")
 	var reply := body.get_node_or_null("OpeningGrainQuestionReply") as Label
@@ -394,11 +479,29 @@ func _check_opening_sequence(app: Node) -> void:
 	await _click_secretary_choice(body, scroll, "Продолжить с выбранным решением")
 	if _find_button(body, "Личные средства семьи") == null or not app.get("resolve_opening_button").visible:
 		failures.append("Последний шаг должен показать оплату и подпись")
+	var state_payment := _find_button(body, "Государственная казна")
+	var family_payment := _find_button(body, "Личные средства семьи")
+	if state_payment == null or family_payment == null \
+		or not state_payment.text.contains(str(funds_before)) or not family_payment.text.contains(str(family_before)):
+		failures.append("На последнем шаге должны быть явно различимы государственный и семейный источник с их остатками")
+	await _click_secretary_choice(body, scroll, "Личные средства семьи")
+	if state.opening_decision.funding_source != "family":
+		failures.append("Нажатие на семейные деньги должно выбирать именно семейный источник")
+	await _click_secretary_choice(body, scroll, "Государственная казна")
+	if state.opening_decision.funding_source != "state" or state.state_treasury != funds_before \
+		or state.family_treasury != family_before or int(state.resources["grain"]) != grain_before:
+		failures.append("Переходы шагов и выбор источника не должны списывать монеты или зерно до подписи")
 
-func _check_formal_burial(app: Node, state: WorldState) -> void:
+func _check_formal_burial(app: Node, state: WorldState) -> WorldState:
 	var opening_cycle := state.calendar.cycle
 	var map_date := app.get("date_label") as Label
 	var opening_date := map_date.text
+	var funds_before := state.state_treasury
+	var family_before := state.family_treasury
+	var grain_before := int(state.resources["grain"])
+	var required_gold := state.opening_decision.required_gold()
+	var required_grain := state.opening_decision.required_grain()
+	var evidence_before := bool(state.facts.get("father_warned_of_traitor", false))
 	app.call("_open_secretary")
 	await process_frame
 	var seal := app.get("resolve_opening_button") as Button
@@ -408,6 +511,20 @@ func _check_formal_burial(app: Node, state: WorldState) -> void:
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED or not intro.visible or intro.get("burial_plan") != "solemn":
 		failures.append("Только подпись должна открывать приготовления к выбранным княжеским похоронам")
 	else:
+		var pending_save := CampaignSaveService.load_campaign(autosave_path)
+		if not bool(state.facts.get("opening_burial_pending", false)) or pending_save == null \
+			or not bool(pending_save.facts.get("opening_burial_pending", false)) or bool(pending_save.facts.get("burial_seen", false)):
+			failures.append("Подпись должна немедленно сохранять ещё не состоявшиеся похороны как pending")
+		app.call("_on_load")
+		await process_frame
+		state = app.get("state") as WorldState
+		if not intro.visible or not intro.get("showing_preparations") or intro.get("burial_plan") != "solemn" \
+			or not bool(state.facts.get("opening_burial_pending", false)) or bool(state.facts.get("burial_seen", false)):
+			failures.append("Загрузка подписанного дела должна возобновлять приготовления, не завершать и не пропускать похороны")
+		if state.state_treasury != funds_before - required_gold or state.family_treasury != family_before \
+			or int(state.resources["grain"]) != grain_before - required_grain \
+			or bool(state.facts.get("father_warned_of_traitor", false)) != evidence_before:
+			failures.append("Загрузка приготовлений должна сохранять известные сведения и один раз списанные ресурсы")
 		var title := intro.get("title_label") as Label
 		var place := intro.get("location_label") as Label
 		var body := intro.get("body_label") as Label
@@ -429,7 +546,26 @@ func _check_formal_burial(app: Node, state: WorldState) -> void:
 			failures.append("Из похорон нужно вернуться к итогам подписанного дела")
 		if state.calendar.cycle != opening_cycle or map_date.text != opening_date:
 			failures.append("Похороны и возвращение в канцелярию не должны менять период на карте")
+		var receipt_body := app.get("secretary_case_body") as Control
+		var scroll := app.get("secretary_scroll") as ScrollContainer
+		var receipt_title := app.get("secretary_title") as Label
+		var receipt := receipt_body.get_node_or_null("StoryResult") as Label
+		var buried_save := CampaignSaveService.load_campaign(autosave_path)
+		if receipt_title.text != "Распоряжения подписаны" or str(app.get("secretary_page")) != "opening_receipt" \
+			or receipt == null or receipt.text != state.opening_decision.observed_outcome \
+			or _find_button(receipt_body, "К карте Ардена") == null or _find_button(receipt_body, "Поговорить с Ладой") == null:
+			failures.append("После церемонии нужна отдельная квитанция подписанных распоряжений с картой и прямым разговором")
+		if bool(state.facts.get("opening_burial_pending", false)) or buried_save == null \
+			or not bool(buried_save.facts.get("burial_seen", false)) or bool(buried_save.facts.get("opening_burial_pending", false)):
+			failures.append("Завершение церемонии должно сохранять burial_seen и снимать pending")
+		await _click_secretary_choice(receipt_body, scroll, "Поговорить с Ладой")
+		if str(app.get("secretary_page")) != "opening_conversation" or state.opening_followup.status != OpeningFollowup.Status.AVAILABLE:
+			failures.append("Прямая кнопка квитанции должна открывать отдельный разговор, не выбирать ответ за игрока")
+		await _click_secretary_choice(receipt_body, scroll, "Отложить разговор")
+		if app.get("secretary_panel").visible or state.opening_followup.status != OpeningFollowup.Status.AVAILABLE:
+			failures.append("Отложенный семейный разговор должен возвращать на карту и оставаться доступным")
 	app.call("_close_secretary")
+	return state
 
 func _check_opening_family_guide(app: Node, state: WorldState) -> void:
 	var guide := app.get("guide_button") as Button
@@ -445,7 +581,8 @@ func _check_opening_family_guide(app: Node, state: WorldState) -> void:
 	var labels: Array[String] = []
 	_collect_visible_label_text(body, labels)
 	var briefing := "\n".join(labels)
-	if not app.get("secretary_panel").visible or not briefing.contains(state.opening_followup.title + " · Лада") \
+	if not app.get("secretary_panel").visible or str(app.get("secretary_page")) != "opening_conversation" \
+		or not briefing.contains(state.opening_followup.title + " · Лада") \
 		or not briefing.contains("ближайшим деревням") or not briefing.contains("В зимней книге"):
 		failures.append("Подсказка должна сразу открывать первый разговор с Ладой о помощи деревням и пропавшем обозе")
 	if state.opening_followup.status != OpeningFollowup.Status.AVAILABLE or not state.opening_followup.chosen_response.is_empty() \

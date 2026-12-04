@@ -32,13 +32,14 @@ const PERIOD_CASE_CAPTIONS := {
 	"night_of_second_seal": "К ночной тревоге", "new_rule": "К решению о суде"
 }
 const PERIOD_MAP_CAPTIONS := {
-	"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
+	"relief": "Обсудить зерно для дальних деревень", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
 	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
 	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
 var state: WorldState = WorldState.new()
+var save_path: String = CampaignSaveService.SAVE_PATH
 var autosave_path: String = CampaignSaveService.AUTOSAVE_PATH
 var date_label: Label
 var resource_label: Label
@@ -676,10 +677,15 @@ func _meet_in_prologue(person_id: String) -> void:
 func _finish_intro() -> void:
 	state.guide.intro_seen = true
 	state.guide.prologue_seen = true
-	if intro_overlay.beat_index >= 1:
+	if intro_overlay.saw_bridge_account:
 		state.facts["father_warned_of_traitor"] = true
 	intro_overlay.visible = false
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	if state.opening_decision.status != OpeningDecision.Status.RESOLVED:
+		_open_secretary()
+		return
+	if _resume_opening_burial():
+		return
 	_refresh_ui("Перед вами карта Ардена, столицы княжества.")
 	if guide_button.is_visible_in_tree():
 		guide_button.grab_focus()
@@ -851,7 +857,7 @@ func _open_secretary() -> void:
 	selected_story_record.clear()
 	agenda_section = ""
 	var decision := state.opening_decision
-	opening_step = 0 if decision.funeral_plan.is_empty() else (1 if decision.grain_response.is_empty() else 2)
+	opening_step = 0 if not OpeningDecision.FUNERAL_PLANS.has(decision.funeral_plan) else (1 if not OpeningDecision.GRAIN_RESPONSES.has(decision.grain_response) else 2)
 	secretary_page = "epilogue" if state.campaign_outcome.generated else "agenda"
 	dossier_return_page = "agenda"
 	_reveal_panel(secretary_panel)
@@ -903,6 +909,12 @@ func _refresh_secretary_case() -> void:
 			return
 		"winter_search":
 			_add_winter_search()
+			return
+		"opening_receipt":
+			_add_opening_receipt()
+			return
+		"opening_conversation":
+			_add_opening_conversation()
 			return
 	_add_selected_story_result()
 	if state.campaign_outcome.generated:
@@ -974,44 +986,13 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	resolve_opening_button.text = "Скрепить решение печатью"
 	match opening_step:
 		0:
-			_add_secretary_text("Марек ждёт у двери. «Луке нужно знать, кого звать на похороны. Если решите пригласить гостей из областей, я сегодня же отправлю гонцов. Гаврила тоже здесь. Он ждёт ответа о зерне».")
-			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
+			_add_secretary_text("Отец умер этим утром. Теперь Арденом правите вы. Марек, ваш секретарь, ждёт у двери. «Государь, священник Лука просит сказать, кого позвать на службу. Если нужны люди из областей, я отправлю гонцов сегодня».")
+			_add_choice_section(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
 			_add_opening_grain_request()
-			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
+			_add_choice_section(OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
 		2:
-			var funeral: Dictionary = OpeningDecision.FUNERAL_PLANS.get(decision.funeral_plan, {})
-			var aid: Dictionary = OpeningDecision.GRAIN_RESPONSES.get(decision.grain_response, {})
-			var funeral_cost := RESOURCE_PRICE.caption({"gold": funeral.get("cost", 0)})
-			var aid_gold := int(aid.get("gold", 0))
-			_add_secretary_text("Похороны · %s\nОплата приготовления и службы · %s" % [
-				_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan), "—" if funeral_cost.is_empty() else funeral_cost])
-			var aid_cost := "без оплаты монетами" if aid_gold == 0 else RESOURCE_PRICE.caption({"gold": aid_gold})
-			_add_secretary_text("Помощь деревням · %s\nОплата помощи · %s" % [
-				_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response), aid_cost])
-			var total := {"gold": decision.required_gold(), "grain": decision.required_grain()}
-			var grain_source := "\nЗерно выдадут из княжеских амбаров." if decision.required_grain() > 0 else ""
-			_add_secretary_text("Общий расход · %s%s\nВыберите, откуда взять монеты. Печать утвердит оба распоряжения." % [RESOURCE_PRICE.caption(total), grain_source])
-			for source: String in ["state", "family"]:
-				var button := Button.new()
-				var funds := state.state_treasury if source == "state" else state.family_treasury
-				button.text = "Государственная казна" if source == "state" else "Личные средства семьи"
-				var funds_caption := RESOURCE_PRICE.caption({"gold": funds})
-				button.text += " · доступно %s" % ("0 монет" if funds_caption.is_empty() else funds_caption)
-				var missing := RESOURCE_PRICE.shortfall({"gold": decision.required_gold()}, {"gold": funds})
-				if not missing.is_empty():
-					button.text += "\n" + missing
-				button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-				button.custom_minimum_size.y = 44
-				button.disabled = decision.funding_source == source
-				button.pressed.connect(_choose_funding.bind(source))
-				secretary_case_body.add_child(button)
-			var chosen_funds := state.state_treasury if decision.funding_source == "state" else state.family_treasury
-			var reason := RESOURCE_PRICE.shortfall(total, {"gold": chosen_funds, "grain": state.resources.get("grain", 0)})
-			if not state.can_govern():
-				reason = "Князю нужно восстановиться."
-			if not reason.is_empty():
-				resolve_opening_button.text += "\n" + reason
+			_add_opening_payment(decision)
 	if opening_step > 0:
 		_add_secretary_button("← Назад к предыдущему шагу", _set_opening_step.bind(opening_step - 1))
 	if opening_step < 2:
@@ -1021,8 +1002,39 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	resolve_opening_button.visible = opening_step == 2
 	resolve_opening_button.disabled = not decision.can_resolve(state)
 
+func _add_opening_payment(decision: OpeningDecision) -> void:
+	var funeral: Dictionary = OpeningDecision.FUNERAL_PLANS[decision.funeral_plan]
+	var aid: Dictionary = OpeningDecision.GRAIN_RESPONSES[decision.grain_response]
+	var funeral_cost := RESOURCE_PRICE.caption({"gold": funeral["cost"]})
+	var aid_cost := RESOURCE_PRICE.caption({"gold": aid["gold"], "grain": aid["grain"]})
+	_add_secretary_text("%s · %s\n%s · %s" % [funeral["title"], funeral_cost, aid["title"], "без расходов" if aid_cost.is_empty() else aid_cost])
+	var total := {"gold": decision.required_gold(), "grain": decision.required_grain()}
+	_add_secretary_text("Всего · %s" % RESOURCE_PRICE.caption(total), Color("d9bd72"))
+	var grain_source := " Зерно выдадут из княжеского амбара." if decision.required_grain() > 0 else ""
+	_add_secretary_text("Выберите, откуда взять монеты на оба распоряжения. Расход спишется после подписи." + grain_source)
+	for source: String in ["state", "family"]:
+		var funds := state.state_treasury if source == "state" else state.family_treasury
+		var title := "Государственная казна" if source == "state" else "Личные средства семьи"
+		var balance := RESOURCE_PRICE.caption({"gold": funds}) if funds > 0 else "0 монет"
+		var missing := RESOURCE_PRICE.shortfall({"gold": decision.required_gold()}, {"gold": funds})
+		var caption := "%s · %s" % [title, balance]
+		if decision.funding_source == source:
+			caption += " · выбрано"
+		if not missing.is_empty():
+			caption += "\n" + missing
+		var button := _add_secretary_button(caption, _choose_funding.bind(source))
+		button.toggle_mode = true
+		button.set_pressed_no_signal(decision.funding_source == source)
+		button.disabled = not missing.is_empty()
+	var chosen_funds := state.state_treasury if decision.funding_source == "state" else state.family_treasury
+	var reason := RESOURCE_PRICE.shortfall(total, {"gold": chosen_funds, "grain": state.resources.get("grain", 0)})
+	if not state.can_govern():
+		reason = "Князю нужно восстановиться."
+	if not reason.is_empty():
+		_add_secretary_text(reason, Color("e8b190"))
+
 func _add_opening_grain_request() -> void:
-	_add_secretary_text("Лада привела Гаврилу, старосту из Долинной области. «У нас зимний обоз так и не появился. В ближних деревнях ещё делятся мукой, а дальние уже просят прислать мешки. Мне завтра ехать домой. Что сказать людям про новую выдачу?»")
+	_add_secretary_text("Ваша сестра Лада привела Гаврилу, старосту из Долинной области. «Зимой нам обещали зерно, а телеги так и не пришли. В ближних деревнях ещё делятся мукой. В дальних уже нечего молоть. Мне завтра домой. Вы пришлёте зерно сейчас?»")
 	const ASK := "Спросить Гаврилу о зимнем обозе"
 	var question := Button.new()
 	question.text = ASK
@@ -1031,11 +1043,11 @@ func _add_opening_grain_request() -> void:
 	question.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	question.custom_minimum_size.y = 44
 	secretary_case_body.add_child(question)
-	var answer := "«В книге у двора стоит, что телеги прошли по мосту. Я ждал их с двумя людьми до темноты. Так никого и не увидели»."
+	var answer := "«В книге у двора записано, что телеги проехали по мосту во вторник. Я ждал их с двумя соседями до темноты. Ни одной не видели. Плотники ещё накануне сняли доски с проезда. Телегу по такому мосту не проведёшь»."
 	if state.facts.get("father_warned_of_traitor", false):
-		answer += " Лада просит оставить письмо плотников у Марека. По нему он сможет проверить дату в книге."
+		answer += " Лада просит оставить у Марека письмо плотников, которое вам показал отец."
 	else:
-		answer += " Марек просит Гаврилу назвать тех, кто ждал телеги вместе с ним."
+		answer += " Марек просит Гаврилу назвать соседей и принести письмо плотников."
 	var reply := _add_secretary_text(answer, Color("d9bd72"))
 	reply.name = "OpeningGrainQuestionReply"
 	reply.hide()
@@ -1102,8 +1114,31 @@ func _add_opening_followup() -> void:
 		response.pressed.connect(_choose_opening_followup.bind(response_id))
 		secretary_case_body.add_child(response)
 
+func _open_opening_conversation() -> void:
+	if not secretary_panel.visible:
+		_open_secretary()
+	_set_secretary_page("opening_conversation")
+
+func _add_opening_conversation() -> void:
+	var followup := state.opening_followup
+	var actor := state.characters[followup.actor_id] as CharacterState
+	secretary_title.text = actor.display_name
+	secretary_introduction.text = "Ваша жена" if followup.actor_id == "spouse" else "Ваша сестра"
+	resolve_opening_button.hide()
+	match followup.status:
+		OpeningFollowup.Status.AVAILABLE:
+			_add_opening_followup()
+			_add_secretary_button("Отложить разговор", _close_secretary)
+		OpeningFollowup.Status.RESOLVED:
+			_add_secretary_text(followup.closing_text).name = "StoryResult"
+			_add_secretary_button("К карте Ардена", _leave_first_decisions)
+
 func _choose_opening_followup(response_id: String) -> void:
 	if state.opening_followup.choose(state, response_id):
+		if secretary_page == "opening_conversation":
+			_autosave_with_notice("Разговор завершён.")
+			_set_secretary_page("opening_conversation")
+			return
 		_show_story_record({"title": state.opening_followup.title, "outcome": state.opening_followup.closing_text})
 		_refresh_ui("Разговор завершён.")
 
@@ -1759,7 +1794,7 @@ func _advance_autumn_week() -> void:
 	if not AUTUMN_COUNCIL.advance_week(state):
 		return
 	_play_ui_sound("period")
-	_save_autumn_progress("Совет вернулся к назначенным делам.")
+	_autosave_with_notice("Совет вернулся к назначенным делам.")
 	_set_secretary_page("autumn_council")
 
 func _open_autumn_case(case_id: String) -> void:
@@ -1798,10 +1833,10 @@ func _choose_autumn_option(choice_id: String) -> void:
 	if AUTUMN_COUNCIL.choose(state, autumn_case_id, choice_id).is_empty():
 		return
 	_play_ui_sound("decision")
-	_save_autumn_progress("Осеннее распоряжение записано.")
+	_autosave_with_notice("Осеннее распоряжение записано.")
 	_set_secretary_page("autumn_case")
 
-func _save_autumn_progress(notice: String) -> void:
+func _autosave_with_notice(notice: String) -> void:
 	var error := CampaignSaveService.save_campaign(state, autosave_path)
 	if error != OK:
 		notice += " Автосохранение не записалось (%s)." % error_string(error)
@@ -1871,11 +1906,7 @@ func _add_closing_case() -> void:
 		"family_letter": _add_family_letter()
 		"opening_followup": _add_opening_followup()
 
-func _add_choice_section(title: String, choices: Dictionary, selected_id: String, callback: Callable) -> void:
-	var heading := Label.new()
-	heading.text = title
-	heading.add_theme_font_size_override("font_size", 18)
-	secretary_case_body.add_child(heading)
+func _add_choice_section(choices: Dictionary, selected_id: String, callback: Callable) -> void:
 	var row := VBoxContainer.new()
 	row.add_theme_constant_override("separation", 7)
 	secretary_case_body.add_child(row)
@@ -1883,7 +1914,10 @@ func _add_choice_section(title: String, choices: Dictionary, selected_id: String
 		var button := Button.new()
 		var option: Dictionary = choices[choice_id]
 		var cost := RESOURCE_PRICE.caption({"gold": option.get("gold", option.get("cost", 0)), "grain": option.get("grain", 0)})
-		button.text = "%s · %s\n%s" % [option["title"], "Без расходов" if cost.is_empty() else cost, option["description"]]
+		var caption := "%s · %s" % [option["title"], "Без расходов" if cost.is_empty() else cost]
+		if selected_id == choice_id:
+			caption += " · выбрано"
+		button.text = "%s\n%s" % [caption, option["description"]]
 		button.custom_minimum_size = Vector2(0, 62)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1891,11 +1925,6 @@ func _add_choice_section(title: String, choices: Dictionary, selected_id: String
 		button.disabled = selected_id == choice_id
 		button.pressed.connect(callback.bind(choice_id))
 		row.add_child(button)
-
-func _chosen_title(choices: Dictionary, selected_id: String) -> String:
-	if selected_id.is_empty() or not choices.has(selected_id):
-		return "Решение пока не выбрано"
-	return str(choices[selected_id]["title"])
 
 func _choose_funeral(plan_id: String) -> void:
 	if state.opening_decision.choose_funeral(plan_id):
@@ -1908,20 +1937,63 @@ func _choose_grain(response_id: String) -> void:
 func _choose_funding(source: String) -> void:
 	state.opening_decision.choose_funding(source)
 	_refresh_secretary_case()
+	if not resolve_opening_button.disabled:
+		resolve_opening_button.grab_focus()
+	else:
+		secretary_close_button.grab_focus()
 
 func _resolve_opening_decision() -> void:
 	if not state.opening_decision.resolve(state):
 		_refresh_ui("Не хватает выбранного источника средств или зерна")
 		_refresh_secretary_case()
 		return
-	_refresh_ui("Печать поставлена. Секретарь передал распоряжения исполнителям.")
-	_show_story_record({"title": "Решения скреплены печатью", "outcome": _opening_result_text()})
-	intro_overlay.show_burial(state.opening_decision.funeral_plan)
+	state.facts["opening_burial_pending"] = true
+	_play_ui_sound("decision")
+	_autosave_with_notice("Распоряжения подписаны.")
+	_resume_opening_burial()
+
+func _resume_opening_burial() -> bool:
+	var decision := state.opening_decision
+	if not state.facts.get("opening_burial_pending", false) or decision.status != OpeningDecision.Status.RESOLVED \
+			or not OpeningDecision.FUNERAL_PLANS.has(decision.funeral_plan):
+		return false
+	if not secretary_panel.visible:
+		_open_secretary()
+	_set_secretary_page("opening_receipt")
+	intro_overlay.show_burial(decision.funeral_plan)
+	return true
 
 func _finish_burial() -> void:
+	state.facts.erase("opening_burial_pending")
 	state.facts["burial_seen"] = true
-	if secretary_panel.visible:
-		secretary_close_button.grab_focus()
+	_autosave_with_notice("Похороны завершились.")
+	_set_secretary_page("opening_receipt")
+
+func _add_opening_receipt() -> void:
+	secretary_title.text = "Распоряжения подписаны"
+	secretary_introduction.text = "Похороны завершились. Марек оставил запись о ваших распоряжениях."
+	resolve_opening_button.hide()
+	_add_secretary_text(state.opening_decision.observed_outcome).name = "StoryResult"
+	if state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
+		var caption := "Поговорить с Аделой" if state.opening_followup.actor_id == "spouse" else "Поговорить с Ладой"
+		_add_secretary_button(caption, _open_opening_conversation)
+	_add_secretary_button("К карте Ардена", _leave_first_decisions)
+	var reactions := state.opening_decision.observed_reactions(state)
+	if not reactions.is_empty():
+		var toggle := Button.new()
+		toggle.text = "Как приняли распоряжения"
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		toggle.custom_minimum_size.y = 44
+		toggle.toggle_mode = true
+		secretary_case_body.add_child(toggle)
+		var details := _add_secretary_text("\n\n".join(reactions))
+		details.hide()
+		toggle.toggled.connect(func(expanded: bool): details.visible = expanded)
+
+func _leave_first_decisions() -> void:
+	_close_secretary()
+	if guide_button.is_visible_in_tree():
+		guide_button.grab_focus()
 
 func _opening_result_text() -> String:
 	var lines: Array[String] = [state.opening_decision.observed_outcome]
@@ -3001,7 +3073,6 @@ func _on_advance_period(finish_confirmed: bool = false) -> void:
 		return
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED and state.can_govern():
 		_open_secretary()
-		secretary_introduction.text = "Перед первым переходом скрепите печатью решения о похоронах и помощи области."
 		return
 	if not finish_confirmed and not CHAPTER_REVIEW.entries(state).is_empty():
 		_open_secretary()
@@ -3126,11 +3197,11 @@ func _close_period_report() -> void:
 	period_report_button.grab_focus()
 
 func _on_save() -> void:
-	var error := CampaignSaveService.save_campaign(state)
+	var error := CampaignSaveService.save_campaign(state, save_path)
 	_refresh_ui("Сохранение создано" if error == OK else "Не удалось сохранить: %s" % error_string(error))
 
 func _on_load() -> void:
-	var loaded := CampaignSaveService.load_latest(CampaignSaveService.SAVE_PATH, autosave_path)
+	var loaded := CampaignSaveService.load_latest(save_path, autosave_path)
 	if loaded == null:
 		_refresh_ui("Сохранение ещё не создано")
 		return
@@ -3140,6 +3211,8 @@ func _on_load() -> void:
 	intro_overlay.visible = not state.guide.prologue_seen or not state.guide.intro_seen
 	if intro_overlay.visible:
 		_show_intro()
+	elif _resume_opening_burial():
+		return
 	elif not state.period_report.is_empty() and not state.period_report.get("dismissed", false):
 		_open_period_report()
 
@@ -3155,6 +3228,7 @@ func _on_new_campaign() -> void:
 	_refresh_ui("Начата новая кампания. Предыдущее ручное сохранение не удалено.")
 
 func _reset_city_view() -> void:
+	intro_overlay.dismiss()
 	if authority_confirmation != null:
 		authority_confirmation.hide()
 	_close_campaign_help()
@@ -3323,7 +3397,10 @@ func _follow_campaign_guide() -> void:
 		return
 	match state.guide.next_step(state).get("action"):
 		"secretary":
-			_open_secretary()
+			if state.calendar.cycle == 1 and state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
+				_open_opening_conversation()
+			else:
+				_open_secretary()
 		"advance":
 			_on_advance_period()
 		"roof":

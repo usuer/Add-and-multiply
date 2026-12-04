@@ -104,7 +104,7 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			var new_case := "Новое дело у секретаря — «%s»." % definition["title"]
 			notes.append(new_case)
 			if event_id == "granary_roof":
-				priorities.append("В старом амбаре протекает крыша. Нужно решить, что спасать первым: зерно или зимние накладные.")
+				priorities.append("В старом амбаре вода добралась до мешков. Там же хранятся накладные зимнего обоза.")
 			else:
 				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)

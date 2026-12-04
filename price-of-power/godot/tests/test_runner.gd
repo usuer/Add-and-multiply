@@ -815,7 +815,9 @@ func _test_opening_context_branches_into_second_seal_story() -> void:
 	_expect("investigate" in relieved.opening_followup.response_ids, "После помощи разговор должен вести к расследованию недостачи")
 	relieved.advance_period()
 	var roof := relieved.story_timeline.contextual_definition(relieved, "granary_roof")
-	_expect(str(roof["summary"]).contains("уже довезли"), "Протечка должна угрожать оставшемуся запасу после доставки обоза")
+	var roof_text := str(roof["summary"])
+	_expect(roof_text.contains("Ближние деревни уже получили восемь мер") and roof_text.contains("остались мешки для других выдач"),
+		"Протечка должна угрожать оставшемуся запасу после доставки обоза")
 	relieved.advance_period()
 	_expect("dead_prince_order" in relieved.story_timeline.available_events(relieved.calendar.cycle), "На третьем цикле должен появляться приказ с печатью умершего князя")
 	_expect(relieved.story_timeline.choose(relieved, "dead_prince_order", "quiet"), "Должно быть можно начать тихое расследование второй печати")
@@ -2629,7 +2631,8 @@ func _test_period_report_tracks_actual_changes() -> void:
 		opening.opening_decision.resolve(opening)
 		opening.advance_period()
 		var first_report := str(opening.period_report["highlights"])
-		_expect(first_report.contains(opening_delivery[choice_id]) and first_report.contains("протекает крыша"),
+		_expect(first_report.contains(opening_delivery[choice_id]) and first_report.contains("вода добралась до мешков")
+			and first_report.contains("накладные зимнего обоза"),
 			"Первая сводка должна показать фактический итог помощи и новое дело о протечке для варианта %s" % choice_id)
 		_expect(first_report.contains("Новую доставку в дальние деревни") == (choice_id in ["partial", "defer"]),
 			"Путь к Марте нужен только если дальние деревни ещё ждут решения")
