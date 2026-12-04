@@ -940,18 +940,24 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	resolve_opening_button.text = "Скрепить решение печатью"
 	match opening_step:
 		0:
-			_add_secretary_text("Марек, ваш секретарь, ждёт у двери. «Горожане уже у храма. Решите, будет ли прощание только для семьи, для горожан или ещё и для гостей из областей. Потом я займусь зерном для деревень».")
+			_add_secretary_text("Марек ждёт у двери. «Луке нужно знать, кого звать на похороны. Если решите пригласить гостей из областей, я сегодня же отправлю гонцов. Гаврила тоже здесь. Он ждёт ответа о зерне».")
 			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
-			var clue := "Отец сказал, что не подписывал запись о доставке. Марек ещё будет разбираться, куда увезли те мешки." if state.facts.get("father_warned_of_traitor", false) else "По книге зерно привезли ещё зимой, а старосты говорят, что телеги так и не приехали. Марек выяснит, куда они делись."
-			_add_secretary_text("Ваша сестра Лада привела Гаврилу, старосту из Долинной области. «В двух его деревнях хлеба на две недели. Они ждут зерно с зимы. %s А Гавриле завтра ехать домой. Какую помощь ему обещать сейчас?»" % clue)
+			_add_opening_grain_request()
 			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
 		2:
-			_add_secretary_text("Похороны · %s" % _chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
-			_add_secretary_text("Помощь деревням · %s" % _chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
+			var funeral: Dictionary = OpeningDecision.FUNERAL_PLANS.get(decision.funeral_plan, {})
+			var aid: Dictionary = OpeningDecision.GRAIN_RESPONSES.get(decision.grain_response, {})
+			var funeral_cost := RESOURCE_PRICE.caption({"gold": funeral.get("cost", 0)})
+			var aid_gold := int(aid.get("gold", 0))
+			_add_secretary_text("Похороны · %s\nОплата приготовления и службы · %s" % [
+				_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan), "—" if funeral_cost.is_empty() else funeral_cost])
+			var aid_cost := "без оплаты монетами" if aid_gold == 0 else RESOURCE_PRICE.caption({"gold": aid_gold})
+			_add_secretary_text("Помощь деревням · %s\nОплата помощи · %s" % [
+				_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response), aid_cost])
 			var total := {"gold": decision.required_gold(), "grain": decision.required_grain()}
 			var grain_source := "\nЗерно выдадут из княжеских амбаров." if decision.required_grain() > 0 else ""
-			_add_secretary_text("Общий расход · %s%s\nВыберите, из какой казны оплатить похороны и выбранную помощь." % [RESOURCE_PRICE.caption(total), grain_source])
+			_add_secretary_text("Общий расход · %s%s\nВыберите, откуда взять монеты. Печать утвердит оба распоряжения." % [RESOURCE_PRICE.caption(total), grain_source])
 			for source: String in ["state", "family"]:
 				var button := Button.new()
 				var funds := state.state_treasury if source == "state" else state.family_treasury
@@ -980,6 +986,29 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 			_add_secretary_button("Продолжить с выбранным решением →", _set_opening_step.bind(opening_step + 1))
 	resolve_opening_button.visible = opening_step == 2
 	resolve_opening_button.disabled = not decision.can_resolve(state)
+
+func _add_opening_grain_request() -> void:
+	_add_secretary_text("Лада привела Гаврилу, старосту из Долинной области. «У нас зимний обоз так и не появился. В ближних деревнях ещё делятся мукой, а дальние уже просят прислать мешки. Мне завтра ехать домой. Что сказать людям про новую выдачу?»")
+	const ASK := "Спросить Гаврилу о зимнем обозе"
+	var question := Button.new()
+	question.text = ASK
+	question.toggle_mode = true
+	question.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	question.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	question.custom_minimum_size.y = 44
+	secretary_case_body.add_child(question)
+	var answer := "«В книге у двора стоит, что телеги прошли по мосту. Я ждал их с двумя людьми до темноты. Так никого и не увидели»."
+	if state.facts.get("father_warned_of_traitor", false):
+		answer += " Лада просит оставить письмо плотников у Марека. По нему он сможет проверить дату в книге."
+	else:
+		answer += " Марек просит Гаврилу назвать тех, кто ждал телеги вместе с ним."
+	var reply := _add_secretary_text(answer, Color("d9bd72"))
+	reply.name = "OpeningGrainQuestionReply"
+	reply.hide()
+	question.toggled.connect(func(expanded: bool):
+		reply.visible = expanded
+		question.text = "Свернуть ответ Гаврилы" if expanded else ASK
+	)
 
 func _set_opening_step(step: int) -> void:
 	opening_step = step
@@ -1035,6 +1064,7 @@ func _add_opening_followup() -> void:
 		var response := Button.new()
 		response.text = followup.response_title(response_id)
 		response.custom_minimum_size = Vector2(0, 42)
+		response.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		response.pressed.connect(_choose_opening_followup.bind(response_id))
 		secretary_case_body.add_child(response)
 

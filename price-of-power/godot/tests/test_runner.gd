@@ -66,6 +66,7 @@ func _initialize() -> void:
 	_test_questions_do_not_replace_decisions()
 	_test_forge_request_changes_the_grain_route()
 	_test_opening_evidence_creates_a_distinct_branch()
+	_test_first_winter_audit_uses_the_recovered_receipt()
 	_test_winter_convoy_methods_preserve_distinct_evidence()
 	_test_winter_convoy_respects_the_canonical_deadline()
 	_test_witness_household_requires_a_real_account()
@@ -94,7 +95,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 78 checks")
+		print("PASS Godot foundation: 79 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -783,6 +784,35 @@ func _test_opening_evidence_creates_a_distinct_branch() -> void:
 		state.advance_period()
 	_expect(state.story_timeline.choose(state, "savva_at_chapel", "safe_passage"), "После показаний должно быть можно встретиться с Саввой")
 	_expect(state.facts.get("second_seal_order_proof") == true, "Независимые свидетельства должны давать альтернативный путь к доказательству")
+
+func _test_first_winter_audit_uses_the_recovered_receipt() -> void:
+	var opening := WorldState.new()
+	opening.opening_decision.choose_funeral("modest")
+	opening.opening_decision.choose_grain("partial")
+	opening.opening_decision.resolve(opening)
+	var early := WorldState.from_data(opening.to_data())
+	_expect(early.opening_followup.choose(early, "delegate") and not early.facts.get("independent_grain_audit_conducted", false),
+		"Обещание Ладе до находки бумаги не считается выполненной сверкой")
+	early = WorldState.from_data(early.to_data())
+	early.advance_period()
+	var roof := early.story_timeline.contextual_definition(early, "granary_roof")
+	_expect(str(roof["choices"]["inspect"]).contains("судебному писцу"), "В амбаре должен появиться способ исполнить обещание Ладе")
+	var repair := WorldState.from_data(early.to_data())
+	_expect(repair.story_timeline.choose(repair, "granary_roof", "repair") and not repair.facts.has("independent_grain_audit_conducted"),
+		"Починка крыши сама по себе не подтверждает зимнюю выдачу")
+	_expect(early.story_timeline.choose(early, "granary_roof", "inspect"), "Князь может поручить писцу сверить спасённые накладные")
+	var late := WorldState.from_data(opening.to_data())
+	late.advance_period()
+	late.story_timeline.choose(late, "granary_roof", "inspect")
+	_expect(late.opening_followup.choose(late, "delegate"), "Уже найденную бумагу тоже можно передать судебному писцу")
+	for branch: WorldState in [early, late]:
+		_expect(branch.facts.get("independent_grain_audit_conducted", false) and not branch.facts.get("second_seal_order_proof", false),
+			"Сверка исполняет обещание и не доказывает авторство ночных приказов")
+		_expect(str(SEAL_CASE_FILE.entries(branch)).contains("Старосты получили копию сверки"), "В материалах дела должно быть видно, кто сверил записи и получил копию")
+		var group := branch.factions["rural"] as FactionState
+		var disposition := group.disposition
+		_expect(branch.opening_followup.register_winter_grain_check(branch).is_empty() and group.disposition == disposition,
+			"Повторное открытие дела не должно повторно засчитывать сверку")
 
 func _test_winter_convoy_methods_preserve_distinct_evidence() -> void:
 	var state := WorldState.new()

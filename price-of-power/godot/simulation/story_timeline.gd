@@ -12,7 +12,7 @@ const NORTH_GATE_FLOUR := 4
 const DEFINITIONS: Dictionary = {
 	"granary_roof": {
 		"cycle": 2, "title": "Вода в старом амбаре", "location": "Княжеский амбар",
-		"summary": "Смотрительница Марта заметила воду на мешках: крыша амбара потекла. В кладовке рядом лежат накладные на старые поставки зерна в деревни. Нужно решить, что спасать сперва: мешки или бумаги. Плотники могут сразу взяться за крышу, если оплатить срочную работу.",
+		"summary": "Смотрительница Марта заметила воду на мешках: крыша амбара потекла. В соседней кладовке лежат накладные на зимние поставки. По ним можно выяснить, кто принял обоз, которого деревни так и не дождались. Нужно решить, что спасать сперва: мешки или бумаги. Плотники могут сразу взяться за крышу, если оплатить срочную работу.",
 		"choices": {"repair": "Заплатить плотникам за срочный ремонт", "inspect": "Вынести старые накладные и проверить, куда везли зерно", "relocate": "Перевезти мешки на сухие частные склады"}
 	},
 	"dead_prince_order": {
@@ -337,11 +337,16 @@ func _update_opening_dispatch(state: WorldState) -> void:
 		return
 	state.facts["opening_grain_dispatch"] = "delivered"
 	if dispatch == "contracted":
-		_add_report(state.calendar.cycle, "Сарнский обоз прибыл", "Купцы привезли оплаченное зерно. Старосты расписались за мешки. Купленные запасы не выводили из княжеских амбаров.")
+		_add_report(state.calendar.cycle, "Сарнский обоз прибыл", "Купцы привезли оплаченное зерно, и старосты расписались за эту партию. Запас в княжеском амбаре сохранился.")
 	elif state.opening_decision.grain_response == "partial":
-		_add_report(state.calendar.cycle, "Первую помощь получили ближние деревни", "Восьми мер хватило на первую выдачу у южной дороги. Несколько дальних деревень всё ещё ждут. Лада просит не закрывать дело одной распиской.")
+		_add_report(state.calendar.cycle, "Первую помощь получили ближние деревни", "Старосты расписались за восемь мер у южной дороги. Дальние деревни в эту выдачу не входили и всё ещё ждут отдельную партию.")
 	else:
-		_add_report(state.calendar.cycle, "Большой обоз дошёл до Долинной области", "Старосты приняли зерно, которое вы отправили под охраной. В старой книге всё ещё числится другой обоз. По записи он прошёл мост во вторник, хотя, по словам отца, доски сняли накануне.")
+		var report := "Старосты ближних и дальних деревень расписались за зерно, которое вы отправили под охраной."
+		if state.facts.get("father_warned_of_traitor", false):
+			report += " Марек открыл запись о пропавшем зимнем обозе. В книге сказано, что тот прошёл по мосту во вторник. Отец говорил вам, что настил сняли ещё в понедельник."
+		else:
+			report += " За зимний обоз, который по книге тоже дошёл до деревень, такой расписки у Марека нет. Старосты говорят, что той поставки не было."
+		_add_report(state.calendar.cycle, "Большой обоз дошёл до Долинной области", report)
 
 func _resolve_vardan_exchange(state: WorldState) -> void:
 	var offer: Dictionary = resolved.get("vardan_offer", {})
@@ -781,19 +786,26 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		event["summary"] += " Если всё зерно уйдёт хозяину склада, вернуться к просьбе старост получится уже после конца лета."
 	if event_id == "granary_roof":
 		if state.facts.get("father_warned_of_traitor", false):
-			event["summary"] += "\n\nОтец просил выяснить, куда делся зимний обоз. Его накладная может быть в этой кладовке."
+			event["summary"] += " Отец просил вас выяснить, куда делся тот обоз."
 		var grain_response := str(state.facts.get("grain_response", ""))
 		var dispatch := str(state.facts.get("opening_grain_dispatch", ""))
 		if dispatch == "delivered" and grain_response == "partial":
-			event["summary"] += " Восемь мер уже довезли до ближних деревень. Для дальних зерно ещё в амбаре."
+			event["summary"] += "\n\nВосемь мер уже довезли до ближних деревень. Дальним нужна отдельная партия. Для неё ещё можно взять зерно из общего запаса."
 		elif dispatch == "delivered" and grain_response == "full":
-			event["summary"] += " Старосты уже приняли большой обоз. Под водой остался запас для города."
+			event["summary"] += "\n\nСтаросты уже приняли большой обоз. Теперь вода угрожает мешкам, которые остались в амбаре."
 		elif dispatch == "in_transit":
-			event["summary"] += " Первый обоз уже уехал. В амбаре остаётся зерно на следующие выдачи."
-		elif grain_response == "purchase":
-			event["summary"] += " Купцы везут помощь из Сарна. В амбаре осталось зерно, которое вы решили сберечь."
+			event["summary"] += "\n\nНовый обоз уже уехал. В амбаре остался запас на другие выдачи."
+		elif dispatch == "delivered" and grain_response == "purchase":
+			event["summary"] += "\n\nОбоз из Сарна уже дошёл. Старосты расписались за купленное зерно. Под протечкой теперь запас, который вы сохранили в княжеском амбаре."
+		elif dispatch == "contracted":
+			event["summary"] += "\n\nКупцы везут помощь из Сарна. Протечка угрожает запасу, который вы сохранили в княжеском амбаре."
 		elif grain_response == "defer":
-			event["summary"] += " Зерно для деревень здесь. Выдачу отложили до сверки книг, а крыша уже течёт."
+			event["summary"] += "\n\nВы отложили выдачу до сверки книг. Вода угрожает общему запасу, из которого ещё можно помочь деревням."
+		if state.facts.get("independent_grain_audit_promised", false):
+			event["summary"] += "\n\nЛада привела писца из суда, как вы и просили. Зимой он не вёл выдачу зерна. Если спасёте накладные, он сверит их при Ладе."
+			event["choices"]["inspect"] = "Вынести накладные и поручить сверку судебному писцу"
+		elif state.facts.get("grain_investigation_promised", false):
+			event["summary"] += "\n\nЛада ждёт, что вы передадите ей для старост сведения о зимнем обозе. Старые накладные ещё можно вынести из кладовки."
 		if state.facts.get("granary_inspection") == "double_check":
 			event["summary"] += " У Марты записан вес последнего обоза. В старых накладных указывали только число мешков."
 		if not COURT_AUTHORITY.is_present(state, "granary_keeper"):
@@ -1228,8 +1240,12 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 		"granary_roof:inspect":
 			state.facts["granary_roof"] = "inspecting"
 			state.facts["bridge_receipt_found"] = true
-			var source := "Отец у постели говорил, что доски с моста увезли ещё в понедельник." if state.facts.get("father_warned_of_traitor", false) else "В письме плотников Марек нашёл дату снятия настила: понедельник."
-			return "Марта подняла накладную с пола и отнесла Мареку. По ней обоз во вторник приняли у Восточных ворот. В книге тем же числом записан переход по мосту в Долинную область. %s Под накладной расписался возчик Самуил. Его можно разыскать в городе. Над полками всё ещё капает." % source
+			var source := "Перед смертью отец сказал, что настил моста сняли ещё в понедельник." if state.facts.get("father_warned_of_traitor", false) else "Из письма плотников Марек узнал, что настил сняли ещё в понедельник."
+			var result := "Накладную вынесли из мокрой кладовки. По ней обоз во вторник приняли у Восточных ворот. В книге тем же числом записан переход по мосту в Долинную область. %s Под накладной расписался возчик Самуил. Его можно разыскать в городе. Над полками всё ещё капает." % source
+			var comparison := state.opening_followup.register_winter_grain_check(state)
+			if not comparison.is_empty():
+				result += "\n\n" + comparison
+			return result
 		"granary_roof:relocate":
 			var water_gate_repaired: bool = state.facts.get("forge_priorities") == "water_parts"
 			state.resources["grain"] = maxi(0, int(state.resources["grain"]) - (0 if water_gate_repaired else 2))

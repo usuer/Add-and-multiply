@@ -16,7 +16,11 @@ func next_step(state: WorldState) -> Dictionary:
 			return _step("Похороны выбраны. Решите, сколько зерна отправить в деревни.", "К первым решениям", "secretary")
 		return _step("Выберите, откуда оплатить расходы, и скрепите оба решения печатью.", "К первым решениям", "secretary")
 	if cycle == 1:
-		return _step("Один период — треть месяца. Завершите его, чтобы прошли первые распоряжения и открылась сводка.", "Завершить первый период", "advance")
+		if state.can_govern() and state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
+			if state.opening_followup.actor_id == "spouse":
+				return _step("Адела хочет поговорить о расходах семьи. Разговор можно отложить.", "Поговорить с Аделой", "secretary")
+			return _step("Лада ждёт вашего ответа о деревнях. Разговор можно отложить.", "Поговорить с Ладой", "secretary")
+		return _step("Один период — треть месяца. Завершите его, чтобы увидеть сводку и узнать, дошла ли помощь.", "Завершить первый период", "advance")
 	if "granary_roof" in state.story_timeline.available_events(cycle):
 		return _step("В старом амбаре течь. Марек ждёт вашего решения.", "К делу о протечке", "roof")
 	if state.grain_crisis.stage == GrainCrisis.Stage.REPORTED:

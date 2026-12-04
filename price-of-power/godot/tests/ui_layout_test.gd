@@ -106,10 +106,11 @@ func _run() -> void:
 	await _check_opening_sequence(app)
 	app.call("_close_secretary")
 	await _check_formal_burial(app, state)
+	await _check_opening_family_guide(app, state)
 	await process_frame
-	if not guide.is_visible_in_tree() or guide.text != "Завершить первый период" or not str(app.get("objectives_label").text).contains("треть месяца"):
-		failures.append("После похорон первый переход должен объяснять, сколько длится период")
-	_click(guide.get_global_rect().get_center())
+	if not advance.is_visible_in_tree() or advance.disabled:
+		failures.append("Период можно завершить без разговора с Ладой")
+	_click(advance.get_global_rect().get_center())
 	await process_frame
 	var first_task := app.get("tracked_task_button") as Button
 	if first_task == null or not first_task.visible or not first_task.text.contains("Начните с Марты"):
@@ -312,7 +313,11 @@ func _check_playable_prologue(app: Node) -> void:
 			var lada_role := narration.contains("ваша сестра") or narration.contains("вашей сестре")
 			if not narration.contains("ваша жена адела") or not lada_named or not lada_role:
 				failures.append("При первом упоминании Аделы и Лады вступление должно объяснить их родство с князем")
+			if not narration.contains("отец умирает") or not narration.contains("носилк") or next.text != "Идти в храм следом за носилками":
+				failures.append("В покоях должна быть ясно показана смерть отца и перенос тела в храм")
 		elif beat == 2:
+			if title.text != "Прощание семьи":
+				failures.append("Семейное прощание должно быть отдельной сценой до похорон")
 			if not narration.contains("ваша дочь милица") or not narration.contains("ваш сын всеволод") or not narration.contains("священник лука"):
 				failures.append("Сцена в храме должна сразу представить детей князя и священника")
 			if not narration.contains("деревянным конём") or not narration.contains("вырезать ему гриву"):
@@ -354,6 +359,20 @@ func _check_opening_sequence(app: Node) -> void:
 	await _click_secretary_choice(body, scroll, "Похороны с шествием через Арден")
 	if _find_button(body, "Личные средства семьи") != null or _find_button(body, "Большое прощание") != null:
 		failures.append("Во втором шаге должны остаться только варианты помощи")
+	var state := app.get("state") as WorldState
+	var before_question := state.to_data()
+	await _click_secretary_choice(body, scroll, "Спросить Гаврилу о зимнем обозе")
+	var reply := body.get_node_or_null("OpeningGrainQuestionReply") as Label
+	if reply == null or not reply.is_visible_in_tree() or not reply.text.to_lower().contains("мост"):
+		failures.append("Гаврила должен пояснить, что случилось с зимним обозом у моста")
+	if state.to_data() != before_question:
+		failures.append("Уточнение у Гаврилы не должно выбирать помощь, тратить ресурсы или менять положение дел")
+	await _click_secretary_choice(body, scroll, "Свернуть ответ Гаврилы")
+	reply = body.get_node_or_null("OpeningGrainQuestionReply") as Label
+	if (reply != null and reply.is_visible_in_tree()) or _find_button(body, "Спросить Гаврилу о зимнем обозе") == null:
+		failures.append("Ответ Гаврилы должен сворачиваться той же кнопкой")
+	if state.to_data() != before_question:
+		failures.append("Сворачивание ответа Гаврилы не должно менять решения")
 	var grain := _find_button(body, "Отправить восемь мер")
 	if grain == null or not grain.text.contains("8 мер зерна"):
 		failures.append("Выдача зерна должна показывать точный объём на варианте")
@@ -364,6 +383,9 @@ func _check_opening_sequence(app: Node) -> void:
 		failures.append("Последний шаг должен показать оплату и подпись")
 
 func _check_formal_burial(app: Node, state: WorldState) -> void:
+	var opening_cycle := state.calendar.cycle
+	var map_date := app.get("date_label") as Label
+	var opening_date := map_date.text
 	app.call("_open_secretary")
 	await process_frame
 	var seal := app.get("resolve_opening_button") as Button
@@ -371,13 +393,51 @@ func _check_formal_burial(app: Node, state: WorldState) -> void:
 	await process_frame
 	var intro := app.get("intro_overlay") as Control
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED or not intro.visible or intro.get("burial_plan") != "solemn":
-		failures.append("Только подпись должна открывать выбранные княжеские похороны")
+		failures.append("Только подпись должна открывать приготовления к выбранным княжеским похоронам")
 	else:
+		var title := intro.get("title_label") as Label
+		var place := intro.get("location_label") as Label
+		var body := intro.get("body_label") as Label
 		var next := intro.get("next_button") as Button
+		if title.text != "Приготовления к похоронам" or not place.text.to_lower().contains("вечер") \
+			or not body.text.to_lower().contains("гроб") or not body.text.contains("Марек посылает гонцов") \
+			or next.text != "Перейти ко дню похорон" or state.facts.get("burial_seen", false):
+			failures.append("Вечером после подписи должны готовить гроб и посылать вестников, а похороны ещё не состоялись")
+		if state.calendar.cycle != opening_cycle or map_date.text != opening_date:
+			failures.append("Приготовления к похоронам не должны менять дату и период на карте")
+		_click(next.get_global_rect().get_center())
+		await process_frame
+		if not intro.visible or place.text != "Храм Ардена · три дня спустя" or title.text != "Город провожает князя" \
+			or state.facts.get("burial_seen", false):
+			failures.append("Переход ко дню похорон должен открыть выбранную церемонию через три дня")
 		_click(next.get_global_rect().get_center())
 		await process_frame
 		if intro.visible or not state.facts.get("burial_seen", false) or not app.get("secretary_panel").visible:
 			failures.append("Из похорон нужно вернуться к итогам подписанного дела")
+		if state.calendar.cycle != opening_cycle or map_date.text != opening_date:
+			failures.append("Похороны и возвращение в канцелярию не должны менять период на карте")
+	app.call("_close_secretary")
+
+func _check_opening_family_guide(app: Node, state: WorldState) -> void:
+	var guide := app.get("guide_button") as Button
+	var date := app.get("date_label") as Label
+	var opening_date := date.text
+	var opening_cycle := state.calendar.cycle
+	if not guide.is_visible_in_tree() or guide.text != "Поговорить с Ладой":
+		failures.append("После похорон подсказка на карте должна вести к разговору с Ладой")
+		return
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	var body := app.get("secretary_case_body") as Control
+	var labels: Array[String] = []
+	_collect_visible_label_text(body, labels)
+	var briefing := "\n".join(labels)
+	if not app.get("secretary_panel").visible or not briefing.contains(state.opening_followup.title + " · Лада") \
+		or not briefing.contains("ближайшим деревням") or not briefing.contains("В зимней книге"):
+		failures.append("Подсказка должна сразу открывать первый разговор с Ладой о помощи деревням и пропавшем обозе")
+	if state.opening_followup.status != OpeningFollowup.Status.AVAILABLE or not state.opening_followup.chosen_response.is_empty() \
+		or state.calendar.cycle != opening_cycle or date.text != opening_date:
+		failures.append("Кнопка разговора с Ладой не должна принимать решение или менять дату")
 	app.call("_close_secretary")
 
 func _check_city_case_from_map(app: Node, state: WorldState) -> void:

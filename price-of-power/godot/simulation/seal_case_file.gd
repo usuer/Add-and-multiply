@@ -15,6 +15,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		result.append(_entry("Слова отца", "Требуется проверка", bridge_note))
 	if facts.get("bridge_receipt_found", false):
 		var receipt_note := "Происхождение: по вашему распоряжению спасти старые накладные эту бумагу вынесли из кладовки княжеского амбара, когда там протекла крыша. Её не нашли у ворот и не получили с новым обозом помощи.\nВ документе: во вторник груз старого обоза приняли у Восточных ворот; стоит подпись возчика Самуила. Это другая запись о том грузе, который в книге числится прошедшим по мосту в Долинную область.\nПока неизвестно: кто принял телегу и довезли ли зерно до деревень. Подпись сама по себе этого не устанавливает."
+		if facts.get("independent_grain_audit_conducted", false):
+			receipt_note += "\nСудебный писец сверил обе записи. Старосты получили копию сверки."
 		var testimony := str(facts.get("bridge_testimony", ""))
 		var witness_record: Dictionary = state.story_timeline.resolved.get("east_gate_witness", {})
 		if testimony == "document_only":
