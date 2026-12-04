@@ -1209,7 +1209,7 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 			var choices := location.get("dialogue_options") as Control
 			var scroll := location.get("dialogue_scroll") as ScrollContainer
 			var route := _find_button(choices, "Поручить доставку Ярине")
-			if route == null or not route.disabled or not route.text.contains("6 мер зерна") or not route.text.contains("3 ед. древесины") or not route.text.contains("2 периода") or not route.text.contains("Нужно ещё 1 меру зерна и 2 ед. древесины"):
+			if route == null or not route.disabled or not route.text.contains("6 мер зерна") or not route.text.contains("3 ед. древесины") or not route.text.contains("около 20 дней") or not route.text.contains("Нужно ещё 1 меру зерна и 2 ед. древесины"):
 				failures.append("На доставке Ярины должны быть видны цена, срок и обе недостающие суммы")
 			if route != null:
 				await _click_secretary_choice(choices, scroll, "Поручить доставку Ярине")
@@ -1325,9 +1325,55 @@ func _check_granary_roof_from_marta(app: Node, original: WorldState) -> void:
 			var answer := location.get("dialogue_answer") as Label
 			if not answer.visible or answer.text != chapter.story_timeline.outcome("granary_roof"):
 				failures.append("В разговоре с Мартой должен сразу появляться канонический результат спасения накладных")
+			var roof_save := CampaignSaveService.load_campaign(autosave_path)
+			if roof_save == null or not bool(roof_save.facts.get("bridge_receipt_found", false)) \
+				or roof_save.story_timeline.resolved.get("granary_roof", {}).get("choice") != "inspect":
+				failures.append("Спасённая у Марты накладная должна сразу попадать в реальное автосохранение")
+			var followup := _find_button(location.get("dialogue_options"), "Открыть дело о зимнем обозе")
+			if followup == null:
+				failures.append("Из результата Марты нужна явная кнопка к делу о зимнем обозе")
+			else:
+				var funds_before_navigation := chapter.state_treasury
+				var fatigue_before_navigation := chapter.ruler_fatigue
+				await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Открыть дело о зимнем обозе")
+				var search_body := app.get("secretary_case_body") as Control
+				var search_scroll := app.get("secretary_scroll") as ScrollContainer
+				if location.visible or str(app.get("secretary_page")) != "winter_search" \
+					or not app.get("secretary_panel").visible:
+					failures.append("Переход из результата Марты должен открывать отдельную страницу расследования")
+				for caption: String in ["К Дарену за выпиской караула", "К Ладе за помощью с семьёй возчика", "Искать Самуила на карте", "Пригласить Самуила через канцелярию"]:
+					if _find_button(search_body, caption) == null:
+						failures.append("Поиск зимнего обоза должен сохранять доступный путь «%s»" % caption)
+				await _click_secretary_choice(search_body, search_scroll, "Накладная из старого амбара")
+				_check_selected_winter_evidence(app, chapter, "convoy_receipt")
+				await _click_secretary_choice(search_body, search_scroll, "← К делу о зимнем обозе")
+				await _click_secretary_choice(search_body, search_scroll, "К Дарену за выпиской караула")
+				if not location.visible or location.get("location_id") != "barracks" or location.get("active_person") != "daren" \
+					or location.get("active_case_id") != WINTER_CONVOY.CASE_ID:
+					failures.append("Прямая кнопка расследования должна открывать Дарена с нужной сверкой, без промежуточного выбора на карте")
+				if chapter.facts.has("winter_convoy_method") or bool(chapter.facts.get("bridge_gate_log_copied", false)) \
+					or chapter.state_treasury != funds_before_navigation or chapter.ruler_fatigue != fatigue_before_navigation:
+					failures.append("Просмотр накладной и переход к Дарену не должны заранее выбирать сверку или расходовать средства и силы")
+				await _click_winter_option(location, chapter, "daren", "winter_guard")
+				var arranged_save := CampaignSaveService.load_campaign(autosave_path)
+				if arranged_save == null or arranged_save.facts.get("winter_convoy_method") != "gate" \
+					or not bool(arranged_save.facts.get("bridge_gate_log_copied", false)) or arranged_save.facts.has("bridge_testimony"):
+					failures.append("Фактическая сверка караула должна автосохранять выписку и назначенную, но ещё не состоявшуюся встречу")
+				await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Проверить дату встречи")
+				var meeting_date := str(WINTER_CONVOY.tracking(chapter).get("meeting_date", ""))
+				var waiting_labels: Array[String] = []
+				_collect_visible_label_text(search_body, waiting_labels)
+				if str(app.get("secretary_page")) != "winter_search" or meeting_date.is_empty() \
+					or not "\n".join(waiting_labels).contains(meeting_date) or not meeting_date.contains("апреля"):
+					failures.append("Результат сверки должен вести к названной дате встречи, а не только к номеру периода")
+				if _find_button(search_body, "К Самуилу в храм") != null or WINTER_CONVOY.samuil_present(chapter):
+					failures.append("Проверка даты не должна открывать Самуила до назначенной встречи")
 			var fatigue_after := chapter.ruler_fatigue
 			var record: Dictionary = chapter.story_timeline.resolved.get("granary_roof", {}).duplicate(true)
-			await _close_lowland_contact(location)
+			if location.visible:
+				await _close_lowland_contact(location)
+			else:
+				app.call("_close_secretary")
 			app.call("_on_illustrated_building_selected", &"granary")
 			await process_frame
 			var actor := (location.get("person_actors") as Dictionary).get("granary_keeper") as Control
@@ -1484,7 +1530,17 @@ func _check_winter_convoy_from_map(app: Node, original: WorldState, through_fami
 				await _click_winter_option(location, chapter, "samuil", "winter_testimony_" + testimony)
 				if not location.get("dialogue_answer").visible:
 					failures.append("Результат разговора с Самуилом должен быть виден сразу")
-				await _close_lowland_contact(location)
+				var testimony_save := CampaignSaveService.load_campaign(autosave_path)
+				if testimony_save == null or testimony_save.facts.get("bridge_testimony") != ("sealed" if through_family else "public"):
+					failures.append("Выбранное показание должно сразу попадать в настоящее автосохранение")
+				var fatigue_after_testimony := chapter.ruler_fatigue
+				var testimony_record: Dictionary = chapter.story_timeline.resolved.get("east_gate_witness", {}).duplicate(true)
+				await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Открыть запись о показании")
+				_check_selected_winter_evidence(app, chapter, "witness_testimony" if through_family else "public_witness_testimony")
+				await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "← К делу о зимнем обозе")
+				if chapter.ruler_fatigue != fatigue_after_testimony or chapter.story_timeline.resolved.get("east_gate_witness", {}) != testimony_record:
+					failures.append("Чтение собственной записи о показании не должно повторять решение или его последствия")
+				app.call("_close_secretary")
 				if chapter.facts.get("bridge_testimony") != ("sealed" if through_family else "public") or not WINTER_CONVOY.tracking(chapter).is_empty():
 					failures.append("Решение в храме должно сохранить показание и закрыть поиск")
 				if through_family and chapter.facts.get("bridge_witness_refuge") != "safe_house":
@@ -1559,6 +1615,33 @@ func _check_winter_convoy_secretary_fallback(app: Node, original: WorldState) ->
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 	app.get("illustrated_map").reset_overview()
+
+func _check_selected_winter_evidence(app: Node, chapter: WorldState, evidence_id: String) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var picker := body.get_node_or_null("SealDossierEvidence") as OptionButton
+	var entries := SEAL_CASE_FILE.entries(chapter)
+	var expected := -1
+	for index in entries.size():
+		if entries[index].get("id") == evidence_id:
+			expected = index
+			break
+	if str(app.get("secretary_page")) != "dossier" or picker == null or expected < 0 or picker.selected != expected:
+		failures.append("Переход к улике должен сразу выбирать правильную запись %s в досье" % evidence_id)
+		return
+	var detail := body.get_node_or_null("SealEvidenceText") as Label
+	var status := body.get_node_or_null("SealEvidenceStatus") as Label
+	if detail == null or status == null or detail.text != entries[expected]["text"] or status.text != entries[expected]["status"] \
+		or _find_button(body, "← К делу о зимнем обозе") == null:
+		failures.append("Досье должно показывать текст и статус выбранной улики с возвратом в расследование зимнего обоза")
+	var visible_text: Array[String] = []
+	_collect_visible_label_text(body, visible_text)
+	var visible_entries := 0
+	for entry: Dictionary in entries:
+		if visible_text.has(str(entry["text"])):
+			visible_entries += 1
+	if visible_entries != 1 or not root.get_visible_rect().encloses((app.get("secretary_panel") as Control).get_global_rect()) \
+		or (app.get("secretary_scroll") as ScrollContainer).get_h_scroll_bar().visible:
+		failures.append("При переходе к накладной или показанию должна быть открыта только одна читаемая запись без горизонтальной прокрутки")
 
 func _click_winter_option(location: Control, state: WorldState, person_id: String, option_id: String) -> void:
 	var case_data: Dictionary = WINTER_CONVOY.case_for(state, person_id)

@@ -5,20 +5,25 @@ const CASE_ID := "winter_convoy"
 const WITNESS_EVENT := "east_gate_witness"
 const TESTIMONY_PREFIX := "winter_testimony_"
 const TRACKING_STOPS := {"barracks": "daren", "castle": "sister", "temple": "samuil"}
+const MONTHS: Array[String] = ["марта", "апреля", "мая", "июня", "июля", "августа"]
+const MONTH_PARTS: Array[String] = ["начало", "середина", "конец"]
 
 static func tracking(state: WorldState) -> Dictionary:
 	if not _investigation_open(state):
 		return {}
 	var deadline := state.story_timeline.deadline_cycle(WITNESS_EVENT)
+	if not _is_present(state, "samuil"):
+		return _tracked(state, "unavailable", "Самуила пока нельзя выслушать. У Марека осталась накладная с его подписью.", [], deadline)
 	if samuil_present(state):
 		var status := "Самуил ждёт в храме. Решите, при ком он будет говорить."
-		if state.calendar.cycle == deadline:
+		if not state.can_govern():
+			status = "Самуил ждёт в храме. Князь пока не может принять показания."
+		elif state.calendar.cycle == deadline:
 			status = "Самуил ждёт в храме. После этого периода он уедет."
-		return _tracked("audience", status, ["temple"], deadline)
+		return _tracked(state, "audience", status, ["temple"], deadline, _meeting_cycle(state))
 	if _has_lead(state):
-		if state.calendar.cycle >= state.story_timeline.opening_cycle(WITNESS_EVENT):
-			return {}
-		return _tracked("waiting", "Самуил придёт в храм. Дата встречи: %s." % _meeting_date(state), [], deadline)
+		var meeting := _meeting_cycle(state)
+		return _tracked(state, "waiting", "Встреча в храме — %s." % _cycle_date(state, meeting), [], deadline, meeting)
 	var stops: Array[String] = []
 	var contacts := PackedStringArray()
 	if _is_present(state, "daren"):
@@ -27,26 +32,23 @@ static func tracking(state: WorldState) -> Dictionary:
 	if _is_present(state, "sister"):
 		stops.append("castle")
 		contacts.append("с Ладой в замке")
-	var can_invite := can_invite_from_chancery(state)
 	var status := "Разыщите Самуила."
-	if not contacts.is_empty():
+	if not state.can_govern():
+		status = "Самуил ещё в городе. Князь пока не может поручить его поиск."
+	elif not contacts.is_empty():
 		status += " Поговорите %s." % " или ".join(contacts)
-	elif can_invite:
-		status += " Попросите канцелярию послать ему записку."
 	else:
-		status += " К поиску можно вернуться, когда князь восстановится."
+		status += " Попросите канцелярию послать ему записку."
 	if state.calendar.cycle == deadline:
 		status = "Последний период до отъезда возчика. " + status
-	var task := _tracked("search", status, stops, deadline)
-	task["can_invite"] = can_invite
-	return task
+	return _tracked(state, "search", status, stops, deadline)
 
 static func samuil_present(state: WorldState) -> bool:
 	return _investigation_open(state) and _has_lead(state) and _is_present(state, "samuil") \
 		and WITNESS_EVENT in state.story_timeline.available_events(state.calendar.cycle)
 
 static func case_for(state: WorldState, person_id: String) -> Dictionary:
-	if not _investigation_open(state) or not _is_present(state, person_id):
+	if not _investigation_open(state) or not _is_present(state, person_id) or not _is_present(state, "samuil"):
 		return {}
 	if person_id == "samuil" and samuil_present(state):
 		var event := state.story_timeline.contextual_definition(state, WITNESS_EVENT)
@@ -60,11 +62,11 @@ static func case_for(state: WorldState, person_id: String) -> Dictionary:
 	match person_id:
 		"daren":
 			return _case("Запись караула у Восточных ворот",
-				"Дарен кладёт перед вами найденную накладную. «Подпись Самуила есть. А кто забрал мешки, здесь не сказано. Я сверю дату с книгой караула и попрошу возчика подтвердить метку на телеге. Марек получит выписку для встречи».",
+				"Дарен смотрит на накладную, которую вынесли из амбара. «Самуил расписался за телегу. Кто принял мешки, здесь пусто. Дайте мне книгу караула: сверю дату, сниму выписку для Марека и позову возчика в храм».",
 				{"winter_guard": _option("Сверить накладную с книгой караула", state.can_govern())})
 		"sister":
 			return _case("Встреча с возчиком",
-				"Лада знает дочь Самуила. «Рута спросила, зачем мы ищем её отца. Я могу позвать его через неё, чтобы не посылать стражу к дому. Пусть придёт в храм. Если они боятся потом возвращаться домой, я знаю, у кого можно переждать».",
+				"Лада узнала подпись Самуила на накладной. «Я знакома с дочерью, Рутой. Через неё и позову его в храм, стража к дому не пойдёт. Если он захочет говорить втайне, знаю, где им обоим можно переждать».",
 				{"winter_lada": _option("Попросить Ладу устроить разговор в храме", state.can_govern())})
 	return {}
 
@@ -83,31 +85,39 @@ static func choose(state: WorldState, person_id: String, option_id: String) -> S
 	var meeting := _schedule_meeting(state, method)
 	if method == "gate":
 		state.facts["bridge_gate_log_copied"] = true
-		return "В книге караула Дарен нашёл запись за вторник. Мешки у Восточных ворот перегрузили с телеги с опознавательной меткой. Рядом номер пропуска. Дарен отдал копию Мареку, чтобы тот показал её Самуилу. " + meeting
-	return "Лада передала просьбу через дочь возчика. «Он спросил, кто будет ждать его у двери. Сказала, что я сама». " + meeting
+		return "Дарен передал Мареку выписку за вторник. Караульный записал метку телеги, номер пропуска и перегрузку мешков у Восточных ворот. Кто послал туда возчика, в книге не указано. " + meeting
+	return "Лада передала просьбу через Руту. «Самуил спросил, кто будет у двери. Сказала, встречу его сама». " + meeting
 
 static func can_invite_from_chancery(state: WorldState) -> bool:
-	return _investigation_open(state) and not _has_lead(state) and state.can_govern()
+	return _investigation_open(state) and _is_present(state, "samuil") and not _has_lead(state) and state.can_govern()
 
 static func invite_from_chancery(state: WorldState) -> String:
 	if not can_invite_from_chancery(state):
 		return ""
-	return "Канцелярия передала Самуилу записку. Его просят прийти в храм и объяснить, что он видел у Восточных ворот. К записке приложили копию накладной. " + _schedule_meeting(state, "secretary")
+	return "Канцелярия послала Самуилу записку и копию накладной. Его просят прийти в храм и рассказать, что он сам видел у ворот. " + _schedule_meeting(state, "secretary")
 
 static func _schedule_meeting(state: WorldState, method: String) -> String:
 	state.facts["winter_convoy_method"] = method
 	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "winter_convoy_lead", "method": method})
-	if state.calendar.cycle < state.story_timeline.opening_cycle(WITNESS_EVENT):
-		return "Самуил согласился. Дата встречи в храме: %s." % _meeting_date(state)
+	var meeting := _meeting_cycle(state)
+	if state.calendar.cycle < meeting:
+		return "Самуил согласился прийти в храм. Встреча — %s." % _cycle_date(state, meeting)
 	return "Самуил согласился и уже ждёт в храме."
 
-static func _meeting_date(state: WorldState) -> String:
-	var date := CampaignCalendar.new()
-	date.load_data(state.calendar.to_data())
+static func _meeting_cycle(state: WorldState) -> int:
 	var opens := state.story_timeline.opening_cycle(WITNESS_EVENT)
-	while date.cycle < opens and not date.is_demo_complete():
-		date.advance()
-	return date.display_date()
+	for entry: Dictionary in state.consequence_log:
+		if entry.get("kind") == "winter_convoy_lead" and entry.get("method") == state.facts.get("winter_convoy_method"):
+			return maxi(opens, int(entry.get("cycle", opens)))
+	return opens
+
+static func _cycle_date(state: WorldState, cycle: int) -> String:
+	var calendar := state.calendar
+	var periods_per_month := CampaignCalendar.Period.size()
+	var current := calendar.month_index * periods_per_month + int(calendar.period)
+	var index := clampi(current + cycle - calendar.cycle, 0, MONTHS.size() * periods_per_month - 1)
+	@warning_ignore("integer_division")
+	return "%s %s" % [MONTH_PARTS[index % periods_per_month], MONTHS[index / periods_per_month]]
 
 static func _investigation_open(state: WorldState) -> bool:
 	if state.calendar.is_demo_complete() or not bool(state.facts.get("bridge_receipt_found", false)):
@@ -122,8 +132,14 @@ static func _has_lead(state: WorldState) -> bool:
 static func _is_present(state: WorldState, person_id: String) -> bool:
 	return state.characters.has(person_id) and COURT_AUTHORITY.is_present(state, person_id)
 
-static func _tracked(stage: String, status: String, stops: Array[String], deadline: int) -> Dictionary:
-	return {"title": "Пропавший зимний обоз", "status": status, "stops": stops, "stage": stage, "deadline": deadline}
+static func _tracked(state: WorldState, stage: String, status: String, stops: Array[String], deadline: int, meeting: int = 0) -> Dictionary:
+	var task := {
+		"title": "Пропавший зимний обоз", "status": status, "stops": stops, "stage": stage,
+		"deadline": deadline, "deadline_date": _cycle_date(state, deadline)
+	}
+	if meeting > 0:
+		task["meeting_date"] = _cycle_date(state, meeting)
+	return task
 
 static func _case(title: String, brief: String, options: Dictionary) -> Dictionary:
 	return {"id": CASE_ID, "title": title, "brief": brief, "options": options}

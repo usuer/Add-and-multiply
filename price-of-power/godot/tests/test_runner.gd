@@ -1406,6 +1406,14 @@ func _test_winter_convoy_chancery_invitation_uses_the_temple_meeting() -> void:
 	_expect(WINTER_CONVOY.samuil_present(state) and event.get("location") == "Храмовый двор"
 		and case_data.get("brief") == event.get("summary"),
 		"На четвёртом ходу Самуил появляется в храме, и разговор открывает ту же запись, что в летописи")
+	var fatigue := state.ruler_fatigue
+	var funds := state.state_treasury
+	var witness_facts := state.facts.duplicate(true)
+	var question: String = state.conversations.choose(state, "samuil", "ask_about_ruta_debt")
+	_expect(question.contains("мельнице") and state.conversations.question_options("samuil", state).has("ask_about_bridge_entry")
+		and state.ruler_fatigue == fatigue and state.state_treasury == funds and state.facts == witness_facts
+		and not state.story_timeline.resolved.has(WINTER_CONVOY.WITNESS_EVENT),
+		"До выбора можно узнать о долге Руты без расхода сил, денег и записи показания")
 	_expect(not state.conversations.choose(state, "samuil", "winter_testimony_seal").is_empty()
 		and state.story_timeline.resolved.get(WINTER_CONVOY.WITNESS_EVENT, {}).get("choice") == "seal"
 		and state.facts.get("bridge_testimony") == "sealed" and not state.facts.has("bridge_witness_refuge"),

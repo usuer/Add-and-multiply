@@ -288,6 +288,17 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 		visit.pressed.connect(contact_requested.emit.bind(str(next_contact["location_id"]), str(next_contact["person_id"]), str(next_contact["case_id"])))
 		dialogue_options.add_child(visit)
 		focus_order.append(visit)
+	var next_action: Dictionary = view.get("next_action", {})
+	if not next_action.is_empty():
+		var followup := Button.new()
+		followup.name = "StoryFollowup"
+		followup.text = str(next_action["caption"])
+		followup.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		followup.custom_minimum_size.y = 44
+		followup.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		followup.pressed.connect(next_action["callback"])
+		dialogue_options.add_child(followup)
+		focus_order.append(followup)
 	if can_reply and not questions.is_empty():
 		var question_list := VBoxContainer.new()
 		question_list.name = "DialogueQuestions"

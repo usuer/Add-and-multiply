@@ -39,9 +39,9 @@ static func tracking(state: WorldState) -> Dictionary:
 		return {}
 	var record := _record(state)
 	if first_stop_pending(state):
-		var hint := "Гаврила ждёт зерно. Начните с Марты в амбарах."
+		var hint := "Гаврила ждёт шесть мер. Начните с Марты в амбарах."
 		if state.calendar.cycle == LAST_ORDER_PERIOD:
-			hint = "Последний период для отправки. Начните с Марты в амбарах."
+			hint = "Последний срок отправки. Начните с Марты в амбарах."
 		return _tracked("weigh", hint, ["granary"])
 	if _order_open(state, record):
 		var stops: Array[String] = []
@@ -49,9 +49,9 @@ static func tracking(state: WorldState) -> Dictionary:
 			if not case_for(state, TRACKING_STOPS[location_id]).is_empty():
 				stops.append(location_id)
 		if not stops.is_empty():
-			var hint := "Выберите, кто повезёт зерно."
+			var hint := "Выберите, кто повезёт новое зерно Гавриле."
 			if state.calendar.cycle == LAST_ORDER_PERIOD:
-				hint = "Последний период для отправки. Выберите, кто повезёт зерно."
+				hint = "Последний срок отправки. Выберите, кто повезёт зерно."
 			return _tracked("choose", hint, stops)
 	if _in_transit(record):
 		var carrier: String = {"court": "Княжеские подводы", "guild": "Подводы Ярины", "river": "Лодки Вардана"}.get(record["route"], "Обоз")
@@ -84,14 +84,14 @@ static func case_for(state: WorldState, person_id: String) -> Dictionary:
 		return {}
 	var record := _record(state)
 	if _receipt_open(record) and person_id == _receipt_holder(state):
-		var brief := "Марта протягивает расписку. «Гаврила подтвердил, что получил все шесть мер. Хотите прочитать, что он написал?»"
+		var brief := "Марта достаёт из книги выдач расписку Гаврилы. «Все шесть мер нового груза у него. Сам прочти, он внизу ещё приписал»."
 		if person_id == "secretary":
-			brief = "Марек вынимает расписку из книги поставок. «Гаврила получил все шесть мер. Он оставил вам записку»."
+			brief = "Марек достаёт расписку за новый груз. «Гаврила принял все шесть мер. Вот подпись, а вот его записка вам»."
 		return _case("Обоз дошёл", brief, {"relief_read_receipt": _option("Прочитать расписку Гаврилы")})
 	if person_id == "granary_keeper" and _in_transit(record):
 		return _case("Обоз в пути", _transit_brief(state, record), {})
 	if person_id == "vardan" and _credit_open(state, record):
-		return _case("Расчёт за зерно", "Вардан показывает расписку Гаврилы. «Все шесть мер у деревень. Как рассчитаемся?»\n\nПять монет можно вернуть до %s включительно. Иначе до осени его лодки с зерном будут разгружать первыми у одного причала. Досмотр останется общим." % _period_text(int(record["due_cycle"]), true), {
+		return _case("Расчёт за зерно", "Гаврила подтвердил, что шесть мер пришли. Вардан кладёт расписку перед вами. «За зерно я взялся, деньги вперёд не просил. Вы можете заплатить пять монет до %s включительно».\n\nЕсли не заплатить, лодки Вардана с зерном до осени будут разгружать первыми у одного причала. Остальные купцы будут ждать. Проверять груз продолжат как обычно." % _period_text(int(record["due_cycle"]), true), {
 			"relief_repay": _option("Вернуть Вардану %s" % RESOURCE_PRICE.caption({"gold": REPAYMENT}),
 				RESOURCE_PRICE.shortfall({"gold": REPAYMENT}, {"gold": state.state_treasury})),
 			"relief_grant_berth": _option("Подтвердить приоритет у одного зернового причала")
@@ -101,24 +101,27 @@ static func case_for(state: WorldState, person_id: String) -> Dictionary:
 	match person_id:
 		"granary_keeper":
 			if not bool(record.get("weighed", false)):
-				return _case("Зерно для дальних деревень", "Марта показывает на весы. «Дальним деревням нужно шесть мер. Гаврила просит прислать их как можно скорее. По книге зерна хватает. Давайте сначала взвесим, сколько можем выдать».", {
-					"relief_weigh": _option("Взвесить остаток зерна")
+				var request := "Ближним деревням уже отправили восемь мер. Дальним Гаврила просит шесть."
+				if state.opening_decision.grain_response == "defer":
+					request = "После отсрочки Гаврила просит хотя бы шесть мер для дальних дворов, где кончается мука."
+				return _case("Зерно для дальних деревень", "Смотрительница амбаров Марта кладёт письмо у весов. «%s Это новая весенняя выдача. Зимний обоз разбирайте по старым накладным».\n\nМарта просит сперва сверить остаток на весах. Взвешивание ничего не тратит, а перевозчика можно выбрать потом." % request, {
+					"relief_weigh": _option("Взвесить запас без отправки обоза")
 				})
 			var grain := int(state.resources.get("grain", 0))
 			var cost := {"grain": SHIPMENT, "gold": CROWN_COST}
 			var reason := RESOURCE_PRICE.shortfall(cost, {"grain": grain, "gold": state.state_treasury})
-			return _case("Княжеские подводы", "В амбаре %s. Марта уже нашла возчика. «За две монеты отвезёт шесть мер Гавриле к следующему периоду. Если хотите сперва спросить других перевозчиков, мешки подождут»." % _measure_text(grain), {
-				"relief_send_court": _option("Отправить княжеские подводы\n%s · %d период" % [RESOURCE_PRICE.caption(cost), COURT_TRAVEL], reason)
+			return _case("Княжеские подводы", "Марта показывает запись весов. «В амбаре %s. Возчик готов забрать шесть мер. За подводы — две монеты сейчас, расписка от Гаврилы — по прибытии». Можно пока ничего не отдавать и сравнить условия на рынке и во дворе послов." % _measure_text(grain), {
+				"relief_send_court": _option("Отправить княжеские подводы\n%s · %s" % [RESOURCE_PRICE.caption(cost), _travel_text(COURT_TRAVEL)], reason)
 			})
 		"zlata":
 			var cost := {"grain": SHIPMENT, "wood": GUILD_WOOD}
 			var reason := RESOURCE_PRICE.shortfall(cost, state.resources)
-			return _case("Подводы с рынка", "«Дайте досок на починку подвод, и я отвезу ваше зерно Гавриле за два периода, — говорит Ярина. — Выдачу проведу сама. Скажу старостам, что зерно ваше, а подводы наши».", {
-				"relief_send_guild": _option("Поручить доставку Ярине\n%s · %d периода" % [RESOURCE_PRICE.caption(cost), GUILD_TRAVEL], reason)
+			return _case("Подводы с рынка", "Ярина, хозяйка мастерских, показывает на подводы у навеса. «За дорогу денег не возьму. Дайте досок на починку колёс и шесть мер зерна из амбара. При выдаче запишем, что зерно княжеское, а подводы дали мои люди».", {
+				"relief_send_guild": _option("Поручить доставку Ярине\n%s · %s" % [RESOURCE_PRICE.caption(cost), _travel_text(GUILD_TRAVEL)], reason)
 			})
 		"vardan":
-			return _case("Зерно в долг с пристани", "«У меня в лодках уже шесть мер. Могу доставить Гавриле к следующему периоду. Вперёд ничего не беру», — говорит Вардан.\n\nПосле доставки у вас будет два периода, чтобы заплатить пять монет. Иначе до осени его лодки с зерном получат первую очередь у одного причала. Груз всё равно будут досматривать.", {
-				"relief_send_river": _option("Принять зерно Вардана в долг\nБез предоплаты · %d период · потом %s или приоритет у причала" % [RIVER_TRAVEL, RESOURCE_PRICE.caption({"gold": REPAYMENT})])
+			return _case("Зерно в долг с пристани", "Речной торговец Вардан предлагает шесть мер со своих лодок. «Княжеские мешки не нужны. Вперёд не беру. Как Гаврила распишется, вернёте пять монет. Подожду около двадцати дней».\n\nЕсли денег к сроку не будет, Вардан получит первую очередь на разгрузку зерна у одного причала до осени. Купцы будут ждать за его лодками, а смотритель всё равно проверит груз.", {
+				"relief_send_river": _option("Принять зерно Вардана в долг\nБез предоплаты · %s до доставки · затем %s или первая очередь у причала" % [_travel_text(RIVER_TRAVEL), RESOURCE_PRICE.caption({"gold": REPAYMENT})])
 			})
 	return {}
 
@@ -135,7 +138,13 @@ static func choose(state: WorldState, person_id: String, option_id: String) -> S
 		"relief_weigh":
 			record["weighed"] = true
 			state.facts[CASE_ID] = record
-			return "«Взвесили. В запасе %s. Теперь решите, кто повезёт зерно», — говорит Марта." % _measure_text(int(state.resources.get("grain", 0)))
+			var grain := int(state.resources.get("grain", 0))
+			if grain < SHIPMENT:
+				var warning := "Марта записывает остаток. «В амбаре %s. На груз Гавриле этого не хватит»." % _measure_text(grain)
+				if _is_present(state, "vardan"):
+					warning += " У Вардана можно спросить про зерно с его лодок."
+				return warning
+			return "Марта пишет в книге: %s. Мешки остаются в амбаре. Теперь можно выбрать перевозчика." % _measure_text(grain)
 		"relief_read_receipt":
 			record["receipt_read"] = true
 			return _receipt_for(str(record["route"]))
@@ -143,15 +152,15 @@ static func choose(state: WorldState, person_id: String, option_id: String) -> S
 			state.resources["grain"] = int(state.resources.get("grain", 0)) - SHIPMENT
 			state.state_treasury -= CROWN_COST
 			_dispatch(state, record, "court", COURT_TRAVEL)
-			return "Возчик получил две монеты и забрал шесть мер зерна. Гаврила встретит его в следующем периоде."
+			return "Возчик взял две монеты и увёз шесть мер зерна. Марта послала Гавриле весть: «Ждите обоз, как договорились. Как примете, пришлите расписку»."
 		"relief_send_guild":
 			state.resources["grain"] = int(state.resources.get("grain", 0)) - SHIPMENT
 			state.resources["wood"] = int(state.resources.get("wood", 0)) - GUILD_WOOD
 			_dispatch(state, record, "guild", GUILD_TRAVEL)
-			return "Ярина отправила доски плотнику и заказала подводы к амбару. «Через два периода буду у Гаврилы. Можете посылать ему весть»."
+			return "Ярина передала доски плотнику и приняла шесть мер зерна из амбара. «Около двадцати дней до Гаврилы. Я сама ему скажу, чьё зерно мы привезли»."
 		"relief_send_river":
 			_dispatch(state, record, "river", RIVER_TRAVEL)
-			return "Вардан велел лодочникам отчаливать. «Когда Гаврила распишется за зерно, у вас будет два периода вернуть пять монет»."
+			return "Вардан отдал лодочникам записку на шесть мер. «Пять монет попрошу после расписки. Если не заплатите в срок, смотритель даст нам первое место у зернового причала»."
 		"relief_repay":
 			state.state_treasury -= REPAYMENT
 			record["credit"] = "paid"
@@ -169,7 +178,7 @@ static func update(state: WorldState) -> Array[Dictionary]:
 	if _order_open(state, record) and not bool(record.get("announced", false)):
 		record["announced"] = true
 		state.facts[CASE_ID] = record
-		reports.append({"title": "Гавриле нужен обоз", "text": "Дальние деревни просят шесть мер зерна. Лада передала просьбу Гаврилы. Спросите Марту в амбарах, сколько зерна можно выдать."})
+		reports.append({"title": "Гавриле нужен обоз", "text": _order_notice(state)})
 	if _in_transit(record) and cycle >= int(record["delivery_cycle"]):
 		reports.append(_deliver(state, record, route))
 	if record.get("credit") == "open" and cycle > int(record["due_cycle"]):
@@ -185,6 +194,19 @@ static func update(state: WorldState) -> Array[Dictionary]:
 
 static func _record(state: WorldState) -> Dictionary:
 	return state.facts.get(CASE_ID, {})
+
+static func _order_notice(state: WorldState) -> String:
+	var text := "Лада передала мартовское письмо Гаврилы. Дальним деревням нужно шесть мер зерна."
+	if _is_present(state, "granary_keeper"):
+		return text + " Спросите Марту в амбарах, сколько можно выдать."
+	var contacts := PackedStringArray()
+	if _is_present(state, "zlata"):
+		contacts.append("Яриной на рынке")
+	if _is_present(state, "vardan"):
+		contacts.append("Варданом во дворе послов")
+	if contacts.is_empty():
+		return text + " Возчиков для этого груза пока нет."
+	return text + " Марты в амбарах нет. Обсудите доставку с " + " или ".join(contacts) + "."
 
 static func _needs_help(state: WorldState) -> bool:
 	return state.opening_decision.status == OpeningDecision.Status.RESOLVED and state.opening_decision.grain_response in ["partial", "defer"]
@@ -259,7 +281,7 @@ static func _transit_brief(state: WorldState, record: Dictionary) -> String:
 static func _receipt_for(route: String) -> String:
 	match route:
 		"court":
-			return "«Все шесть мер дошли. Люди просили передать, что в этот раз увидели мешки прежде, чем их записали выданными. Гаврила»."
+			return "«Все шесть мер дошли. Весенние мешки мы пересчитали у мельницы и расписались. За зимний обоз такой расписки у меня нет. Гаврила»."
 		"guild":
 			return "«Приняли все шесть мер. При людях записали, что зерно ваше, а Ярина дала подводы. Её уже спрашивают про следующую дорогу. Гаврила»."
 		"river":
@@ -280,3 +302,6 @@ static func _measure_text(amount: int) -> String:
 			1: word = "мера"
 			2, 3, 4: word = "меры"
 	return "%d %s" % [amount, word]
+
+static func _travel_text(periods: int) -> String:
+	return "около %d дней" % (periods * 10)
