@@ -344,6 +344,7 @@ func _create_ui() -> void:
 
 	date_label = Label.new()
 	date_label.add_theme_font_size_override("font_size", 22)
+	date_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title_column.add_child(date_label)
 
 	var header_spacer := Control.new()
@@ -1223,6 +1224,7 @@ func _add_story_history() -> void:
 	autumn_history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("sequence", 0)) < int(b.get("sequence", 0)))
 	for record: Dictionary in autumn_history:
 		history.push_front({"cycle": int(record["cycle"]), "title": record["title"], "choice": record["choice_title"],
+			"date": AUTUMN_COUNCIL.date_caption(int(record.get("week", 1))),
 			"outcome": record["outcome"], "reactions": record.get("reactions", [])})
 	if history.size() > 6:
 		history.resize(6)
@@ -1240,7 +1242,8 @@ func _add_story_history() -> void:
 	secretary_case_body.add_child(explanation)
 	for record: Dictionary in history:
 		var entry := Button.new()
-		entry.text = "Ход %d · %s\n%s" % [int(record["cycle"]), str(record["title"]), str(record["choice"])]
+		var date := str(record.get("date", "Ход %d" % int(record["cycle"])))
+		entry.text = "%s · %s\n%s" % [date, str(record["title"]), str(record["choice"])]
 		entry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		entry.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		entry.custom_minimum_size = Vector2(0, 58)
@@ -1702,7 +1705,7 @@ func _add_campaign_outcome() -> void:
 	if not outcome.closing_scene.is_empty():
 		_add_secretary_text(outcome.closing_scene)
 	if not AUTUMN_COUNCIL.entries(state).is_empty():
-		var caption := "К осенним решениям" if AUTUMN_COUNCIL.pending_count(state) > 0 else "Итоги осенних решений"
+		var caption := "К осенним решениям" if AUTUMN_COUNCIL.has_pending_business(state) else "Итоги осенних решений"
 		_add_secretary_page_link(caption, "autumn_council")
 	var obligations := CHAPTER_OBLIGATIONS.entries(state)
 	if not obligations.is_empty():
@@ -1730,17 +1733,34 @@ func _open_autumn_council() -> void:
 
 func _add_autumn_council() -> void:
 	secretary_title.text = AUTUMN_COUNCIL.TITLE
-	secretary_introduction.text = "Начало сентября. Совет разбирает, что стало с решениями лета."
+	secretary_introduction.text = AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(state))
 	resolve_opening_button.visible = false
 	_add_secretary_page_link("← К итогу главы", "epilogue")
+	var records: Array[Dictionary] = []
 	for entry: Dictionary in AUTUMN_COUNCIL.entries(state):
-		var caption := str(entry["title"])
 		if entry.has("record"):
-			caption += " · решение записано"
-		_add_secretary_button(caption, _open_autumn_case.bind(str(entry["id"])))
+			records.append(entry)
+		else:
+			_add_secretary_button(str(entry["title"]), _open_autumn_case.bind(str(entry["id"])))
+	if AUTUMN_COUNCIL.can_advance_week(state):
+		_add_secretary_text("Некоторые дела можно будет рассмотреть через неделю. К отложенным просьбам можно вернуться.")
+		_add_secretary_button("К следующей неделе сентября", _advance_autumn_week)
 	var obligations := CHAPTER_OBLIGATIONS.entries(state)
 	if not obligations.is_empty():
 		_add_secretary_page_link("Открытые дела · %d" % obligations.size(), "obligations")
+	if not records.is_empty():
+		secretary_case_body.add_child(HSeparator.new())
+		_add_secretary_text("Принятые решения", Color("d9bd72"))
+		records.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["record"]["sequence"]) > int(b["record"]["sequence"]))
+		for entry: Dictionary in records:
+			_add_secretary_button(str(entry["title"]) + " · решение записано", _open_autumn_case.bind(str(entry["id"])))
+
+func _advance_autumn_week() -> void:
+	if not AUTUMN_COUNCIL.advance_week(state):
+		return
+	_play_ui_sound("period")
+	_save_autumn_progress("Совет вернулся к назначенным делам.")
+	_set_secretary_page("autumn_council")
 
 func _open_autumn_case(case_id: String) -> void:
 	autumn_case_id = case_id
@@ -1749,13 +1769,13 @@ func _open_autumn_case(case_id: String) -> void:
 func _add_autumn_case() -> void:
 	var entry := AUTUMN_COUNCIL.case_for(state, autumn_case_id)
 	secretary_title.text = str(entry.get("title", AUTUMN_COUNCIL.TITLE))
-	secretary_introduction.text = "Начало сентября"
+	var record: Dictionary = entry.get("record", {})
+	secretary_introduction.text = AUTUMN_COUNCIL.date_caption(int(record.get("week", 1)) if not record.is_empty() else AUTUMN_COUNCIL.week(state))
 	resolve_opening_button.visible = false
 	_add_secretary_page_link("← К осенним решениям", "autumn_council")
 	if entry.is_empty():
 		return
-	if entry.has("record"):
-		var record: Dictionary = entry["record"]
+	if not record.is_empty():
 		_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
 		_add_secretary_text(str(record["outcome"])).name = "AutumnCaseResult"
 		var changes := PackedStringArray()
@@ -1777,13 +1797,15 @@ func _add_autumn_case() -> void:
 func _choose_autumn_option(choice_id: String) -> void:
 	if AUTUMN_COUNCIL.choose(state, autumn_case_id, choice_id).is_empty():
 		return
-	var save_error := CampaignSaveService.save_campaign(state, autosave_path)
-	var notice := "Осеннее распоряжение записано."
-	if save_error != OK:
-		notice += " Автосохранение не записалось: %s" % error_string(save_error)
 	_play_ui_sound("decision")
-	_refresh_ui(notice)
+	_save_autumn_progress("Осеннее распоряжение записано.")
 	_set_secretary_page("autumn_case")
+
+func _save_autumn_progress(notice: String) -> void:
+	var error := CampaignSaveService.save_campaign(state, autosave_path)
+	if error != OK:
+		notice += " Автосохранение не записалось (%s)." % error_string(error)
+	_refresh_ui(notice)
 
 func _open_chapter_obligations(return_page: String) -> void:
 	obligations_return_page = return_page
@@ -3017,7 +3039,7 @@ func _step_period_report(step: int) -> void:
 	var report: Dictionary = state.period_report if period_report_index == latest_index else state.period_archive[period_report_index]
 	var map_case := _period_report_map_case()
 	var map_caption := str(PERIOD_MAP_CAPTIONS.get(map_case, ""))
-	if map_case == "autumn" and AUTUMN_COUNCIL.pending_count(state) == 0:
+	if map_case == "autumn" and not AUTUMN_COUNCIL.has_pending_business(state):
 		map_caption = "Итоги осенних решений"
 	var case_caption := str(PERIOD_CASE_CAPTIONS.get(_period_report_case(), ""))
 	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption, case_caption)
@@ -3177,6 +3199,8 @@ func _notification(what: int) -> void:
 
 func _refresh_ui(message: String) -> void:
 	date_label.text = state.calendar.display_date()
+	if state.campaign_outcome.generated:
+		date_label.text = "%s · %d" % [AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(state)), state.calendar.year]
 	resource_label.text = "Казна · %s    Зерно · %s    Усталость князя · %d/100" % [
 		RESOURCE_PRICE.caption({"gold": state.state_treasury}) if state.state_treasury > 0 else "0 монет",
 		RESOURCE_PRICE.caption({"grain": state.resources.get("grain", 0)}) if int(state.resources.get("grain", 0)) > 0 else "0 мер",
@@ -3196,7 +3220,7 @@ func _refresh_ui(message: String) -> void:
 	advance_button.disabled = state.calendar.is_demo_complete()
 	var final_period := state.calendar.month_index == CampaignCalendar.MONTH_NAMES.size() - 1 and state.calendar.period == CampaignCalendar.Period.END
 	if advance_button.disabled:
-		advance_button.text = "Первая глава завершена"
+		advance_button.text = "Глава завершена"
 		advance_button.tooltip_text = "Итог главы и осенние решения доступны в канцелярии."
 	elif final_period:
 		advance_button.text = "Завершить главу"
@@ -3278,8 +3302,11 @@ func _refresh_map_guidance() -> void:
 	task_switch_button.visible = not other.is_empty()
 	task_switch_button.text = str(other.get("title", ""))
 	var step := state.guide.next_step(state) if not has_task else {}
-	if not has_task and AUTUMN_COUNCIL.pending_count(state) > 0:
-		step = {"text": "В совете ждут ответа по осенним делам.", "caption": "К осенним решениям"}
+	if not has_task and AUTUMN_COUNCIL.has_pending_business(state):
+		var guidance := "В совете ждут ответа по осенним делам."
+		if AUTUMN_COUNCIL.pending_count(state) == 0:
+			guidance = "Следующие встречи назначены через неделю."
+		step = {"text": guidance, "caption": "К осенним решениям"}
 	var guide_row := objectives_label.get_parent() as Control
 	guide_row.visible = not step.is_empty()
 	objectives_label.text = str(step.get("text", ""))
@@ -3291,7 +3318,7 @@ func _refresh_map_guidance() -> void:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
 func _follow_campaign_guide() -> void:
-	if AUTUMN_COUNCIL.pending_count(state) > 0:
+	if AUTUMN_COUNCIL.has_pending_business(state):
 		_open_autumn_council()
 		return
 	match state.guide.next_step(state).get("action"):

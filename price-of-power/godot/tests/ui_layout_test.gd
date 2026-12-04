@@ -166,6 +166,7 @@ func _run() -> void:
 	await _check_vardan_compensation_followup(app, state)
 	await _check_hearing_and_epilogue(app, state)
 	await _check_autumn_credit_followup(app, state)
+	await _check_autumn_following_week(app, state)
 	app.call("_open_secretary")
 	await _check_common_desktop_sizes(app)
 	_check_exit_confirmation(app)
@@ -2318,6 +2319,17 @@ func _check_autumn_compact_choices(app: Node, terms: Dictionary) -> void:
 	var panel := app.get("secretary_panel") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	var body := app.get("secretary_case_body") as Control
+	var main_date := app.get("date_label") as Label
+	if main_date == null or not root.get_visible_rect().encloses(main_date.get_global_rect()):
+		failures.append("Дата осенней недели должна помещаться в заголовке карты при 1024×700")
+	var chapter := app.get("state") as WorldState
+	if AUTUMN_COUNCIL.week(chapter) == 2 and (main_date == null or not main_date.text.contains("2-я неделя сентября")):
+		failures.append("Заголовок карты должен сохранять дату второй недели сентября после перехода и загрузки")
+	for field: String in ["exit_button", "menu_button"]:
+		var header_button := app.get(field) as Button
+		if header_button == null or not header_button.is_visible_in_tree() \
+			or not root.get_visible_rect().encloses(header_button.get_global_rect()):
+			failures.append("Выход и меню должны оставаться в границах минимального окна после перехода осенней недели")
 	if not root.get_visible_rect().encloses(panel.get_global_rect()) \
 		or not panel.get_global_rect().encloses(scroll.get_global_rect()) or scroll.get_h_scroll_bar().visible:
 		failures.append("Осеннее дело и его прокрутка должны помещаться в минимальном поддерживаемом окне 1024×700")
@@ -2467,6 +2479,106 @@ func _check_autumn_credit_followup(app: Node, original: WorldState) -> void:
 	app.call("_close_location_scene")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_autumn_following_week(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	while chapter.calendar.cycle < 17:
+		chapter.advance_period()
+	if not chapter.story_timeline.choose(chapter, "night_of_second_seal", "capital"):
+		failures.append("Для проверки пропусков нужна выбранная стратегия ночной тревоги")
+	chapter.advance_period()
+	if not chapter.story_timeline.choose(chapter, "north_gate_relief", "cargo") \
+		or not chapter.story_timeline.choose(chapter, "north_shelter", "parish_hosts"):
+		failures.append("Для недельного продолжения семьи должны ожидать пропусков после приёма муки и размещения у хозяев")
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка следующей недели сентября")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var gate := AUTUMN_COUNCIL.case_for(chapter, "north_gate")
+	if AUTUMN_COUNCIL.week(chapter) != 1 or gate.is_empty() or not gate.get("options", {}).has("families_admitted"):
+		failures.append("Первая неделя должна открывать первоначальный вопрос о недельных пропусках для семей")
+	elif await _open_latest_report_contact(report, "К осенним решениям"):
+		var body := app.get("secretary_case_body") as Control
+		var scroll := app.get("secretary_scroll") as ScrollContainer
+		await _click_secretary_choice(body, scroll, str(gate["title"]))
+		await _click_secretary_choice(body, scroll, str(gate["options"]["families_admitted"]["title"]))
+		if chapter.facts.get("autumn_gate_detail") != "families_admitted" \
+			or int(chapter.facts.get("autumn_council", {}).get("north_gate", {}).get("week", 0)) != 1:
+			failures.append("Первое распоряжение должно выдать недельные пропуска и сохранить первую неделю")
+		_check_autumn_result(body, gate, chapter.facts.get("autumn_council", {}).get("north_gate", {}))
+		await _click_secretary_choice(body, scroll, "← К осенним решениям")
+		var earlier_captions: Array[String] = []
+		_collect_button_captions(body, earlier_captions)
+		if AUTUMN_COUNCIL.week(chapter) != 1 or not AUTUMN_COUNCIL.case_for(chapter, "family_permits").is_empty() \
+			or chapter.facts.has("autumn_permit_resolution"):
+			failures.append("Продолжение пропусков не должно появляться и решаться в ту же неделю")
+		var next_week := _find_button(body, "К следующей неделе сентября")
+		if next_week == null or next_week.disabled or next_week.text != "К следующей неделе сентября":
+			failures.append("После первого решения нужна доступная явная кнопка перехода к следующей неделе сентября")
+		else:
+			await _check_autumn_compact_choices(app, {"options": {"next": {"title": "К следующей неделе сентября"}}})
+			scroll.ensure_control_visible(next_week)
+			await process_frame
+			next_week.grab_focus()
+			await process_frame
+			_press_key(KEY_ENTER)
+			_press_key(KEY_ENTER, false)
+			await process_frame
+			if AUTUMN_COUNCIL.week(chapter) != 2 or chapter.calendar.cycle != 19:
+				failures.append("Enter на кнопке следующей недели должен перейти ровно во вторую неделю, не менять основной период")
+			var visible_text: Array[String] = []
+			_collect_visible_label_text(app.get("secretary_panel"), visible_text)
+			if str(app.get("secretary_page")) != "autumn_council" or not "\n".join(visible_text).contains("2-я неделя сентября"):
+				failures.append("После явного перехода совет должен показывать вторую неделю сентября")
+			var restored := CampaignSaveService.load_campaign(autosave_path)
+			if restored == null or AUTUMN_COUNCIL.week(restored) != 2 \
+				or restored.facts.get("autumn_council", {}).get("north_gate", {}).get("choice") != "families_admitted":
+				failures.append("Переход недели должен сам записывать автосохранение с датой и первым решением")
+			else:
+				chapter = restored
+				app.set("state", chapter)
+				app.call("_refresh_ui", "Вторая неделя восстановлена")
+				await process_frame
+			var followup := AUTUMN_COUNCIL.case_for(chapter, "family_permits")
+			if followup.is_empty() or not followup.get("options", {}).has("city_stay"):
+				failures.append("После перехода недели должно открыться отдельное дело о сроке пропусков")
+			else:
+				var followup_title := str(followup["title"])
+				if earlier_captions.any(func(caption: String) -> bool: return caption.begins_with(followup_title)):
+					failures.append("Заголовок продолжения не должен заранее появляться среди дел первой недели")
+				await _click_secretary_choice(body, scroll, followup_title)
+				await _check_autumn_compact_choices(app, followup)
+				var funds_before := chapter.state_treasury
+				await _click_secretary_choice(body, scroll, str(followup["options"]["city_stay"]["title"]))
+				var record: Dictionary = chapter.facts.get("autumn_council", {}).get("family_permits", {})
+				if record.get("choice") != "city_stay" or int(record.get("week", 0)) != 2 \
+					or chapter.facts.get("autumn_permit_resolution") != "city_stay" or chapter.state_treasury != funds_before - 1:
+					failures.append("Решение второй недели должно продлить городской ночлег и один раз оплатить обход писаря")
+				_check_autumn_result(body, followup, record)
+				chapter = _reload_autumn_autosave(app, chapter, "family_permits")
+				await process_frame
+				if AUTUMN_COUNCIL.week(chapter) != 2 or int(chapter.facts.get("autumn_council", {}).get("family_permits", {}).get("week", 0)) != 2:
+					failures.append("Загрузка результата должна сохранять вторую неделю и дату продолжения")
+				_check_autumn_result(body, followup, chapter.facts.get("autumn_council", {}).get("family_permits", {}))
+				await _click_secretary_choice(body, scroll, "← К осенним решениям")
+				await _click_secretary_choice(body, scroll, followup_title)
+				_check_autumn_result(body, followup, chapter.facts.get("autumn_council", {}).get("family_permits", {}))
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _collect_button_captions(node: Node, output: Array[String]) -> void:
+	if node is Button:
+		output.append((node as Button).text)
+	for child in node.get_children():
+		_collect_button_captions(child, output)
 
 func _show_agenda_event(app: Node, event_id: String, option_caption: String) -> void:
 	var body := app.get("secretary_case_body") as Control
@@ -2815,8 +2927,8 @@ func _drag_map(from: Vector2, to: Vector2) -> void:
 	root.push_input(event, true)
 	_mouse_button(to, MOUSE_BUTTON_MIDDLE, false)
 
-func _press_key(key: Key) -> void:
+func _press_key(key: Key, pressed: bool = true) -> void:
 	var event := InputEventKey.new()
 	event.keycode = key
-	event.pressed = true
+	event.pressed = pressed
 	root.push_input(event, true)
