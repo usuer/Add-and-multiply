@@ -28,6 +28,14 @@ godot4 --headless --path godot --script res://tests/test_runner.gd
 
 Скрипт импортирует ресурсы, запускает все проверки и создаёт `build/price-of-power.pck`. Если установлены официальные export templates той же версии Godot, он также собирает `Price-of-Power.exe`, связанный `.pck` и единый архив `Price-of-Power-Windows.zip`.
 
+Для универсальной сборки macOS с теми же проверками установите официальный шаблон `macos.zip` для используемой версии Godot и запустите:
+
+```bash
+./scripts/build_release.sh --macos
+```
+
+В `build/Price-of-Power-macOS.zip` лежит приложение для Apple Silicon и Intel. Эта сборка использует локальную подпись Godot, без нотарификации Apple.
+
 Сейчас реализованы:
 
 - запускаемая 3D-сцена укреплённой столицы;
