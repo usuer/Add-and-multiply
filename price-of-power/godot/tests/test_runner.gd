@@ -12,6 +12,7 @@ const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
+const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
 
 var failures: Array[String] = []
 
@@ -98,9 +99,15 @@ func _initialize() -> void:
 	_test_miron_hearing_promise_can_be_kept_or_repaired()
 	_test_late_audiences_reach_the_epilogue()
 	_test_epilogue_preserves_pending_obligations()
+	_test_autumn_council_waits_for_a_generated_chapter_and_legacy_load()
+	_test_autumn_public_law_keeps_the_princes_expense_on_the_record()
+	_test_autumn_amnesty_counts_returned_grain_only_once()
+	_test_autumn_closed_court_confirms_the_visit_without_inventing_a_verdict()
+	_test_autumn_relief_and_gate_choices_remain_independent_resource_actions()
+	_test_autumn_miller_invoice_follows_only_actual_credit_delivery()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 83 checks")
+		print("PASS Godot foundation: 89 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -110,6 +117,296 @@ func _initialize() -> void:
 func _expect(condition: bool, message: String) -> void:
 	if not condition:
 		failures.append(message)
+
+func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
+	var state := WorldState.new()
+	if earlier_proof:
+		while state.calendar.cycle < 3:
+			state.advance_period()
+		_expect(state.story_timeline.choose(state, "dead_prince_order", "quiet"), "Осенняя проверка опирается на реальный выбор о поиске писца")
+		_expect(not state.conversations.choose(state, "secretary", "keep_copy").is_empty(), "Марек должен действительно сохранить копию ранних приказов")
+		while state.calendar.cycle < 9:
+			state.advance_period()
+		_expect(state.story_timeline.choose(state, "savva_at_chapel", "arrest"), "Раннее подтверждение подлога должно появляться из показаний Саввы")
+	if own_payment:
+		while state.calendar.cycle < 13:
+			state.advance_period()
+		_expect(state.story_timeline.choose(state, "fathers_ledger", "continue_scheme"), "Собственный расход князя требует реальной оплаты перевозчику")
+	while state.calendar.cycle < 17:
+		state.advance_period()
+	if not rule.is_empty():
+		_expect(state.story_timeline.choose(state, "night_of_second_seal", "capital"), "Осенняя сцена должна следовать сыгранной Ночи второй печати")
+		_expect(not NIGHT_ORDERS.choose(state, "sealed").is_empty(), "Проверку ночной грамоты нужно провести до осеннего продолжения")
+	state.advance_period()
+	if not rule.is_empty():
+		_expect(state.story_timeline.choose(state, "new_rule", rule), "Порядок осеннего суда должен определяться настоящим финальным решением")
+	if own_payment:
+		_expect(not COUNCIL_VERDICT.choose(state, "register_own_payment").is_empty(), "Княжеский вызов должен следовать регистрации собственной расписки")
+	state.advance_period()
+	_expect(state.calendar.cycle == 19 and state.campaign_outcome.generated, "Фикстура должна завершить летнюю главу обычным переходом периода")
+	return state
+
+func _autumn_rural_frontier_fixture(gate_choice: String = "families", rule: String = "law") -> WorldState:
+	var state := _witness_household_fixture("seal", "mediate", 9)
+	_expect(state.story_timeline.choose(state, "savva_at_chapel", "safe_passage"), "Для осенней просьбы суд сначала получает показания Саввы")
+	state.advance_period()
+	_expect(state.story_timeline.choose(state, "grain_restitution", "court"), "Найденное зерно должно реально попасть под судебную печать")
+	state.advance_period()
+	state.advance_period()
+	_expect(state.story_timeline.choose(state, "grain_debt_hearing", "creditor"), "Старосты возвращаются после настоящего решения отдать зерно мельнику")
+	state.advance_period()
+	_expect(state.story_timeline.choose(state, "rural_repair", "winter_credit"), "Грамота об осенней выдаче должна быть действительно подписана")
+	while state.calendar.cycle < 17:
+		state.advance_period()
+	_expect(state.story_timeline.choose(state, "night_of_second_seal", "capital"), "Просьба у северных ворот следует сыгранной ночной тревоге")
+	state.advance_period()
+	_expect(state.story_timeline.choose(state, "new_rule", rule), "Осенние дела наследуют выбранный порядок суда")
+	# Проверяем реальную границу запасов: месячное содержание исчерпает запас,
+	# а принятая до этого мука не должна оказаться в амбаре второй раз.
+	state.council.appointments.clear()
+	state.development.levels["granary"] = 1
+	state.technology.unlocked.clear()
+	state.resources["grain"] = 0
+	_expect(state.story_timeline.choose(state, "north_gate_relief", gate_choice), "Первый пропуск у ворот должен быть настоящим летним выбором")
+	state.advance_period()
+	_expect(state.calendar.cycle == 19 and state.facts.get("autumn_grain_delivery") == 0, "Нехватка по грамоте фиксируется реальным осенним расчётом")
+	return state
+
+func _test_autumn_council_waits_for_a_generated_chapter_and_legacy_load() -> void:
+	var early := WorldState.new()
+	while early.calendar.cycle < 18:
+		early.advance_period()
+	var before := early.to_data()
+	_expect(AUTUMN_COUNCIL.entries(early).is_empty() and AUTUMN_COUNCIL.pending_count(early) == 0,
+		"Осенние дела не должны открываться до конца восемнадцатого периода")
+	_expect(AUTUMN_COUNCIL.choose(early, "court", "copy_shift_orders").is_empty() and early.to_data() == before,
+		"Попытка осеннего выбора летом должна быть полностью инертной")
+	var not_generated := WorldState.from_data(before)
+	not_generated.calendar.advance()
+	_expect(not not_generated.campaign_outcome.generated and AUTUMN_COUNCIL.entries(not_generated).is_empty(),
+		"Одного номера периода недостаточно без сформированного итога главы")
+	early.advance_period()
+	_expect(early.facts.get("new_rule") == "old_order_survived"
+		and AUTUMN_COUNCIL.case_for(early, "court").get("options", {}).has("copy_shift_orders"),
+		"Пропущенный финал должен открывать продолжение старого порядка")
+	var saved := early.to_data()
+	saved["facts"].erase("new_rule")
+	var legacy := WorldState.from_data(saved)
+	_expect(AUTUMN_COUNCIL.case_for(legacy, "court").get("options", {}).has("keep_internal_checks"),
+		"Старое сохранение без поля нового порядка должно давать безопасное продолжение после загрузки")
+	var pending := AUTUMN_COUNCIL.pending_count(legacy)
+	_expect(not AUTUMN_COUNCIL.choose(legacy, "court", "copy_shift_orders").is_empty()
+		and AUTUMN_COUNCIL.pending_count(legacy) == pending - 1,
+		"Выбранное осеннее дело должно закрывать ровно одну ожидающую запись")
+	legacy = WorldState.from_data(legacy.to_data())
+	before = legacy.to_data()
+	_expect(AUTUMN_COUNCIL.case_for(legacy, "court").has("record")
+		and AUTUMN_COUNCIL.choose(legacy, "court", "keep_internal_checks").is_empty()
+		and legacy.to_data() == before, "После загрузки нельзя заменить уже исполненное осеннее решение")
+	_expect(AUTUMN_COUNCIL.choose(legacy, "unknown", "copy_shift_orders").is_empty()
+		and legacy.to_data() == before, "Неизвестное осеннее дело не должно менять игру")
+
+func _test_autumn_public_law_keeps_the_princes_expense_on_the_record() -> void:
+	var state := _autumn_finale_fixture("law", true)
+	_expect(state.facts.get("own_payment_registered") == true, "К осени князь должен иметь реальный судебный вызов по своей выплате")
+	var entry := AUTUMN_COUNCIL.case_for(state, "court")
+	_expect(str(entry.get("context", "")).contains("по вашей подписи")
+		and (entry.get("options", {}) as Dictionary).has("answer_payment"),
+		"Осенняя сцена открытого суда должна помнить личную расписку, а не подменять её делом караула")
+	for choice: String in ["answer_payment", "call_carrier_first"]:
+		var branch := WorldState.from_data(state.to_data())
+		var summer := branch.campaign_outcome.to_data()
+		var proof := SEAL_CASE_FILE.entries(branch)
+		var timeline := branch.story_timeline.to_data()
+		var treasury := branch.state_treasury
+		var reply := AUTUMN_COUNCIL.choose(branch, "court", choice)
+		_expect(not reply.is_empty() and branch.facts.get("autumn_court_detail") == ("own_payment_answered" if choice == "answer_payment" else "carrier_called"),
+			"Князь может дать показание сам или сперва вызвать перевозчика")
+		_expect(branch.state_treasury == treasury and branch.facts.get("own_payment_registered") == true,
+			"Осенний ответ суду не должен повторно списывать прежние шесть монет или стирать расход")
+		_expect(branch.campaign_outcome.to_data() == summer and branch.story_timeline.to_data() == timeline
+			and SEAL_CASE_FILE.entries(branch) == proof, "Осенняя сцена не переписывает летний итог, прошлые решения и доказательства")
+		var record: Dictionary = branch.facts.get("autumn_council", {}).get("court", {})
+		_expect(record.get("cycle") == 19 and record.get("outcome") == reply
+			and not (record.get("reactions", []) as Array).is_empty(), "Результат осеннего ответа должен хранить текст, период и реальные отклики")
+		branch = WorldState.from_data(branch.to_data())
+		var before := branch.to_data()
+		_expect(AUTUMN_COUNCIL.choose(branch, "court", choice).is_empty() and branch.to_data() == before,
+			"Повтор после загрузки не должен второй раз применять отклики собственного слушания")
+	var ill := WorldState.from_data(state.to_data())
+	ill.incapacitated_periods = 1
+	var before_ill := ill.to_data()
+	_expect(not AUTUMN_COUNCIL.case_for(ill, "court").get("options", {}).get("answer_payment", {}).get("enabled", true)
+		and AUTUMN_COUNCIL.choose(ill, "court", "answer_payment").is_empty() and ill.to_data() == before_ill,
+		"Недееспособный князь не может лично явиться в суд, а отказ не меняет сохранение")
+
+func _test_autumn_amnesty_counts_returned_grain_only_once() -> void:
+	var state := _autumn_finale_fixture("mercy")
+	_expect(NIGHT_ORDERS.confirmed(state), "Амнистия должна наследовать проведённую сверку, не создавать её заново")
+	for choice: String in ["release", "verify"]:
+		var branch := WorldState.from_data(state.to_data())
+		var summer := branch.campaign_outcome.to_data()
+		var review: Dictionary = (branch.facts.get("night_order_review", {}) as Dictionary).duplicate(true)
+		var grain := int(branch.resources["grain"])
+		var treasury := branch.state_treasury
+		var order := branch.public_order
+		var reply := AUTUMN_COUNCIL.choose(branch, "court", choice)
+		var expected_grain := grain + (2 if choice == "release" else 0)
+		_expect(not reply.is_empty() and branch.resources["grain"] == expected_grain and branch.state_treasury == treasury,
+			"Амнистия принимает две меры только при реальной выдаче в княжеский амбар; опись не считается доходом")
+		_expect(branch.public_order == (mini(100, order + 1) if choice == "release" else order),
+			"Наблюдаемые последствия освобождения и ожидания проверки должны различаться")
+		_expect(branch.facts.get("night_order_review") == review and branch.campaign_outcome.to_data() == summer,
+			"Показания лодочников не должны задним числом менять летнее доказательство или финальную сцену")
+		branch = WorldState.from_data(branch.to_data())
+		var before := branch.to_data()
+		_expect(AUTUMN_COUNCIL.choose(branch, "court", "release").is_empty() and branch.to_data() == before,
+			"Сохранение не должно позволять повторно принять возвращённое лодочниками зерно")
+		var receipts := branch.consequence_log.filter(func(note: Dictionary) -> bool: return note.get("kind") == "autumn_council" and note.get("case") == "court")
+		_expect(receipts.size() == 1, "Осенняя амнистия должна оставлять ровно одну запись решения")
+
+func _test_autumn_closed_court_confirms_the_visit_without_inventing_a_verdict() -> void:
+	var state := _autumn_finale_fixture("purge", false, true)
+	_expect(state.facts.get("second_seal_order_proof") == true and NIGHT_ORDERS.confirmed(state),
+		"Закрытое осеннее дело может следовать отдельно доказанному раннему подлогу и ночной грамоте")
+	for choice: String in ["review_closed_list", "allow_family_visits"]:
+		var branch := WorldState.from_data(state.to_data())
+		var summer := branch.campaign_outcome.to_data()
+		var evidence := SEAL_CASE_FILE.entries(branch)
+		var review: Dictionary = (branch.facts.get("night_order_review", {}) as Dictionary).duplicate(true)
+		var daren := branch.characters["daren"] as CharacterState
+		var trust := daren.trust
+		var reply := AUTUMN_COUNCIL.choose(branch, "court", choice)
+		_expect(not reply.is_empty() and branch.facts.get("autumn_court_detail") == ("sealed_review" if choice == "review_closed_list" else "family_visit"),
+			"Передача закрытого списка и допуск семьи должны приводить к разным исполненным действиям")
+		_expect(daren.trust == trust + (-2 if choice == "review_closed_list" else 2),
+			"Дарен должен различать внешнюю проверку его списка и сохранение списка у него")
+		if choice == "allow_family_visits":
+			_expect(reply.contains("поговорила с ним при дежурном") and reply.contains("Список по-прежнему у него"),
+				"Разрешённое свидание должно состояться под надзором и не выдаваться за открытие списка или оправдание")
+		_expect(branch.facts.get("second_seal_order_proof") == true and branch.facts.get("night_order_review") == review
+			and SEAL_CASE_FILE.entries(branch) == evidence and branch.campaign_outcome.to_data() == summer,
+			"Решение о семейном посещении не должно создавать или стирать доказательства и летний снимок")
+		branch = WorldState.from_data(branch.to_data())
+		var before := branch.to_data()
+		_expect(AUTUMN_COUNCIL.choose(branch, "court", choice).is_empty() and branch.to_data() == before,
+			"После загрузки нельзя повторно исполнить семейный допуск или переписать его проверкой списка")
+
+func _test_autumn_relief_and_gate_choices_remain_independent_resource_actions() -> void:
+	var state := _autumn_rural_frontier_fixture("families")
+	_expect(state.facts.get("north_gate_followup") == "cargo_on_hold" and AUTUMN_COUNCIL.pending_count(state) == 3,
+		"К осени суд, недостающая выдача Гавриле и удержанный обоз должны оставаться тремя отдельными делами")
+	var summer := state.campaign_outcome.to_data()
+	var pending := AUTUMN_COUNCIL.pending_count(state)
+	var before := state.to_data()
+	_expect(not AUTUMN_COUNCIL.case_for(state, "relief").get("options", {}).get("dispatch", {}).get("enabled", true)
+		and AUTUMN_COUNCIL.choose(state, "relief", "dispatch").is_empty() and state.to_data() == before,
+		"Нельзя отправить недостающее зерно из пустого запаса или записать несостоявшуюся выдачу")
+	var poor := WorldState.from_data(state.to_data())
+	poor.state_treasury = 1
+	before = poor.to_data()
+	_expect(not AUTUMN_COUNCIL.case_for(poor, "north_gate").get("options", {}).get("cargo_stored", {}).get("enabled", true)
+		and AUTUMN_COUNCIL.choose(poor, "north_gate", "cargo_stored").is_empty() and poor.to_data() == before,
+		"Недостаток монет блокирует частное хранение без потери зерна и без записи решения")
+	var stored := WorldState.from_data(state.to_data())
+	var storage_gold := stored.state_treasury
+	_expect(not AUTUMN_COUNCIL.choose(stored, "north_gate", "cargo_stored").is_empty()
+		and stored.state_treasury == storage_gold - 2 and int(stored.resources["grain"]) == 0,
+		"Частное хранение стоит две монеты и не превращает удержанную муку в княжеский доход")
+	var grain := int(state.resources["grain"])
+	_expect(not AUTUMN_COUNCIL.choose(state, "north_gate", "cargo_admitted").is_empty()
+		and int(state.resources["grain"]) == grain + StoryTimeline.NORTH_GATE_FLOUR,
+		"Новый осенний досмотр действительно принимает четыре меры муки один раз")
+	_expect(AUTUMN_COUNCIL.pending_count(state) == pending - 1 and not AUTUMN_COUNCIL.case_for(state, "relief").has("record"),
+		"Решение у ворот не должно автоматически решать вопрос деревенской выдачи")
+	var treasury := state.state_treasury
+	grain = int(state.resources["grain"])
+	_expect(not AUTUMN_COUNCIL.choose(state, "relief", "dispatch").is_empty()
+		and int(state.resources["grain"]) == grain - StoryTimeline.RURAL_GRAIN_SHARE and state.state_treasury == treasury - 1,
+		"Поздняя помощь списывает ровно остаток по грамоте и одну монету за подводы")
+	_expect(state.facts.get("autumn_grain_delivery") == 0 and state.facts.get("north_gate_followup") == "cargo_on_hold"
+		and state.campaign_outcome.to_data() == summer, "Поздние выдача и досмотр не подменяют факты и снимок на конец лета")
+	state = WorldState.from_data(state.to_data())
+	before = state.to_data()
+	_expect(AUTUMN_COUNCIL.choose(state, "north_gate", "cargo_admitted").is_empty()
+		and AUTUMN_COUNCIL.choose(state, "relief", "dispatch").is_empty() and state.to_data() == before,
+		"Два независимых исполненных дела должны оставаться закрытыми после roundtrip")
+	var families := _autumn_rural_frontier_fixture("cargo", "mercy")
+	_expect(families.facts.get("north_gate_followup") == "families_waiting", "Ранее принятая мука не должна сама разрешать допуск семей")
+	before = families.to_data()
+	_expect(AUTUMN_COUNCIL.choose(families, "north_gate", "families_supplied").is_empty() and families.to_data() == before,
+		"Семьям нельзя обещать две меры при пустом запасе")
+	_expect(not AUTUMN_COUNCIL.choose(families, "court", "release").is_empty() and int(families.resources["grain"]) == 2,
+		"Возвращённое по амнистии зерно действительно доступно для другого осеннего дела")
+	_expect(not AUTUMN_COUNCIL.choose(families, "north_gate", "families_supplied").is_empty() and int(families.resources["grain"]) == 0,
+		"Хлеб семьям списывает ровно две меры после независимого возврата зерна")
+	var admitted := _autumn_rural_frontier_fixture("cargo")
+	grain = int(admitted.resources["grain"])
+	_expect(not AUTUMN_COUNCIL.choose(admitted, "north_gate", "families_admitted").is_empty() and int(admitted.resources["grain"]) == grain,
+		"Именной допуск меняет положение семей без фиктивной выдачи хлеба")
+	var missed := _autumn_finale_fixture("law")
+	_expect(missed.facts.get("north_gate_relief") == "missed"
+		and AUTUMN_COUNCIL.case_for(missed, "north_gate").get("options", {}).has("late_cargo"),
+		"Пропущенное летнее решение должно оставлять отдельный поздний выбор, а не терять семьи и обоз")
+	var late_summer := missed.campaign_outcome.to_data()
+	for choice: String in ["late_cargo", "late_shelter"]:
+		var branch := WorldState.from_data(missed.to_data())
+		grain = int(branch.resources["grain"])
+		var waiting := AUTUMN_COUNCIL.pending_count(branch)
+		_expect(not AUTUMN_COUNCIL.choose(branch, "north_gate", choice).is_empty()
+			and int(branch.resources["grain"]) == grain + (StoryTimeline.NORTH_GATE_FLOUR if choice == "late_cargo" else -2),
+			"Поздний приём обоза даёт четыре меры, а поздний кров расходует только две меры княжеского зерна")
+		_expect(branch.facts.get("north_gate_relief") == "missed" and branch.campaign_outcome.to_data() == late_summer
+			and AUTUMN_COUNCIL.pending_count(branch) == waiting - 1,
+			"Осенняя помощь не переписывает пропуск летом и закрывает ровно одно ожидающее дело")
+		if choice == "late_shelter":
+			_expect(branch.facts.get("north_shelter_result") == "outer_yard",
+				"При позднем размещении люди получают реальный кров снаружи, без неподтверждённого допуска в город")
+		branch = WorldState.from_data(branch.to_data())
+		before = branch.to_data()
+		_expect(AUTUMN_COUNCIL.choose(branch, "north_gate", choice).is_empty() and branch.to_data() == before,
+			"Позднее решение нельзя повторить ради второй выдачи муки или второго расхода на кров")
+	missed.resources["grain"] = 0
+	before = missed.to_data()
+	_expect(AUTUMN_COUNCIL.choose(missed, "north_gate", "late_shelter").is_empty() and missed.to_data() == before,
+		"Поздний кров также требует реальный запас хлеба, а невозможное решение инертно")
+
+func _test_autumn_miller_invoice_follows_only_actual_credit_delivery() -> void:
+	var state := _autumn_rural_frontier_fixture()
+	_expect(AUTUMN_COUNCIL.case_for(state, "miller_bill").is_empty(), "До заказа в долг у князя нет счёта мельника")
+	var treasury := state.state_treasury
+	var grain := int(state.resources["grain"])
+	var pending := AUTUMN_COUNCIL.pending_count(state)
+	_expect(not AUTUMN_COUNCIL.choose(state, "relief", "miller_credit").is_empty()
+		and state.state_treasury == treasury and int(state.resources["grain"]) == grain,
+		"Обоз мельника идёт к Гавриле и создаёт реальный долг без фиктивного прироста княжеских ресурсов")
+	var delivery: Dictionary = state.facts.get("autumn_relief_detail", {})
+	_expect(delivery.get("status") == "delivered_on_credit" and delivery.get("future_cost") == StoryTimeline.RURAL_GRAIN_SHARE
+		and not AUTUMN_COUNCIL.case_for(state, "miller_bill").is_empty() and AUTUMN_COUNCIL.pending_count(state) == pending,
+		"Подтверждённая доставка закрывает просьбу старост и открывает отдельный счёт, сохраняя число незаконченных дел")
+	state = WorldState.from_data(state.to_data())
+	var poor := WorldState.from_data(state.to_data())
+	poor.state_treasury = 0
+	var before := poor.to_data()
+	_expect(not AUTUMN_COUNCIL.case_for(poor, "miller_bill").get("options", {}).get("pay_now", {}).get("enabled", true)
+		and AUTUMN_COUNCIL.choose(poor, "miller_bill", "pay_now").is_empty() and poor.to_data() == before,
+		"Невозможная оплата счёта не должна обнулять долг или добавлять квитанцию")
+	for choice: String in ["pay_now", "first_receipts"]:
+		var branch := WorldState.from_data(state.to_data())
+		var summer := branch.campaign_outcome.to_data()
+		treasury = branch.state_treasury
+		grain = int(branch.resources["grain"])
+		var cost := int(branch.facts["autumn_relief_detail"]["future_cost"])
+		_expect(not AUTUMN_COUNCIL.choose(branch, "miller_bill", choice).is_empty(), "Счёт допускает немедленный расчёт или назначение первых пошлин")
+		_expect(branch.state_treasury == treasury - (cost if choice == "pay_now" else 0) and int(branch.resources["grain"]) == grain,
+			"Мельник получает ровно договорную оплату; обещанные пошлины ещё не означают расход или повторную доставку")
+		_expect(branch.facts["autumn_relief_detail"].get("payment") == ("paid" if choice == "pay_now" else "first_receipts")
+			and branch.campaign_outcome.to_data() == summer, "Оплата и назначение будущих поступлений хранят разные состояния, не переписывая лето")
+		branch = WorldState.from_data(branch.to_data())
+		before = branch.to_data()
+		_expect(AUTUMN_COUNCIL.case_for(branch, "miller_bill").has("record")
+			and AUTUMN_COUNCIL.choose(branch, "miller_bill", choice).is_empty() and branch.to_data() == before,
+			"Оплаченный или урегулированный счёт не должен повторно списывать деньги после загрузки")
 
 func _test_miron_hearing_promise_can_be_kept_or_repaired() -> void:
 	var state := WorldState.new()

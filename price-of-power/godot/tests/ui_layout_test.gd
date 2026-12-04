@@ -5,6 +5,7 @@ const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
+const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -164,6 +165,7 @@ func _run() -> void:
 	await _check_miron_pledge_followup(app, state)
 	await _check_vardan_compensation_followup(app, state)
 	await _check_hearing_and_epilogue(app, state)
+	await _check_autumn_credit_followup(app, state)
 	app.call("_open_secretary")
 	await _check_common_desktop_sizes(app)
 	_check_exit_confirmation(app)
@@ -2224,6 +2226,10 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	if not report.visible or open_ending.text != "Читать эпилог":
 		failures.append("Последняя сводка должна предложить перейти к эпилогу")
 	else:
+		chapter = await _check_autumn_report_court(app, chapter, report)
+		app.call("_close_secretary")
+		app.call("_open_period_report")
+		await process_frame
 		await _expand_period_details(report)
 		var report_labels: Array[String] = []
 		_collect_visible_label_text(report, report_labels)
@@ -2235,6 +2241,7 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 			failures.append("Последняя сводка должна закрыться и открыть итог главы")
 		if scroll.get_h_scroll_bar().visible:
 			failures.append("Эпилог должен помещаться без прокрутки вправо")
+		await _check_epilogue_topics(app, chapter)
 		await _click_secretary_choice(body, scroll, "Открытые дела")
 		var open_work: Array[String] = []
 		_collect_label_text(body, open_work)
@@ -2252,6 +2259,212 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 			failures.append("Летопись должна хранить именно отклик на решение о порядке суда")
 	app.call("_close_period_report")
 	app.call("_close_secretary")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_autumn_report_court(app: Node, chapter: WorldState, report: Control) -> WorldState:
+	if chapter.calendar.cycle != 19 or not chapter.campaign_outcome.generated:
+		failures.append("Осенние решения должны открываться из финальной сводки в девятнадцатом периоде")
+		return chapter
+	var entry := AUTUMN_COUNCIL.case_for(chapter, "court")
+	if entry.is_empty() or not entry.get("options", {}).has("return_guard"):
+		failures.append("После открытого закона должен быть доступен реальный вопрос о возвращении караульного")
+		return chapter
+	if not await _open_latest_report_contact(report, "К осенним решениям"):
+		return chapter
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var title := app.get("secretary_title") as Label
+	if str(app.get("secretary_page")) != "autumn_council" or title.text != AUTUMN_COUNCIL.TITLE \
+		or chapter.facts.get("autumn_council", {}).has("court"):
+		failures.append("Финальная сводка должна открывать список осенних дел, не выбирать их решения")
+	var records_before: Dictionary = chapter.facts.get("autumn_council", {}).duplicate(true)
+	var funds_before := chapter.state_treasury
+	await _click_secretary_choice(body, scroll, "Открытые дела")
+	if str(app.get("secretary_page")) != "obligations" or title.text != "Открытые дела" \
+		or _find_button(body, "← К осенним решениям") == null or _find_button(body, "← К итогу главы") != null:
+		failures.append("Открытые обязательства из осеннего совета должны возвращать в осенний совет, а не в эпилог")
+	await _click_secretary_choice(body, scroll, "← К осенним решениям")
+	if str(app.get("secretary_page")) != "autumn_council" or title.text != AUTUMN_COUNCIL.TITLE \
+		or chapter.facts.get("autumn_council", {}) != records_before or chapter.state_treasury != funds_before:
+		failures.append("Возврат из обязательств должен сохранять список осенних дел и не принимать решений за игрока")
+	for case_entry: Dictionary in AUTUMN_COUNCIL.entries(chapter):
+		if _find_button(body, str(case_entry["title"])) == null:
+			failures.append("Список осенних дел должен содержать реальную карточку «%s»" % case_entry["title"])
+	await _click_secretary_choice(body, scroll, str(entry["title"]))
+	if str(app.get("secretary_page")) != "autumn_case" or chapter.facts.has("autumn_court_detail"):
+		failures.append("Открытие осенней карточки суда не должно автоматически решать судьбу караульного")
+	await _check_autumn_compact_choices(app, entry)
+	var option_title := str(entry["options"]["return_guard"]["title"])
+	await _click_secretary_choice(body, scroll, option_title)
+	var record: Dictionary = chapter.facts.get("autumn_council", {}).get("court", {})
+	if record.get("choice") != "return_guard" or int(record.get("cycle", 0)) != 19 \
+		or chapter.facts.get("autumn_court_detail") != "guard_returned":
+		failures.append("Осеннее распоряжение должно действительно вернуть караульного и сохранить запись дела")
+	_check_autumn_result(body, entry, record)
+	chapter = _reload_autumn_autosave(app, chapter, "court")
+	await process_frame
+	_check_autumn_result(body, entry, chapter.facts.get("autumn_council", {}).get("court", {}))
+	await _click_secretary_choice(body, scroll, "← К осенним решениям")
+	await _click_secretary_choice(body, scroll, str(entry["title"]))
+	_check_autumn_result(body, entry, chapter.facts.get("autumn_council", {}).get("court", {}))
+	return chapter
+
+func _check_autumn_compact_choices(app: Node, terms: Dictionary) -> void:
+	var original_size := root.size
+	root.size = Vector2i(1024, 700)
+	await process_frame
+	await process_frame
+	var panel := app.get("secretary_panel") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var body := app.get("secretary_case_body") as Control
+	if not root.get_visible_rect().encloses(panel.get_global_rect()) \
+		or not panel.get_global_rect().encloses(scroll.get_global_rect()) or scroll.get_h_scroll_bar().visible:
+		failures.append("Осеннее дело и его прокрутка должны помещаться в минимальном поддерживаемом окне 1024×700")
+	for option: Dictionary in terms.get("options", {}).values():
+		var button := _find_button(body, str(option["title"]))
+		if button == null:
+			failures.append("В компактном осеннем деле должно оставаться доступным каждое решение")
+			continue
+		scroll.ensure_control_visible(button)
+		await process_frame
+		if not scroll.get_global_rect().encloses(button.get_global_rect()) \
+			or button.get_global_rect().size.x <= 0 or button.get_global_rect().size.y < 40:
+			failures.append("Каждый осенний вариант должен целиком открываться прокруткой и сохранять доступную область нажатия")
+	root.size = original_size
+	await process_frame
+	await process_frame
+
+func _check_autumn_result(body: Control, terms: Dictionary, record: Dictionary) -> void:
+	var result := body.get_node_or_null("AutumnCaseResult") as Label
+	if record.is_empty() or result == null or result.text != str(record.get("outcome", "")):
+		failures.append("После осеннего решения нужен видимый канонический результат AutumnCaseResult")
+	for option: Dictionary in terms.get("options", {}).values():
+		if _find_button(body, str(option["title"])) != null:
+			failures.append("Уже выполненное осеннее дело не должно снова предлагать прежние решения")
+
+func _reload_autumn_autosave(app: Node, chapter: WorldState, case_id: String) -> WorldState:
+	var restored := CampaignSaveService.load_campaign(autosave_path)
+	var expected: Dictionary = chapter.facts.get("autumn_council", {}).get(case_id, {})
+	var record: Dictionary = restored.facts.get("autumn_council", {}).get(case_id, {}) if restored != null else {}
+	if restored == null or expected.is_empty() or record.get("choice") != expected.get("choice") \
+		or record.get("outcome") != expected.get("outcome") or int(record.get("cycle", 0)) != 19:
+		failures.append("Настоящее автосохранение должно переносить выбранное осеннее дело %s" % case_id)
+		return chapter
+	app.set("state", restored)
+	app.call("_refresh_ui", "Осеннее распоряжение восстановлено из автосохранения")
+	return restored
+
+func _check_epilogue_topics(app: Node, chapter: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var picker := body.get_node_or_null("EpilogueTopics") as OptionButton
+	var summaries := chapter.campaign_outcome.summary_lines
+	if picker == null or picker.item_count != mini(4, summaries.size()) or picker.item_count < 2:
+		failures.append("В эпилоге должен быть один переключаемый список тем вместо всех длинных итогов сразу")
+		return
+	var labels: Array[String] = []
+	_collect_visible_label_text(body, labels)
+	var visible_count := 0
+	for summary: String in summaries:
+		if labels.has(summary):
+			visible_count += 1
+	if visible_count != 1 or not labels.has(summaries[0]):
+		failures.append("Эпилог должен сначала показывать только первую выбранную тему")
+	for target in [picker.item_count - 1, 0]:
+		scroll.ensure_control_visible(picker)
+		await process_frame
+		_click(picker.get_global_rect().get_center())
+		await process_frame
+		var popup := picker.get_popup()
+		if not popup.visible:
+			failures.append("Выбор темы эпилога должен открываться настоящим нажатием")
+			break
+		for step in range(picker.item_count + 1):
+			if popup.get_focused_item() == target:
+				break
+			_press_key(KEY_DOWN)
+			await process_frame
+		_press_key(KEY_ENTER)
+		await process_frame
+		labels.clear()
+		_collect_visible_label_text(body, labels)
+		visible_count = 0
+		for summary: String in summaries:
+			if labels.has(summary):
+				visible_count += 1
+		if picker.selected != target or visible_count != 1 or not labels.has(summaries[target]):
+			failures.append("Переключение темы эпилога должно заменять единственную открытую сводку")
+
+func _check_autumn_credit_followup(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "east_gate_witness", "seal")
+	while chapter.calendar.cycle < 9:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "savva_at_chapel", "safe_passage")
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "grain_restitution", "court")
+	while chapter.calendar.cycle < 12:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "grain_debt_hearing", "creditor")
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "rural_repair", "winter_credit")
+	while chapter.calendar.cycle < 18:
+		chapter.advance_period()
+	chapter.resources["grain"] = 0
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка осеннего зерна и счёта мельника")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var entry := AUTUMN_COUNCIL.case_for(chapter, "relief")
+	if entry.is_empty() or not entry.get("options", {}).has("miller_credit"):
+		failures.append("Невыполненная осенняя грамота должна открывать помощь через мельника")
+	elif await _open_latest_report_contact(report, "К осенним решениям"):
+		var body := app.get("secretary_case_body") as Control
+		var scroll := app.get("secretary_scroll") as ScrollContainer
+		await _click_secretary_choice(body, scroll, str(entry["title"]))
+		var funds_before := chapter.state_treasury
+		var credit_title := str(entry["options"]["miller_credit"]["title"])
+		await _click_secretary_choice(body, scroll, credit_title)
+		var delivery: Dictionary = chapter.facts.get("autumn_relief_detail", {})
+		if delivery.get("status") != "delivered_on_credit" or delivery.has("payment") \
+			or int(delivery.get("future_cost", 0)) < 1 or chapter.state_treasury != funds_before:
+			failures.append("Заказ зерна в кредит должен создать отдельный счёт, не списывая деньги немедленно")
+		_check_autumn_result(body, entry, chapter.facts.get("autumn_council", {}).get("relief", {}))
+		await _click_secretary_choice(body, scroll, "← К осенним решениям")
+		var bill := AUTUMN_COUNCIL.case_for(chapter, "miller_bill")
+		if bill.is_empty() or not bill.get("options", {}).has("pay_now"):
+			failures.append("После доставки в кредит должно появиться новое дело со счётом мельника")
+		else:
+			await _click_secretary_choice(body, scroll, str(bill["title"]))
+			await _check_autumn_compact_choices(app, bill)
+			if chapter.facts.get("autumn_council", {}).has("miller_bill") or delivery.has("payment"):
+				failures.append("Открытие счёта мельника должно оставлять выбор об оплате игроку")
+			var cost := int(delivery["future_cost"])
+			await _click_secretary_choice(body, scroll, str(bill["options"]["pay_now"]["title"]))
+			if chapter.facts.get("autumn_relief_detail", {}).get("payment") != "paid" or chapter.state_treasury != funds_before - cost \
+				or chapter.facts.get("autumn_council", {}).get("miller_bill", {}).get("choice") != "pay_now":
+				failures.append("Выбранная оплата должна закрыть счёт мельника и один раз списать его цену")
+			_check_autumn_result(body, bill, chapter.facts.get("autumn_council", {}).get("miller_bill", {}))
+			chapter = _reload_autumn_autosave(app, chapter, "miller_bill")
+			await process_frame
+			await _click_secretary_choice(body, scroll, "← К осенним решениям")
+			await _click_secretary_choice(body, scroll, str(bill["title"]))
+			if chapter.facts.get("autumn_relief_detail", {}).get("payment") != "paid" or chapter.state_treasury != funds_before - cost:
+				failures.append("Повторное открытие и загрузка оплаченного счёта не должны повторно списывать цену")
+			_check_autumn_result(body, bill, chapter.facts.get("autumn_council", {}).get("miller_bill", {}))
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
 

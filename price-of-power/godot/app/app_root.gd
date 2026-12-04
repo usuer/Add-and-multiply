@@ -15,6 +15,8 @@ const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.g
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
+const CHAPTER_OBLIGATIONS := preload("res://simulation/chapter_obligations.gd")
+const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
@@ -32,7 +34,7 @@ const PERIOD_CASE_CAPTIONS := {
 const PERIOD_MAP_CAPTIONS := {
 	"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
 	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
-	"night_review": "К сверке ночных приказов"
+	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
@@ -109,6 +111,8 @@ var opening_step: int = 0
 var agenda_section: String = ""
 var dossier_return_page: String = "agenda"
 var night_review_return_page: String = "agenda"
+var autumn_case_id: String = ""
+var obligations_return_page: String = "epilogue"
 var political_return_page: String = "agenda"
 var political_groups: Array[String] = []
 var political_group_index: int = 0
@@ -875,6 +879,12 @@ func _refresh_secretary_case() -> void:
 		"epilogue":
 			_add_campaign_outcome()
 			return
+		"autumn_council":
+			_add_autumn_council()
+			return
+		"autumn_case":
+			_add_autumn_case()
+			return
 		"obligations":
 			_add_chapter_obligations()
 			return
@@ -1208,6 +1218,12 @@ func _add_story_history() -> void:
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	if not verdict.is_empty():
 		history.push_front({"cycle": int(verdict["cycle"]), "title": "Дело о подложных приказах", "choice": verdict["title"], "outcome": verdict["outcome"], "reactions": verdict.get("reactions", [])})
+	var autumn_records: Dictionary = state.facts.get("autumn_council", {})
+	var autumn_history := autumn_records.values()
+	autumn_history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("sequence", 0)) < int(b.get("sequence", 0)))
+	for record: Dictionary in autumn_history:
+		history.push_front({"cycle": int(record["cycle"]), "title": record["title"], "choice": record["choice_title"],
+			"outcome": record["outcome"], "reactions": record.get("reactions", [])})
 	if history.size() > 6:
 		history.resize(6)
 	if state.opening_followup.status == OpeningFollowup.Status.RESOLVED:
@@ -1383,6 +1399,8 @@ func _add_secretary_page_link(caption: String, page: String) -> void:
 	button.custom_minimum_size.y = 40
 	if page == "dossier":
 		button.pressed.connect(_set_seal_dossier.bind(true, secretary_page))
+	elif page == "obligations":
+		button.pressed.connect(_open_chapter_obligations.bind(secretary_page))
 	else:
 		button.pressed.connect(_set_secretary_page.bind(page))
 	secretary_case_body.add_child(button)
@@ -1683,33 +1701,101 @@ func _add_campaign_outcome() -> void:
 	resolve_opening_button.visible = false
 	if not outcome.closing_scene.is_empty():
 		_add_secretary_text(outcome.closing_scene)
-	if not outcome.obligations.is_empty():
-		_add_secretary_page_link("Открытые дела · %d" % outcome.obligations.size(), "obligations")
+	if not AUTUMN_COUNCIL.entries(state).is_empty():
+		var caption := "К осенним решениям" if AUTUMN_COUNCIL.pending_count(state) > 0 else "Итоги осенних решений"
+		_add_secretary_page_link(caption, "autumn_council")
+	var obligations := CHAPTER_OBLIGATIONS.entries(state)
+	if not obligations.is_empty():
+		_add_secretary_page_link("Открытые дела · %d" % obligations.size(), "obligations")
 	const TOPICS := ["Княжество", "Семья", "Северная граница", "Порядок у власти"]
-	for index in outcome.summary_lines.size():
-		if index < TOPICS.size():
-			var subject := Label.new()
-			subject.text = TOPICS[index]
-			subject.modulate = Color("d9bd72")
-			secretary_case_body.add_child(subject)
-		var summary := Label.new()
-		summary.text = outcome.summary_lines[index]
-		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		secretary_case_body.add_child(summary)
-	secretary_case_body.add_child(HSeparator.new())
-	var hook := Label.new()
-	hook.text = outcome.continuation_hook
-	hook.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hook.modulate = Color("e0a96b")
-	secretary_case_body.add_child(hook)
+	if not outcome.summary_lines.is_empty():
+		var topics := OptionButton.new()
+		topics.name = "EpilogueTopics"
+		topics.custom_minimum_size.y = 44
+		for index in mini(outcome.summary_lines.size(), TOPICS.size()):
+			topics.add_item(TOPICS[index])
+		secretary_case_body.add_child(topics)
+		var summary := _add_secretary_text(outcome.summary_lines[0])
+		topics.item_selected.connect(func(index: int): summary.text = outcome.summary_lines[index])
+	if not state.facts.has("autumn_council") and not outcome.continuation_hook.is_empty():
+		secretary_case_body.add_child(HSeparator.new())
+		_add_secretary_text(outcome.continuation_hook, Color("e0a96b"))
 	_add_secretary_page_link("Открыть летопись и донесения", "agenda")
+
+func _open_autumn_council() -> void:
+	_close_period_report()
+	if not secretary_panel.visible:
+		_open_secretary()
+	_set_secretary_page("autumn_council")
+
+func _add_autumn_council() -> void:
+	secretary_title.text = AUTUMN_COUNCIL.TITLE
+	secretary_introduction.text = "Начало сентября. Совет разбирает, что стало с решениями лета."
+	resolve_opening_button.visible = false
+	_add_secretary_page_link("← К итогу главы", "epilogue")
+	for entry: Dictionary in AUTUMN_COUNCIL.entries(state):
+		var caption := str(entry["title"])
+		if entry.has("record"):
+			caption += " · решение записано"
+		_add_secretary_button(caption, _open_autumn_case.bind(str(entry["id"])))
+	var obligations := CHAPTER_OBLIGATIONS.entries(state)
+	if not obligations.is_empty():
+		_add_secretary_page_link("Открытые дела · %d" % obligations.size(), "obligations")
+
+func _open_autumn_case(case_id: String) -> void:
+	autumn_case_id = case_id
+	_set_secretary_page("autumn_case")
+
+func _add_autumn_case() -> void:
+	var entry := AUTUMN_COUNCIL.case_for(state, autumn_case_id)
+	secretary_title.text = str(entry.get("title", AUTUMN_COUNCIL.TITLE))
+	secretary_introduction.text = "Начало сентября"
+	resolve_opening_button.visible = false
+	_add_secretary_page_link("← К осенним решениям", "autumn_council")
+	if entry.is_empty():
+		return
+	if entry.has("record"):
+		var record: Dictionary = entry["record"]
+		_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
+		_add_secretary_text(str(record["outcome"])).name = "AutumnCaseResult"
+		var changes := PackedStringArray()
+		for change: Dictionary in record.get("changes", []):
+			changes.append("%s %d → %d" % [change["label"], int(change["before"]), int(change["after"])])
+		if not changes.is_empty():
+			_add_secretary_text(" · ".join(changes), Color("d9bd72"))
+		_add_political_reactions(record.get("reactions", []))
+		return
+	_add_secretary_text(str(entry["context"]))
+	for choice_id: String in entry["options"]:
+		var option: Dictionary = entry["options"][choice_id]
+		var caption := str(option["title"])
+		if not str(option.get("reason", "")).is_empty():
+			caption += "\n" + str(option["reason"])
+		var button := _add_secretary_button(caption, _choose_autumn_option.bind(choice_id))
+		button.disabled = not option.get("enabled", true)
+
+func _choose_autumn_option(choice_id: String) -> void:
+	if AUTUMN_COUNCIL.choose(state, autumn_case_id, choice_id).is_empty():
+		return
+	var save_error := CampaignSaveService.save_campaign(state, autosave_path)
+	var notice := "Осеннее распоряжение записано."
+	if save_error != OK:
+		notice += " Автосохранение не записалось: %s" % error_string(save_error)
+	_play_ui_sound("decision")
+	_refresh_ui(notice)
+	_set_secretary_page("autumn_case")
+
+func _open_chapter_obligations(return_page: String) -> void:
+	obligations_return_page = return_page
+	_set_secretary_page("obligations")
 
 func _add_chapter_obligations() -> void:
 	secretary_title.text = "Открытые дела"
-	secretary_introduction.text = "Что оставалось нерешённым к началу осени"
+	secretary_introduction.text = "Какие дела ещё ждут решения или исполнения."
 	resolve_opening_button.visible = false
-	_add_secretary_page_link("← К итогу главы", "epilogue")
-	for entry: Dictionary in state.campaign_outcome.obligations:
+	var back := "← К осенним решениям" if obligations_return_page == "autumn_council" else "← К итогу главы"
+	_add_secretary_page_link(back, obligations_return_page)
+	for entry: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
 		secretary_case_body.add_child(HSeparator.new())
 		_add_secretary_text(str(entry["title"]), Color("d9bd72"))
 		_add_secretary_text(str(entry["text"]))
@@ -2929,13 +3015,18 @@ func _step_period_report(step: int) -> void:
 	var latest_index := state.period_archive.size()
 	period_report_index = clampi(period_report_index + step, 0, latest_index)
 	var report: Dictionary = state.period_report if period_report_index == latest_index else state.period_archive[period_report_index]
-	var map_caption := str(PERIOD_MAP_CAPTIONS.get(_period_report_map_case(), ""))
+	var map_case := _period_report_map_case()
+	var map_caption := str(PERIOD_MAP_CAPTIONS.get(map_case, ""))
+	if map_case == "autumn" and AUTUMN_COUNCIL.pending_count(state) == 0:
+		map_caption = "Итоги осенних решений"
 	var case_caption := str(PERIOD_CASE_CAPTIONS.get(_period_report_case(), ""))
 	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption, case_caption)
 
 func _period_report_map_case() -> String:
 	if period_report_index != state.period_archive.size():
 		return ""
+	if not AUTUMN_COUNCIL.entries(state).is_empty():
+		return "autumn"
 	if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and LOWLAND_RELIEF.first_stop_pending(state):
 		return "relief"
 	if state.period_report.get("samuil_audience", false) and WINTER_CONVOY.samuil_present(state):
@@ -2974,6 +3065,8 @@ func _open_report_map_followup() -> void:
 			_show_winter_search()
 		"night_review":
 			_open_night_review()
+		"autumn":
+			_open_autumn_council()
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
@@ -3102,8 +3195,15 @@ func _refresh_ui(message: String) -> void:
 	notice_label.text = message
 	advance_button.disabled = state.calendar.is_demo_complete()
 	var final_period := state.calendar.month_index == CampaignCalendar.MONTH_NAMES.size() - 1 and state.calendar.period == CampaignCalendar.Period.END
-	advance_button.text = "Завершить главу" if final_period or advance_button.disabled else "Завершить период"
-	advance_button.tooltip_text = "После этого откроется эпилог. Оставшиеся решения можно принять сейчас." if final_period else "Пройдёт треть месяца. Игра покажет итоги и создаст автосохранение."
+	if advance_button.disabled:
+		advance_button.text = "Первая глава завершена"
+		advance_button.tooltip_text = "Итог главы и осенние решения доступны в канцелярии."
+	elif final_period:
+		advance_button.text = "Завершить главу"
+		advance_button.tooltip_text = "После этого откроется эпилог. Оставшиеся решения можно принять сейчас."
+	else:
+		advance_button.text = "Завершить период"
+		advance_button.tooltip_text = "Пройдёт треть месяца. Игра покажет итоги и создаст автосохранение."
 	period_report_button.visible = not state.period_report.is_empty()
 	_refresh_map_guidance()
 	if cases_button != null:
@@ -3178,6 +3278,8 @@ func _refresh_map_guidance() -> void:
 	task_switch_button.visible = not other.is_empty()
 	task_switch_button.text = str(other.get("title", ""))
 	var step := state.guide.next_step(state) if not has_task else {}
+	if not has_task and AUTUMN_COUNCIL.pending_count(state) > 0:
+		step = {"text": "В совете ждут ответа по осенним делам.", "caption": "К осенним решениям"}
 	var guide_row := objectives_label.get_parent() as Control
 	guide_row.visible = not step.is_empty()
 	objectives_label.text = str(step.get("text", ""))
@@ -3189,6 +3291,9 @@ func _refresh_map_guidance() -> void:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
 func _follow_campaign_guide() -> void:
+	if AUTUMN_COUNCIL.pending_count(state) > 0:
+		_open_autumn_council()
+		return
 	match state.guide.next_step(state).get("action"):
 		"secretary":
 			_open_secretary()

@@ -14,7 +14,15 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	if not family.is_empty():
 		result.append({"title": "Караул у детской", "text": family})
 
-	if facts.get("rural_repair") == "winter_credit":
+	var autumn_relief: Dictionary = facts.get("autumn_relief_detail", {})
+	if autumn_relief.get("status") == "delivered_on_credit":
+		var amount := int(autumn_relief.get("future_cost", 0))
+		if amount > 0 and autumn_relief.get("payment") != "paid":
+			var text := "Гаврила подтвердил доставку. Мельнику причитается %s на осеннем торге." % _coin_amount(amount)
+			if autumn_relief.get("payment") == "first_receipts":
+				text = "Гаврила подтвердил доставку. Мельнику причитается %s из первых сборов осеннего торга." % _coin_amount(amount)
+			result.append({"title": "Расчёт с мельником за осеннее зерно", "text": text})
+	elif autumn_relief.is_empty() and facts.get("rural_repair") == "winter_credit":
 		var delivered := int(facts.get("autumn_grain_delivery", -1))
 		var share := StoryTimeline.RURAL_GRAIN_SHARE
 		if delivered < 0:
@@ -22,7 +30,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		elif delivered < share:
 			var text := "Писарь записал для деревень %d из обещанных %d мер. Лада ждёт, когда двор скажет, откуда взять остаток." % [delivered, share]
 			result.append({"title": "Осенняя выдача зерна", "text": text})
-	elif facts.get("grain_debt_verdict") == "creditor" and facts.get("rural_repair", "") in ["", "missed"]:
+	elif autumn_relief.is_empty() and facts.get("grain_debt_verdict") == "creditor" and facts.get("rural_repair", "") in ["", "missed"]:
 		var request := "Мельник получил спорное зерно в счёт старого долга. Лада просит назначить встречу со старостами: они ждут ответа, выделит ли им двор зерно из княжеского запаса."
 		if facts.get("rural_repair") == "missed":
 			request = "Гаврила дождался отъезда последней телеги. Лада оставила в канцелярии его список дворов, которые всё ещё ждут решения о выдаче зерна."
@@ -49,7 +57,20 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			petition = "Семья получила расписку о приёме прошения. Теперь она ждёт дату отдельного слушания о приказе из замка."
 		result.append({"title": "Прошение семьи чиновника", "text": petition})
 	if facts.get("own_payment_registered", false):
-		result.append({"title": "Выплата за лодки с подписью князя", "text": "Судьи приняли вашу расписку. Вам предстоит объяснить, что вы поручили перевозчику и за что заплатили. Решения по выплате пока нет."})
+		var payment := "Судьи приняли вашу расписку. Вам предстоит объяснить, что вы поручили перевозчику и за что заплатили."
+		match str(facts.get("autumn_court_detail", "")):
+			"own_payment_answered": payment = "Ваше объяснение записано при старшинах. Судья ждёт показаний перевозчика, прежде чем подвести итог."
+			"carrier_called": payment = "Гонец увёз вызов перевозчику. Судья выслушает его и затем снова позовёт вас."
+		result.append({"title": "Выплата за лодки с подписью князя", "text": payment})
+	match str(facts.get("autumn_court_detail", "")):
+		"conditional_release":
+			result.append({"title": "Явка лодочников", "text": "Лодочники вернули княжеское зерно и обязались прийти по вызову. Писец ещё проверяет, кто их нанял и куда делся частный груз."})
+		"awaiting_receipts":
+			result.append({"title": "Опись двух грузов", "text": "Зерно опечатано. Лодочники ждут в приходском дворе, пока судьи проверяют их рассказ и требование о пропавшем ящике."})
+		"sealed_review":
+			result.append({"title": "Проверка задержаний", "text": "Судьи получили закрытую копию списка. Они запросили распоряжение о задержании писца."})
+		"family_visit":
+			result.append({"title": "Положение задержанного писца", "text": "Сестра увидела брата. Следующее свидание записано, основания задержания семья от Дарена ещё не получила."})
 	var review: Dictionary = facts.get("night_order_review", {})
 	if not review.is_empty():
 		var inquiry := "Судьям предстоит выяснить, кто принёс подложную грамоту к складу и от чьего имени действовал."
@@ -82,6 +103,20 @@ static func _family_guard_text(facts: Dictionary) -> String:
 
 static func _north_gate_text(facts: Dictionary) -> String:
 	var shelter := str(facts.get("north_shelter_result", ""))
+	var shelter_gap := " Лада ещё ждёт распоряжения о жилье для семей." if shelter == "unassigned" else ""
+	match str(facts.get("autumn_gate_detail", "")):
+		"late_cargo":
+			return "Муку приняли в амбар. Семьи ждут у ворот. Лада просит прислать писаря и разместить их в сторожевом дворе."
+		"late_shelter":
+			return "Семьи ночуют в сторожевом дворе. Писарь ещё ищет поручителей для допуска в город. Возчики увезли муку на соседний торг."
+		"cargo_admitted":
+			return shelter_gap.strip_edges()
+		"cargo_stored":
+			return "Мука в сухом частном складе. Покупателю и возчикам нужно представить исправленную накладную перед выдачей." + shelter_gap
+		"families_admitted":
+			return "Семьи получили пропуска на неделю под поручительство местных хозяев. К концу недели писцу нужно проверить, кто останется в городе."
+		"families_supplied":
+			return "Семьям выдали хлеб. Писарь продолжает искать поручителей для допуска в город." + shelter_gap
 	var followup := str(facts.get("north_gate_followup", ""))
 	var text := ""
 	match followup:
@@ -97,9 +132,10 @@ static func _north_gate_text(facts: Dictionary) -> String:
 			"cargo": text = "Мука в городе, но по последней записи семьи ещё ждут допуска."
 			"families": text = "Семьи впустили. Писарь ещё не записал, пропустили ли обоз с мукой."
 			"missed": text = "Семьи остались у ворот. Возчики отвели муку под навес, пока караул ждал распоряжения."
-	if shelter == "unassigned":
-		text = (text + " Лада ещё ждёт распоряжения о жилье для семей.").strip_edges()
-	return text
+	return (text + shelter_gap).strip_edges()
+
+static func _coin_amount(amount: int) -> String:
+	return "%d %s" % [amount, "монета" if amount == 1 else "монеты"]
 
 static func _vardan_hearing_text(facts: Dictionary) -> String:
 	match str(facts.get("vardan_stance", "")):
