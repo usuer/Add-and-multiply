@@ -150,8 +150,10 @@ func _run() -> void:
 	await _check_authority_confirmation(app, state)
 	await _check_family_letter_from_secretary(app, state)
 	await _check_lowland_route_from_map(app, state)
+	await _check_granary_roof_from_marta(app, state)
 	await _check_winter_convoy_from_map(app, state)
 	await _check_winter_convoy_from_map(app, state, true)
+	await _check_winter_convoy_secretary_fallback(app, state)
 	await _check_witness_household_from_map(app, state)
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
@@ -278,10 +280,15 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 		failures.append("Сводка должна предлагать открыть дело о протечке")
 	_click(secretary.get_global_rect().get_center())
 	await process_frame
-	if overlay.visible or not app.get("secretary_panel").visible \
-		or _find_button(app.get("secretary_case_body"), "Вынести старые накладные") == null:
-		failures.append("Из повторно открытой сводки должно открываться именно дело о протечке")
-	app.call("_close_secretary")
+	var roof_location := app.get("location_scene") as Control
+	if overlay.visible or not roof_location.visible or roof_location.get("location_id") != "granary" \
+		or roof_location.get("active_person") != "granary_keeper" or roof_location.get("active_case_id") != "granary_roof" \
+		or not roof_location.get("dialogue_layer").visible \
+		or _find_button(roof_location.get("dialogue_options"), "Вынести старые накладные") == null:
+		failures.append("Кнопка «К делу о протечке» должна открывать разговор с Мартой именно о крыше, отдельно от доставки зерна")
+	if state.story_timeline.resolved.has("granary_roof"):
+		failures.append("Переход из сводки к Марте не должен выбирать способ спасения мешков и накладных")
+	app.call("_close_location_scene")
 
 func _check_playable_prologue(app: Node) -> void:
 	var intro := app.get("intro_overlay") as Control
@@ -1099,6 +1106,64 @@ func _check_lowland_route_from_map(app: Node, original: WorldState) -> void:
 	app.call("_refresh_ui", "Кампания продолжается")
 	map.call("reset_overview")
 
+func _check_granary_roof_from_marta(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка протечки через разговор с Мартой")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var roof := report.get("secretary_button") as Button
+	if not report.visible or not roof.is_visible_in_tree() or roof.text != "К делу о протечке":
+		failures.append("Во втором периоде сводка должна отдельно предлагать дело о протечке")
+	else:
+		_click(roof.get_global_rect().get_center())
+		await process_frame
+		var location := app.get("location_scene") as Control
+		if report.visible or not location.visible or location.get("active_person") != "granary_keeper" \
+			or location.get("active_case_id") != "granary_roof" or not location.get("dialogue_layer").visible:
+			failures.append("Протечка должна открываться в личном разговоре с Мартой у амбаров")
+		else:
+			var event := chapter.story_timeline.contextual_definition(chapter, "granary_roof")
+			var inspect := str(event.get("choices", {}).get("inspect", ""))
+			var fatigue_before := chapter.ruler_fatigue
+			var relief_before: Dictionary = chapter.facts.get(LOWLAND_RELIEF.CASE_ID, {}).duplicate(true)
+			var choices_before := chapter.story_timeline.resolved.size()
+			await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), inspect)
+			if chapter.story_timeline.resolved.get("granary_roof", {}).get("choice") != "inspect" \
+				or chapter.story_timeline.resolved.size() != choices_before + 1:
+				failures.append("Решение Марты должно записывать одно каноническое решение granary_roof")
+			if chapter.ruler_fatigue != fatigue_before + 4 \
+				or chapter.facts.get(LOWLAND_RELIEF.CASE_ID, {}) != relief_before:
+				failures.append("Разговор о крыше должен один раз учитывать усталость и не решать вместо него дело о доставке зерна")
+			var answer := location.get("dialogue_answer") as Label
+			if not answer.visible or answer.text != chapter.story_timeline.outcome("granary_roof"):
+				failures.append("В разговоре с Мартой должен сразу появляться канонический результат спасения накладных")
+			var fatigue_after := chapter.ruler_fatigue
+			var record: Dictionary = chapter.story_timeline.resolved.get("granary_roof", {}).duplicate(true)
+			await _close_lowland_contact(location)
+			app.call("_on_illustrated_building_selected", &"granary")
+			await process_frame
+			var actor := (location.get("person_actors") as Dictionary).get("granary_keeper") as Control
+			if actor == null:
+				failures.append("После решения протечки Марта должна оставаться доступна у амбаров")
+			else:
+				_click(actor.get_global_rect().get_center())
+				await process_frame
+				if chapter.ruler_fatigue != fatigue_after or chapter.story_timeline.resolved.get("granary_roof", {}) != record \
+					or _find_button(location.get("dialogue_options"), inspect) != null:
+					failures.append("Повторный вход к Марте не должен повторять выбор, расход усталости или запись результата")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
+
 func _check_winter_convoy_from_map(app: Node, original: WorldState, through_family: bool = false) -> void:
 	var chapter := WorldState.new()
 	chapter.opening_decision.choose_funeral("modest")
@@ -1155,11 +1220,20 @@ func _check_winter_convoy_from_map(app: Node, original: WorldState, through_fami
 			for cycle in range(chapter.calendar.cycle, chapter.story_timeline.opening_cycle("east_gate_witness")):
 				_click(advance.get_global_rect().get_center())
 				await process_frame
-				if report.visible:
+				if report.visible and chapter.calendar.cycle < chapter.story_timeline.opening_cycle("east_gate_witness"):
 					_press_key(KEY_ESCAPE)
 					await process_frame
-			await _click_tracked_task(app, ["temple"])
-			if await _open_map_contact(app, "temple", "samuil", "winter_convoy"):
+			if not report.visible:
+				app.call("_open_period_report")
+				await process_frame
+			var testimony_before: Variant = chapter.facts.get("bridge_testimony")
+			if await _open_latest_report_contact(report, "К Самуилу в храм"):
+				if report.visible or not location.visible or location.get("location_id") != "temple" \
+					or location.get("active_person") != "samuil" or location.get("active_case_id") != WINTER_CONVOY.CASE_ID \
+					or not location.get("dialogue_layer").visible:
+					failures.append("Кнопка сводки должна сразу открывать разговор с Самуилом в храме по делу зимнего обоза")
+				if chapter.facts.get("bridge_testimony") != testimony_before or chapter.story_timeline.resolved.has("east_gate_witness"):
+					failures.append("Открытие разговора из сводки не должно выбирать показание за игрока")
 				var testimony := "seal" if through_family else "public"
 				await _click_winter_option(location, chapter, "samuil", "winter_testimony_" + testimony)
 				if not location.get("dialogue_answer").visible:
@@ -1169,9 +1243,70 @@ func _check_winter_convoy_from_map(app: Node, original: WorldState, through_fami
 					failures.append("Решение в храме должно сохранить показание и закрыть поиск")
 				if through_family and chapter.facts.get("bridge_witness_refuge") != "safe_house":
 					failures.append("Семья должна получить обещанное укрытие после закрытого разговора в храме")
+				var reopen := app.get("period_report_button") as Button
+				_click(reopen.get_global_rect().get_center())
+				await process_frame
+				if not report.visible or report.get("map_followup_button").is_visible_in_tree():
+					failures.append("После показания Самуила из повторно открытых итогов должен исчезнуть переход к завершённому разговору")
+				if report.visible:
+					_press_key(KEY_ESCAPE)
+					await process_frame
 				if switch.visible or not tracker.text.contains(relief_title):
 					failures.append("После разговора карта должна вернуться к оставшемуся делу Гаврилы")
 				await _click_tracked_task(app, ["granary"])
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
+
+func _check_winter_convoy_secretary_fallback(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка поиска Самуила через канцелярию")
+	app.call("_open_secretary")
+	await process_frame
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var testimony_before: Variant = chapter.facts.get("bridge_testimony")
+	var witness := chapter.story_timeline.contextual_definition(chapter, "east_gate_witness")
+	if _find_button(body, "Разыскать Самуила") == null:
+		failures.append("Без найденной зацепки в четвёртом периоде канцелярия должна предлагать разыскать Самуила")
+	for caption: String in witness.get("choices", {}).values():
+		if _find_button(body, caption) != null:
+			failures.append("Пока Самуил не найден, канцелярия не должна предлагать решения о его показании")
+	await _click_secretary_choice(body, scroll, "Разыскать Самуила")
+	if str(app.get("secretary_page")) != "winter_search" or not app.get("secretary_panel").visible \
+		or _find_button(body, "Пригласить Самуила через канцелярию") == null:
+		failures.append("Поиск Самуила должен открывать отдельную страницу с действием канцелярии")
+	if chapter.facts.has("winter_convoy_method") or chapter.facts.get("bridge_testimony") != testimony_before \
+		or chapter.story_timeline.resolved.has("east_gate_witness"):
+		failures.append("Открытие страницы поиска не должно выбирать способ расследования или показание")
+	for caption: String in witness.get("choices", {}).values():
+		if _find_button(body, caption) != null:
+			failures.append("Страница поиска не должна подменять личный разговор с Самуилом готовыми решениями")
+	await _click_secretary_choice(body, scroll, "Пригласить Самуила через канцелярию")
+	if chapter.facts.get("winter_convoy_method") != "secretary" \
+		or bool(chapter.facts.get("bridge_gate_log_copied", false)):
+		failures.append("Поиск через канцелярию должен сохранять отдельный способ secretary без выписки из караульной книги")
+	if chapter.facts.get("bridge_testimony") != testimony_before or chapter.story_timeline.resolved.has("east_gate_witness"):
+		failures.append("Приглашение Самуила не должно заранее принимать его показание")
+	await _click_secretary_choice(body, scroll, "К Самуилу в храм")
+	var location := app.get("location_scene") as Control
+	if app.get("secretary_panel").visible or not location.visible or location.get("location_id") != "temple" \
+		or location.get("active_person") != "samuil" or location.get("active_case_id") != WINTER_CONVOY.CASE_ID \
+		or not location.get("dialogue_layer").visible:
+		failures.append("После приглашения ссылка должна вести прямо к личному разговору с Самуилом в храме")
+	if chapter.facts.get("bridge_testimony") != testimony_before or chapter.story_timeline.resolved.has("east_gate_witness"):
+		failures.append("Переход из поиска в храм должен оставлять решение о показании игроку")
 	app.call("_close_secretary")
 	app.call("_close_period_report")
 	app.call("_close_location_scene")
@@ -1407,10 +1542,28 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	chapter.advance_period()
 	app.set("state", chapter)
 	app.call("_refresh_ui", "В канцелярии новое дело")
-	app.call("_open_secretary")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var initial_case := report.get("secretary_button") as Button
+	var initial_previous := report.get("previous_button") as Button
+	var initial_next := report.get("next_button") as Button
+	if not report.visible or not initial_case.is_visible_in_tree() or initial_case.text != "К найденному зерну":
+		failures.append("После встречи с Саввой следующая сводка должна вести к найденному зерну")
+	_click(initial_previous.get_global_rect().get_center())
+	await process_frame
+	if initial_case.is_visible_in_tree():
+		failures.append("Архивная сводка не должна предлагать распоряжение найденным зерном")
+	_click(initial_next.get_global_rect().get_center())
+	await process_frame
+	var grain_before := int(chapter.resources["grain"])
+	var fatigue_before := chapter.ruler_fatigue
+	await _click_grain_report_case(app, report, "К найденному зерну", "grain_restitution", "Запечатать мешки у судей")
+	if chapter.story_timeline.resolved.has("grain_restitution") or int(chapter.resources["grain"]) != grain_before \
+		or chapter.ruler_fatigue != fatigue_before:
+		failures.append("Переход из сводки к найденным мешкам не должен выбирать их получателя или тратить действие")
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
-	await _show_agenda_event(app, "grain_restitution", "Запечатать мешки у судей")
 	await _click_secretary_choice(body, scroll, "Запечатать мешки у судей")
 	var receipt := body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("опечатает мешки") or not receipt.text.contains("через 2 периода"):
@@ -1420,7 +1573,6 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	app.call("_close_secretary")
 	app.call("_on_advance_period")
 	await process_frame
-	var report := app.get("period_report_panel") as Control
 	var labels: Array[String] = []
 	await _expand_period_details(report)
 	_collect_label_text(report, labels)

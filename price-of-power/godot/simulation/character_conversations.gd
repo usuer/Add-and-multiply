@@ -2,13 +2,14 @@ class_name CharacterConversations
 extends Resource
 
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
+const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 const LOCATION_PEOPLE := preload("res://simulation/location_people.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const VARDAN_COMPENSATION_CASE := "vardan_compensation"
-const MAP_CASE_PREFIXES := ["relief", "winter", "witness"]
+const MAP_CASE_PREFIXES := ["relief", "winter", "witness", "roof"]
 const GRAIN_REPAYMENT_QUESTIONS := ["ask_grain_debt_creditor", "ask_grain_debt_receipts"]
 const MIRON_PLEDGE_APPROACH := {
 	"listen": {
@@ -1154,7 +1155,33 @@ func _map_case(state: WorldState, person_id: String, scope: String) -> Dictionar
 		"relief": return LOWLAND_RELIEF.case_for(state, person_id)
 		"winter": return WINTER_CONVOY.case_for(state, person_id)
 		"witness": return WITNESS_HOUSEHOLD.case_for(state, person_id)
+		"roof": return _granary_roof_case(state, person_id)
 	return {}
+
+func _granary_roof_case(state: WorldState, person_id: String) -> Dictionary:
+	if state == null or person_id != "granary_keeper" or not _person_available(person_id, state) or state.calendar.is_demo_complete():
+		return {}
+	var timeline := state.story_timeline
+	var event_id := "granary_roof"
+	if state.calendar.cycle > timeline.deadline_cycle(event_id) or event_id not in timeline.available_events(state.calendar.cycle):
+		return {}
+	var event := timeline.contextual_definition(state, event_id)
+	var available := state.resources.duplicate()
+	available["gold"] = state.state_treasury
+	var options := {}
+	for choice_id: String in event["choices"]:
+		var cost := {"gold": timeline.choice_gold_cost(event_id, choice_id), "grain": timeline.choice_grain_cost(event_id, choice_id)}
+		var title := str(event["choices"][choice_id])
+		var price := RESOURCE_PRICE.caption(cost)
+		if not price.is_empty():
+			title += " · " + price
+		var reason := RESOURCE_PRICE.shortfall(cost, available)
+		if not state.can_govern():
+			reason = "Князю нужно восстановиться."
+		elif not timeline.can_choose(state, event_id, choice_id) and reason.is_empty():
+			reason = "Решение сейчас недоступно."
+		options["roof_" + choice_id] = {"title": title, "disabled": not reason.is_empty(), "reason": reason}
+	return {"id": event_id, "title": event["title"], "brief": event["summary"], "options": options}
 
 func _choose_map_case(state: WorldState, person_id: String, option_id: String, scope: String) -> String:
 	if not _person_available(person_id, state):
@@ -1163,6 +1190,14 @@ func _choose_map_case(state: WorldState, person_id: String, option_id: String, s
 	var options: Dictionary = case.get("options", {})
 	if not options.has(option_id):
 		return ""
+	if scope == "roof":
+		if bool(options[option_id].get("disabled", false)):
+			return ""
+		if not state.story_timeline.choose(state, "granary_roof", option_id.trim_prefix("roof_")):
+			return ""
+		# The timeline owns this decision, its resource cost and fatigue. Do not
+		# create a second conversation receipt/history entry for the same choice.
+		return str(state.story_timeline.resolved["granary_roof"]["outcome"])
 	var response := ""
 	match scope:
 		"relief": response = LOWLAND_RELIEF.choose(state, person_id, option_id)

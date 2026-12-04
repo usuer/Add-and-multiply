@@ -20,10 +20,13 @@ const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
-const PERIOD_CASE_CAPTIONS := {"granary_roof": "К делу о протечке", "grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
+const PERIOD_CASE_CAPTIONS := {
+	"granary_roof": "К делу о протечке", "grain_restitution": "К найденному зерну",
+	"grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"
+}
 const PERIOD_MAP_CAPTIONS := {
 	"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
-	"vardan": "К Вардану в посольский двор"
+	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
@@ -877,12 +880,15 @@ func _refresh_secretary_case() -> void:
 		"hearing":
 			_add_council_hearing()
 			return
+		"winter_search":
+			_add_winter_search()
+			return
 	_add_selected_story_result()
 	if state.campaign_outcome.generated:
 		_add_secretary_page_link("Читать итог первой главы", "epilogue")
 	var decision := state.opening_decision
 	if decision.status == OpeningDecision.Status.RESOLVED:
-		var available_count := state.story_timeline.available_events(state.calendar.cycle).size()
+		var available_count := _secretary_story_events().size()
 		secretary_title.text = "Дела княжеской канцелярии"
 		secretary_introduction.text = "Новых дел: %d. Первым показано ближайшее; остальные можно открыть ниже." % available_count if available_count > 0 else "На этот период новых распоряжений нет."
 		if state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]:
@@ -892,6 +898,11 @@ func _refresh_secretary_case() -> void:
 			battle_route.pressed.connect(_open_active_battle)
 			secretary_case_body.add_child(battle_route)
 		if not state.campaign_outcome.generated:
+			var winter := WINTER_CONVOY.tracking(state)
+			if winter.get("stage") == "search":
+				_add_secretary_button("Разыскать Самуила", _show_winter_search)
+			elif winter.get("stage") == "audience":
+				_add_secretary_button("К Самуилу в храм", _visit_samuil)
 			_add_available_story_events()
 			_add_council_hearing_link()
 			var followup_available := state.opening_followup.status == OpeningFollowup.Status.AVAILABLE
@@ -1073,8 +1084,13 @@ func _choose_opening_followup(response_id: String) -> void:
 		_show_story_record({"title": state.opening_followup.title, "outcome": state.opening_followup.closing_text})
 		_refresh_ui("Разговор завершён.")
 
-func _add_available_story_events() -> void:
+func _secretary_story_events() -> Array[String]:
 	var available := state.story_timeline.available_events(state.calendar.cycle)
+	available.erase(WINTER_CONVOY.WITNESS_EVENT)
+	return available
+
+func _add_available_story_events() -> void:
+	var available := _secretary_story_events()
 	if available.is_empty():
 		return
 	if selected_story_record.get("fresh", false):
@@ -1245,8 +1261,13 @@ func _add_selected_story_result() -> void:
 	_add_political_reactions(selected_story_record.get("reactions", []))
 
 	var event_id := str(selected_story_record.get("event_id", ""))
-	if event_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
-		_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
+	if event_id == "granary_roof":
+		var winter := WINTER_CONVOY.tracking(state)
+		if winter.get("stage") == "search":
+			if (winter.get("stops", []) as Array).is_empty():
+				_add_secretary_button("Разыскать Самуила", _show_winter_search)
+			else:
+				_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
 	if event_id == "new_rule" and not COUNCIL_VERDICT.terms(state).is_empty():
 		var return_page := closing_case_return if secretary_page == "closing_case" else "agenda"
 		var hearing := {"kind": "hearing", "title": COUNCIL_VERDICT.TITLE}
@@ -1504,6 +1525,47 @@ func _visit_story_contact(location_id: String, person_id: String, requested_topi
 	_close_secretary()
 	_open_location_scene(location_id)
 	_open_character_dialogue(person_id, requested_topic)
+
+func _show_winter_search() -> void:
+	_close_period_report()
+	if not secretary_panel.visible:
+		_open_secretary()
+	selected_story_record.clear()
+	_set_secretary_page("winter_search")
+
+func _add_winter_search() -> void:
+	secretary_title.text = "Пропавший зимний обоз"
+	secretary_introduction.text = "Самуил подписал накладную, которую вынесли из старого амбара."
+	resolve_opening_button.visible = false
+	_add_secretary_page_link("← К делам канцелярии", "agenda")
+	_add_selected_story_result()
+	var winter := WINTER_CONVOY.tracking(state)
+	if winter.is_empty():
+		return
+	_add_secretary_text(str(winter["status"]))
+	if winter.get("stage") == "audience":
+		_add_secretary_button("К Самуилу в храм", _visit_samuil)
+	elif winter.get("stage") == "search":
+		if not (winter.get("stops", []) as Array).is_empty():
+			_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
+		_add_secretary_text("Канцелярия может передать Самуилу приглашение. Дарену можно отдельно поручить сверку караульной книги, а Лада может договориться о встрече через семью возчика.")
+		var invite := _add_secretary_button("Пригласить Самуила через канцелярию", _invite_samuil)
+		invite.disabled = not WINTER_CONVOY.can_invite_from_chancery(state)
+
+func _invite_samuil() -> void:
+	var response := WINTER_CONVOY.invite_from_chancery(state)
+	if response.is_empty():
+		return
+	tracked_task_id = "winter"
+	_refresh_ui("Канцелярия передала приглашение.")
+	_show_story_record({"title": "Приглашение Самуилу", "outcome": response})
+
+func _visit_samuil() -> void:
+	if not WINTER_CONVOY.samuil_present(state):
+		return
+	_close_period_report()
+	tracked_task_id = "winter"
+	_visit_story_contact("temple", "samuil", WINTER_CONVOY.CASE_ID)
 
 func _open_active_battle() -> void:
 	_close_secretary()
@@ -1813,7 +1875,10 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 		_play_ui_sound("click")
 		return
 	var remaining: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
-	var result_text := response if option_id.begins_with("winter_testimony_") else ""
+	var roof_choice: bool = chosen_case.get("id") == "granary_roof"
+	if roof_choice and not WINTER_CONVOY.tracking(state).is_empty():
+		tracked_task_id = "winter"
+	var result_text := response if roof_choice or option_id.begins_with("winter_testimony_") else ""
 	_show_character_dialogue(person_id, {}, result_text, remaining)
 	_play_ui_sound("decision")
 	_refresh_ui("Решение принято и сохранено в летописи.")
@@ -2779,6 +2844,10 @@ func _period_report_map_case() -> String:
 		return ""
 	if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and LOWLAND_RELIEF.first_stop_pending(state):
 		return "relief"
+	if state.period_report.get("samuil_audience", false) and WINTER_CONVOY.samuil_present(state):
+		return "samuil"
+	if state.period_report.get("samuil_search", false) and WINTER_CONVOY.tracking(state).get("stage") == "search":
+		return "samuil_search"
 	if state.period_report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		return "witness"
 	if state.period_report.get("miron_pledge", false) and POLITICAL_BRIEF.miron_pledge_open(state):
@@ -2803,6 +2872,10 @@ func _open_report_map_followup() -> void:
 		"vardan":
 			_close_period_report()
 			_visit_story_contact("embassy", "vardan", CharacterConversations.VARDAN_COMPENSATION_CASE)
+		"samuil":
+			_visit_samuil()
+		"samuil_search":
+			_show_winter_search()
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
@@ -2816,7 +2889,13 @@ func _period_report_case() -> String:
 	return ""
 
 func _open_report_secretary() -> void:
-	var event_id := _period_report_case()
+	_open_case_route(_period_report_case())
+
+func _open_case_route(event_id: String) -> void:
+	if event_id == "granary_roof" and "granary_keeper" in state.conversations.people_at("granary", state):
+		_close_period_report()
+		_visit_story_contact("granary", "granary_keeper", event_id)
+		return
 	_open_secretary()
 	if not event_id.is_empty():
 		var event := state.story_timeline.contextual_definition(state, event_id)
@@ -2963,6 +3042,8 @@ func _refresh_map_guidance() -> void:
 	var topics: Array[Dictionary] = []
 	if state.can_govern() and not state.calendar.is_demo_complete():
 		topics = state.conversations.pending_story_topics(state)
+		if "granary_roof" in state.story_timeline.available_events(state.calendar.cycle) and "granary_keeper" in state.conversations.people_at("granary", state):
+			topics.append({"location_id": "granary", "label": "Вода в старом амбаре"})
 		var first_stop := LOWLAND_RELIEF.first_stop_pending(state)
 		for location_id: String in LOWLAND_RELIEF.TRACKING_STOPS:
 			if first_stop and location_id != "granary":
@@ -2987,7 +3068,7 @@ func _refresh_map_guidance() -> void:
 	var has_task := not task.is_empty()
 	(tracked_task_button.get_parent() as Control).visible = has_task
 	tracked_task_button.visible = has_task
-	tracked_task_button.disabled = tracked_task_locations.is_empty()
+	tracked_task_button.disabled = tracked_task_locations.is_empty() and not task.get("can_invite", false)
 	task_switch_button.visible = not other.is_empty()
 	task_switch_button.text = str(other.get("title", ""))
 	var step := state.guide.next_step(state) if not has_task else {}
@@ -3008,14 +3089,14 @@ func _follow_campaign_guide() -> void:
 		"advance":
 			_on_advance_period()
 		"roof":
-			_open_secretary()
-			var event := state.story_timeline.contextual_definition(state, "granary_roof")
-			_open_closing_case({"kind": "event", "title": event["title"], "target": "granary_roof"}, "agenda")
+			_open_case_route("granary_roof")
 		"granary":
 			_open_granary_management()
 
 func _show_tracked_task() -> void:
 	if tracked_task_locations.is_empty():
+		if tracked_task_id == "winter" and WINTER_CONVOY.can_invite_from_chancery(state):
+			_show_winter_search()
 		return
 	tracking_locations_shown = true
 	illustrated_map.show_tracked_locations(tracked_task_locations)

@@ -76,7 +76,7 @@ const DEFINITIONS: Dictionary = {
 	"grain_restitution": {
 		"cycle": 10, "title": "Нашли часть пропавшего зерна", "location": "Речной склад",
 		"open_until_finale": true,
-		"summary": "Савва узнал помету речного склада, а Марек нашёл там шесть мер зерна с метками зимнего обоза. Староста Гаврила пришёл за мешками. Мельник показывает расписку: «Я вашему двору три недели молол. Писарь сказал взять зерном. Чем я теперь заплачу рабочим?»\n\nЛада просит вернуть мешки деревням. Мельник согласен ждать до конца лета. Можно также взять груз в княжеский запас или отдать судьям, пока они проверяют расписку.",
+		"summary": "Марек нашёл на речном складе шесть мер зерна с метками зимнего обоза. Староста Гаврила пришёл за мешками. Мельник показывает расписку: «Я вашему двору три недели молол. Писарь сказал взять зерном. Чем я теперь заплачу рабочим?»\n\nЛада просит вернуть мешки деревням. Мельник согласен ждать до конца лета. Можно также взять груз в княжеский запас или отдать судьям, пока они проверяют расписку.",
 		"choices": {
 			"villages": "Вернуть найденное зерно пострадавшим деревням",
 			"reserve": "Забрать зерно в общий запас княжеского амбара",
@@ -780,8 +780,12 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 			event["summary"] += " У писаря есть люди, которых можно позвать поручиться за семьи без грамот."
 		if state.facts.get("vardan_river_manifest") == "listed":
 			event["summary"] += " У писаря есть и список перевозчиков Вардана. По нему можно сверить имена возчиков."
-	if event_id == "grain_restitution" and state.calendar.cycle + GRAIN_HEARING_PERIODS > deadline_cycle("grain_debt_hearing"):
-		event["summary"] += " Если передать зерно судьям сейчас, они примут мешки на хранение. Слушание начнётся уже после конца лета."
+	if event_id == "grain_restitution":
+		var discovery := _grain_warehouse_discovery(state)
+		if not discovery.is_empty():
+			event["summary"] = discovery + " " + str(event["summary"])
+		if state.calendar.cycle + GRAIN_HEARING_PERIODS > deadline_cycle("grain_debt_hearing"):
+			event["summary"] += " Если передать зерно судьям сейчас, они примут мешки на хранение. Слушание начнётся уже после конца лета."
 	if event_id == "grain_debt_hearing" and state.calendar.cycle == deadline_cycle(event_id):
 		event["summary"] += " Если всё зерно уйдёт хозяину склада, вернуться к просьбе старост получится уже после конца лета."
 	if event_id == "granary_roof":
@@ -825,6 +829,9 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 					event["choices"]["seal"] = "Записать показание тайно и укрыть семью у мельничихи"
 				else:
 					event["summary"] += " Самуил просит закрыть запись и не называть его имени до суда."
+			"secretary":
+				event["location"] = "Храмовый двор"
+				event["summary"] = "Самуил пришёл в храм по приглашению из канцелярии. Он принёс копию накладной, которую ему передали. «Моя подпись. Во вторник я отвёз мешки к Восточным воротам. Видел, кто их принял. Только если меня позовут говорить при всех, хозяин дочери может узнать о встрече. Мы ему должны»."
 	if event_id == "dead_prince_order" and state.facts.get("marek_briefing") == "evidence_first":
 		event["summary"] += " Марек, как вы просили, сначала показывает даты. «Можно позвать человека, который записал передачу ключей. Имя в книге есть»."
 	if event_id == "smiths_dispute" and bool(state.facts.get("bridge_receipt_found", false)):
@@ -1126,6 +1133,17 @@ func choice_gold_cost(event_id: String, choice_id: String) -> int:
 func _can_compare_east_gate_log(state: WorldState) -> bool:
 	return state.facts.get("bridge_gate_log_copied", false) and state.facts.get("bridge_testimony") == "public"
 
+func _grain_warehouse_discovery(state: WorldState) -> String:
+	var witness: Dictionary = resolved.get("east_gate_witness", {})
+	var meeting: Dictionary = resolved.get("savva_at_chapel", {})
+	if witness.get("choice") not in ["seal", "public"] or meeting.get("choice") not in ["meet", "safe_passage"]:
+		return ""
+	if state.facts.get("bridge_gate_log_matched", false) and _can_compare_east_gate_log(state):
+		return "Савва узнал складскую помету в списке грамот. Даренова выписка и рассказ Самуила подсказали Мареку, какую телегу искать в складской книге."
+	if witness.get("choice") == "seal" and state.facts.get("bridge_witness_refuge") == "safe_house":
+		return "Савва сопоставил помету склада с закрытым показанием возчика. Марек проверил бирки, не назвав хозяину имени Самуила."
+	return "Рассказ Самуила помог Савве узнать помету речного склада. Марек пошёл туда сверить бирки на мешках с накладной."
+
 func _savva_corroboration(state: WorldState, choice_id: String) -> String:
 	var result := ""
 	if state.facts.get("marek_copy_saved", false):
@@ -1133,15 +1151,19 @@ func _savva_corroboration(state: WorldState, choice_id: String) -> String:
 		result += " Марек попросил Савву повторить номера и нашёл в своей копии строки, которые под ними шли. Два номера в книге принадлежат обычным пропускам. Канцелярия распоряжений, о которых говорит Савва, не выдавала."
 	if choice_id == "arrest":
 		return result
-	if _can_compare_east_gate_log(state):
+	var witness: Dictionary = resolved.get("east_gate_witness", {})
+	var heard_samuil: bool = witness.get("choice") in ["seal", "public"]
+	if heard_samuil and choice_id == "meet":
+		result += " Когда лекарь перевязал рану, Савва достал принесённый в часовню список."
+	if witness.get("choice") == "public" and _can_compare_east_gate_log(state):
 		state.facts["bridge_gate_log_matched"] = true
 		state.facts["second_seal_order_proof"] = true
-		if choice_id == "meet":
-			result += " Когда лекарь перевязал рану, Савва достал принесённый в часовню список."
 		result += " Марек нашёл в списке распоряжение на выдачу зерна. Даренова выписка с тем же номером относилась к обычному пропуску телеги, которую Самуил видел у Восточных ворот. «Вот откуда взяли номер. Распоряжения о выдаче под ним не было. Кто подменил бумагу, ещё придётся выяснить»."
-	elif state.facts.get("bridge_testimony") == "sealed" or state.facts.get("bridge_witness_refuge") == "safe_house":
+	elif witness.get("choice") == "seal" and state.facts.get("bridge_testimony") == "sealed":
 		state.facts["second_seal_order_proof"] = true
-		result += " Марек достал показание Самуила и сравнил его с ответами Саввы. Возчик узнал свою телегу по метке. Савва назвал, куда с неё перегрузили мешки. Оба указали на одного человека у ворот."
+		result += " Марек прочёл Савве описание телеги из закрытого показания. Савва показал строку в своём списке: тот же груз, в ту же смену, но под другим распоряжением. «Это я переписал. В книге князь такого не велел». Марек сверил строку со спасённой накладной. Подмена бумаги установлена, но кто распорядился принять зерно, предстоит проверить."
+	if heard_samuil:
+		result += "\n\nСавва указал на помету рядом с номером. «Это двор мельника у реки. Там принимали мешки с той телеги». Марек записал, куда идти. На складе он сверит бирки и спросит хозяина, сколько зерна осталось."
 	return result
 
 func choose(state: WorldState, event_id: String, choice_id: String) -> bool:
@@ -1281,7 +1303,7 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 		"east_gate_witness:refuse":
 			state.facts["bridge_testimony"] = "document_only"
 			var documents := "Марек оставил в папке накладную и выписку Дарена." if state.facts.get("bridge_gate_log_copied", false) else "Марек оставил в папке накладную."
-			return "Самуил забрал шапку и позвал дочь домой. Им не придётся объяснять хозяину, зачем возчика звали к князю. %s В бумагах есть дата и подпись, а кто принимал мешки, по ним пока не узнать." % documents
+			return "Самуил забрал шапку. «Хорошо. Скажу дочери, что на площади меня не позовут говорить». %s В бумагах есть дата и подпись, а кто принимал мешки, по ним пока не узнать." % documents
 		"smiths_dispute:mediate":
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, 3, "Князь лично выслушал спор ремесленников с казной.")
 			(state.characters["zlata"] as CharacterState).remember(state.calendar.cycle, "first_commission", "Вы доверили ей независимо сверить счета оружейного двора и казны.", {"respect": 4, "trust": 2})

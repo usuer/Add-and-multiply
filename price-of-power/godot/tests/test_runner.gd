@@ -68,6 +68,7 @@ func _initialize() -> void:
 	_test_opening_evidence_creates_a_distinct_branch()
 	_test_first_winter_audit_uses_the_recovered_receipt()
 	_test_winter_convoy_methods_preserve_distinct_evidence()
+	_test_winter_convoy_chancery_invitation_uses_the_temple_meeting()
 	_test_winter_convoy_respects_the_canonical_deadline()
 	_test_witness_household_requires_a_real_account()
 	_test_witness_household_keeps_its_three_promises_distinct()
@@ -95,7 +96,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 79 checks")
+		print("PASS Godot foundation: 80 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -886,6 +887,42 @@ func _test_winter_convoy_methods_preserve_distinct_evidence() -> void:
 			_expect(arrest.story_timeline.choose(arrest, "savva_at_chapel", "arrest")
 				and not arrest.facts.get("bridge_gate_log_matched", false) and not arrest.facts.get("second_seal_order_proof", false),
 				"Задержание Саввы не должно подменять сверку независимых показаний")
+
+func _test_winter_convoy_chancery_invitation_uses_the_temple_meeting() -> void:
+	var state := WorldState.new()
+	state.advance_period()
+	_expect(not WINTER_CONVOY.can_invite_from_chancery(state) and WINTER_CONVOY.invite_from_chancery(state).is_empty(),
+		"Без накладной канцелярия не может позвать Самуила")
+	_expect(state.story_timeline.choose(state, "granary_roof", "inspect") and WINTER_CONVOY.can_invite_from_chancery(state),
+		"После находки накладной канцелярия может пригласить возчика")
+	var uninvited := WorldState.from_data(state.to_data())
+	_expect(not WINTER_CONVOY.invite_from_chancery(state).is_empty() and WINTER_CONVOY.tracking(state).get("stage") == "waiting",
+		"Ранняя записка должна назначить встречу на предусмотренный период")
+	state = WorldState.from_data(state.to_data())
+	_expect(state.facts.get("winter_convoy_method") == "secretary" and not WINTER_CONVOY.samuil_present(state)
+		and not state.facts.has("bridge_gate_log_copied") and not state.facts.has("bridge_witness_refuge"),
+		"После загрузки приглашение остаётся отдельным способом, без ранней встречи, выписки и укрытия")
+	var before_testimony := str(SEAL_CASE_FILE.entries(state))
+	_expect(before_testimony.contains("Канцелярия передала Самуилу приглашение в храм")
+		and not before_testimony.contains("Караульная книга Восточных ворот") and not before_testimony.contains("Закрытое показание"),
+		"В материалах дела записывается только отправленное приглашение")
+	while state.calendar.cycle < 4:
+		state.advance_period()
+	var event := state.story_timeline.contextual_definition(state, WINTER_CONVOY.WITNESS_EVENT)
+	var case_data := WINTER_CONVOY.case_for(state, "samuil")
+	_expect(WINTER_CONVOY.samuil_present(state) and event.get("location") == "Храмовый двор"
+		and case_data.get("brief") == event.get("summary"),
+		"На четвёртом ходу Самуил появляется в храме, и разговор открывает ту же запись, что в летописи")
+	_expect(not state.conversations.choose(state, "samuil", "winter_testimony_seal").is_empty()
+		and state.story_timeline.resolved.get(WINTER_CONVOY.WITNESS_EVENT, {}).get("choice") == "seal"
+		and state.facts.get("bridge_testimony") == "sealed" and not state.facts.has("bridge_witness_refuge"),
+		"Закрытое показание в храме должно завершить дело без обещанного Ладой укрытия")
+	_expect(WINTER_CONVOY.invite_from_chancery(state).is_empty() and WINTER_CONVOY.tracking(state).is_empty(),
+		"После показания нельзя снова послать приглашение")
+	while uninvited.calendar.cycle <= uninvited.story_timeline.deadline_cycle(WINTER_CONVOY.WITNESS_EVENT):
+		uninvited.advance_period()
+	_expect(WINTER_CONVOY.invite_from_chancery(uninvited).is_empty() and not uninvited.facts.has("winter_convoy_method"),
+		"После отъезда Самуила просроченное приглашение не должно менять ход дела")
 
 func _test_winter_convoy_respects_the_canonical_deadline() -> void:
 	var state := WorldState.new()

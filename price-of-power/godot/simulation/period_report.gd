@@ -77,10 +77,12 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		priorities.append("Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline])
 	var winter := WINTER_CONVOY.tracking(state)
 	var last_day := state.calendar.cycle == int(winter.get("deadline", 0))
-	if winter.get("stage") == "audience" and (before.get("winter_stage") != "audience" or last_day):
+	var samuil_audience: bool = winter.get("stage") == "audience" and (before.get("winter_stage") != "audience" or last_day)
+	var samuil_search: bool = winter.get("stage") == "search" and state.calendar.cycle >= timeline.opening_cycle(WINTER_CONVOY.WITNESS_EVENT)
+	if samuil_audience or samuil_search:
 		var tip := str(winter["status"])
 		notes.append(tip)
-		priorities.append(tip)
+		priorities.push_front(tip)
 	var household := WITNESS_HOUSEHOLD.tracking(state)
 	var household_status := str(household.get("status", ""))
 	var household_changed: bool = not household_status.is_empty() and household_status != before.get("household_status", "")
@@ -92,14 +94,18 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		notes.append("%s. %s" % [report["title"], report["text"]])
 		news.append(str(report["title"]))
 	var cases := timeline.available_events(state.calendar.cycle)
+	var has_secretary_case := false
 	for event_id: String in cases:
+		if event_id == WINTER_CONVOY.WITNESS_EVENT and not winter.is_empty():
+			continue
+		has_secretary_case = true
 		if event_id not in before["cases"]:
 			var definition := timeline.contextual_definition(state, event_id)
 			var new_case := "Новое дело у секретаря — «%s»." % definition["title"]
 			notes.append(new_case)
 			if event_id == "granary_roof":
-				priorities.append("В старом амбаре протекает крыша. Марек ждёт решения о мешках и намокших бумагах.")
-			elif event_id != WINTER_CONVOY.WITNESS_EVENT or winter.get("stage") != "audience":
+				priorities.append("В старом амбаре протекает крыша. Нужно решить, что спасать первым: зерно или зимние накладные.")
+			else:
 				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
 	var miron_pledge := false
@@ -143,10 +149,12 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"faction_reaction_counts": POLITICAL_BRIEF.reaction_counts(state),
 		"notes": notes,
 		"highlights": highlights,
+		"samuil_audience": samuil_audience,
+		"samuil_search": samuil_search,
 		"ruta_reply": household_changed and household.get("stage") == "reply",
 		"miron_pledge": miron_pledge,
 		"vardan_compensation": vardan_compensation,
-		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
+		"has_secretary_items": has_secretary_case or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}
 
