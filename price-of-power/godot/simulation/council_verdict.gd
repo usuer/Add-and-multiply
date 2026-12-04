@@ -68,7 +68,7 @@ static func _evidence(state: WorldState) -> Dictionary:
 		"public_account": state.facts.get("bridge_testimony") == "public",
 		"repaid_witness_debt": household.get("choice") == "paid" and bool(household.get("settled", false)),
 		"witness_cycle": int(witness.get("cycle", 0)),
-		"receipt_cycle": int(household.get("settled_cycle", 0)),
+		"payment_cycle": int(household.get("decision_cycle", 0)),
 		"year": state.calendar.year,
 		"saved_copy": bool(state.facts.get("marek_copy_saved", false)),
 		"stance": str(state.facts.get("vardan_stance", "")),
@@ -122,10 +122,10 @@ static func _household_brief(evidence: Dictionary) -> String:
 		return ""
 	var result := "\nСтаршина спрашивает, зачем казна платила за человека, который рассказал о телеге. Марек кладёт перед судьёй две бумаги. «Расписка о закрытии долга. Пять монет получил кредитор»."
 	var witness_cycle := int(evidence["witness_cycle"])
-	var receipt_cycle := int(evidence["receipt_cycle"])
-	if witness_cycle > 0 and receipt_cycle > witness_cycle:
+	var payment_cycle := int(evidence["payment_cycle"])
+	if witness_cycle > 0 and payment_cycle > witness_cycle:
 		result += " «Деньги выдали после показаний. Вот даты». Показание — %s. Оплата — %s. Судья отдаёт расписку писцу, который ведёт дело о расходах." % [
-			_record_date(witness_cycle, int(evidence["year"])), _record_date(receipt_cycle, int(evidence["year"]))]
+			_record_date(witness_cycle, int(evidence["year"])), _record_date(payment_cycle, int(evidence["year"]))]
 	else:
 		result += " Судья просит отдельно проверить даты и передаёт расписку писцу по расходам."
 	return result

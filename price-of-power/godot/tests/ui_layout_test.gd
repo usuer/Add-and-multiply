@@ -1052,8 +1052,10 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 					await _use_ruta_report_shortcut(app, report)
 					if await _open_map_contact(app, "temple", "ruta", "witness_household"):
 						await _click_household_option(location, chapter, "ruta", "witness_read_reply")
-						if not location.get("dialogue_answer").visible:
+						if not location.get("dialogue_layer").visible or not location.get("dialogue_answer").visible:
 							failures.append("Последствие должно появиться сразу в разговоре с Рутой")
+						if (location.get("person_actors") as Dictionary).has("ruta"):
+							failures.append("После ответа Руты её ушедший персонаж не должен оставаться доступным в храме")
 						await _close_lowland_contact(location)
 						var reopen := app.get("period_report_button") as Button
 						_click(reopen.get_global_rect().get_center())
@@ -1364,20 +1366,51 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	chapter.opening_decision.choose_funeral("modest")
 	chapter.opening_decision.choose_grain("partial")
 	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "east_gate_witness", "seal")
+	while chapter.calendar.cycle < 10:
+		chapter.advance_period()
+	chapter.conversations.choose(chapter, "ruta", "witness_listen")
+	chapter.conversations.choose(chapter, "ruta", "witness_mediate")
 	while chapter.calendar.cycle < 17:
 		chapter.advance_period()
 	chapter.story_timeline.choose(chapter, "night_of_second_seal", "capital")
 	chapter.advance_period()
-	chapter.story_timeline.choose(chapter, "new_rule", "law")
 	chapter.facts["debt_to_family"] = 7
 	app.set("state", chapter)
-	app.call("_open_secretary")
+	app.call("_refresh_ui", "Последний период главы")
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	var title := app.get("secretary_title") as Label
-	await _click_secretary_choice(body, scroll, "Дело о подложных приказах · решение")
+	var finish := app.get("advance_button") as Button
+	if finish.text != "Завершить главу":
+		failures.append("Последняя кнопка перехода должна предупреждать, что закончится глава")
+	_click(finish.get_global_rect().get_center())
+	await process_frame
+	if chapter.calendar.cycle != 18 or title.text != "Последние решения главы":
+		failures.append("Кнопка завершения должна показать оставшиеся решения до перехода")
+	await _click_secretary_choice(body, scroll, "Выслушать Руту в храме")
+	var location: Control = app.get("location_scene")
+	if not location.visible or not location.get("dialogue_layer").visible or location.get("active_person") != "ruta" \
+		or location.get("location_id") != "temple" or location.get("active_case_id") != WITNESS_HOUSEHOLD.CASE_ID:
+		failures.append("Напоминание перед концом главы должно открыть ответ Руты прямо в храме")
+	else:
+		await _click_household_option(location, chapter, "ruta", "witness_read_reply")
+		await _close_lowland_contact(location)
+		_click(finish.get_global_rect().get_center())
+		await process_frame
+		if _find_button(body, "Выслушать Руту в храме") != null:
+			failures.append("После разговора напоминание о Руте должно исчезнуть")
+	await _click_secretary_choice(body, scroll, "Первое утро после второй печати")
+	await _click_secretary_choice(body, scroll, "Учредить открытый суд и реестр всех княжеских приказов")
+	if chapter.facts.get("new_rule") != "public_law" or chapter.facts.has("council_verdict"):
+		failures.append("Новый порядок суда должен открывать отдельное слушание без автоматического вердикта")
+	await _click_secretary_choice(body, scroll, "К слушанию о второй печати →")
 	if title.text != "Слушание о второй печати":
-		failures.append("Дело должно открывать отдельный экран слушания")
+		failures.append("Из итога решения о порядке суда должно открываться отдельное слушание")
 	await _click_secretary_choice(body, scroll, "Свериться с материалами дела")
 	if title.text != "Дело о второй печати":
 		failures.append("Из слушания должно открываться досье")
@@ -1390,15 +1423,9 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 		failures.append("Слушание должно сохранить выбранное распоряжение и скрыть варианты")
 	if scroll.get_h_scroll_bar().visible:
 		failures.append("Слушание должно помещаться без прокрутки вправо")
-	app.call("_close_secretary")
-	await process_frame
-	var finish := app.get("advance_button") as Button
-	if finish.text != "Завершить главу":
-		failures.append("Последняя кнопка перехода должна предупреждать, что закончится глава")
-	_click(finish.get_global_rect().get_center())
-	await process_frame
-	if chapter.calendar.cycle != 18 or title.text != "Последние решения главы":
-		failures.append("Кнопка завершения должна показать оставшиеся решения до перехода")
+	await _click_secretary_choice(body, scroll, "← К последним решениям")
+	if title.text != "Последние решения главы" or _find_button(body, "Слушание о второй печати") != null:
+		failures.append("После слушания проверьте оставшиеся дела или завершите главу")
 	await _click_secretary_choice(body, scroll, "Обещание вернуть семейные деньги")
 	if _find_button(body, "← К последним решениям") == null:
 		failures.append("Из списка последних решений должна открываться выбранная карточка")

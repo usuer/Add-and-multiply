@@ -1137,6 +1137,10 @@ func _add_selected_story_result() -> void:
 	var event_id := str(selected_story_record.get("event_id", ""))
 	if event_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
 		_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
+	if event_id == "new_rule" and not COUNCIL_VERDICT.terms(state).is_empty():
+		var return_page := closing_case_return if secretary_page == "closing_case" else "agenda"
+		var hearing := {"kind": "hearing", "title": COUNCIL_VERDICT.TITLE}
+		_add_secretary_button("К слушанию о второй печати →", _open_closing_case.bind(hearing, return_page))
 	if not event_id.is_empty():
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if _topic_follows_event(topic, event_id):
@@ -1241,9 +1245,9 @@ func _add_council_hearing() -> void:
 	var terms := COUNCIL_VERDICT.terms(state)
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	secretary_title.text = str(terms.get("title", "Дело о подложных приказах"))
-	secretary_introduction.text = "Марек записывает, что вы поручили сделать с делом." if verdict.is_empty() else "Распоряжение внесено в летопись."
+	secretary_introduction.text = "После вашего распоряжения судьи вернулись к ночным грамотам. Решите, что делать с делом, до конца главы." if verdict.is_empty() else "Распоряжение внесено в летопись."
 	resolve_opening_button.visible = false
-	if secretary_page == "closing_case":
+	if secretary_page == "closing_case" and closing_case_return == "finish_review":
 		_add_secretary_page_link("← К последним решениям", "finish_review")
 	else:
 		_add_secretary_page_link("← К делам канцелярии", "agenda")
@@ -1377,7 +1381,7 @@ func _add_chapter_obligations() -> void:
 func _add_chapter_review() -> void:
 	var entries := CHAPTER_REVIEW.entries(state)
 	secretary_title.text = "Последние решения главы"
-	secretary_introduction.text = "Выберите дело, чтобы открыть его. После завершения главы решения закроются."
+	secretary_introduction.text = "Выберите дело, чтобы открыть его. Разговоры и решения доступны до конца главы."
 	resolve_opening_button.visible = false
 	var finish := Button.new()
 	finish.text = "Завершить главу" if entries.is_empty() else "Завершить главу без этих решений"
@@ -1602,6 +1606,8 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var response: String = state.conversations.choose(state, person_id, option_id)
 	if response.is_empty():
 		return
+	if person_id not in state.conversations.people_at(selected_location_id, state):
+		location_scene.remove_person(person_id)
 	if option_id.begins_with("winter_"):
 		tracked_task_id = "winter"
 	elif option_id.begins_with("relief_"):
@@ -1622,8 +1628,6 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var remaining: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 	var result_text := response if option_id.begins_with("winter_testimony_") else ""
 	_show_character_dialogue(person_id, {}, result_text, remaining)
-	if person_id not in state.conversations.people_at(selected_location_id, state):
-		location_scene.remove_person(person_id)
 	_play_ui_sound("decision")
 	_refresh_ui("Решение принято и сохранено в летописи.")
 

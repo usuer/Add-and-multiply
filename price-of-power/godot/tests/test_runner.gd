@@ -6,6 +6,7 @@ const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
+const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
@@ -855,10 +856,18 @@ func _test_witness_household_keeps_its_three_promises_distinct() -> void:
 			"После ответа Руты дело закрывается один раз")
 
 func _test_witness_household_hearing_respects_sealed_accounts() -> void:
+	const RUTA_REVIEW_ENTRY := {
+		"kind": "contact", "title": "Выслушать Руту в храме", "target": "temple",
+		"person_id": "ruta", "topic": "witness_household"
+	}
 	for testimony: String in ["seal", "public"]:
 		var branch := _witness_household_fixture(testimony)
 		branch.conversations.choose(branch, "ruta", "witness_listen")
 		branch.conversations.choose(branch, "ruta", "witness_pay")
+		branch.advance_period()
+		_expect(WITNESS_HOUSEHOLD.tracking(branch).get("stage") == "reply"
+			and RUTA_REVIEW_ENTRY not in CHAPTER_REVIEW.entries(branch),
+			"Ответ Руты доступен в храме, а список последних дел предназначен для конца главы")
 		while branch.calendar.cycle < 17:
 			branch.advance_period()
 		branch.story_timeline.choose(branch, "night_of_second_seal", "capital")
@@ -875,12 +884,27 @@ func _test_witness_household_hearing_respects_sealed_accounts() -> void:
 		else:
 			_expect(context.contains("после показаний"),
 				"При открытых показаниях судьи должны отличить оплату долга от проверки приказов")
+			_expect(context.contains("Оплата — июнь 1248 · начало месяца"),
+				"В слушании указывается дата выдачи денег из казны")
+			var legacy := WorldState.from_data(branch.to_data())
+			var household: Dictionary = legacy.facts[WITNESS_HOUSEHOLD.CASE_ID]
+			household.erase("decision_cycle")
+			var legacy_context := str(COUNCIL_VERDICT.terms(legacy).get("context", ""))
+			_expect(legacy_context.contains("проверить даты") and not legacy_context.contains("Оплата —"),
+				"Если дата выдачи денег не записана, судья просит проверить даты")
 		_expect(not branch.facts.get("second_seal_order_proof", false),
 			"Уплата долга не создаёт доказательства подлога")
+		_expect(CHAPTER_REVIEW.entries(branch).count(RUTA_REVIEW_ENTRY) == 1,
+			"Последние дела должны один раз предложить незавершённый разговор с Рутой в храме")
+		var heard := WorldState.from_data(branch.to_data())
+		_expect(not heard.conversations.choose(heard, "ruta", "witness_read_reply").is_empty()
+			and RUTA_REVIEW_ENTRY not in CHAPTER_REVIEW.entries(heard),
+			"После разговора ответ Руты исчезает из списка последних дел")
 		branch.advance_period()
 		_expect(branch.campaign_outcome.generated
 			and str(branch.campaign_outcome.summary_lines).contains("Рута")
-			and str(branch.campaign_outcome.summary_lines).contains("расписку"),
+			and str(branch.campaign_outcome.summary_lines).contains("расписку")
+			and RUTA_REVIEW_ENTRY not in CHAPTER_REVIEW.entries(branch),
 			"Эпилог показывает, что случилось с Рутой и её распиской")
 
 func _test_recovered_grain_reaches_its_chosen_destination_once() -> void:

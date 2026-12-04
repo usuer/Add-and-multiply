@@ -2,6 +2,7 @@ extends RefCounted
 
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
+const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -27,6 +28,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			break
 	if state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
 		result.append({"kind": "opening_followup", "title": state.opening_followup.title})
+	if WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
+		result.append({"kind": "contact", "title": "Выслушать Руту в храме", "target": "temple", "person_id": "ruta", "topic": WITNESS_HOUSEHOLD.CASE_ID})
 	var contacts := {}
 	for lead: Dictionary in state.conversations.pending_story_topics(state):
 		var topic := str(lead.get("case_id", ""))
