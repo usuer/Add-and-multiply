@@ -1010,6 +1010,9 @@ func _test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment() -> voi
 	split.advance_period()
 	_expect(CASE_ID not in split.story_timeline.available_events(13), "Уже получившие долю старосты не должны возвращаться с этой просьбой")
 	_expect(state.story_timeline.choose(state, "grain_debt_hearing", "creditor"), "Решение отдать зерно мельнику должно быть доступно")
+	var verdict_file := str(SEAL_CASE_FILE.entries(state))
+	_expect(verdict_file.contains("мельник получил все шесть мер") and verdict_file.contains("Старосты ждут ответа"),
+		"В досье должны быть отдельно решение суда и открытая просьба старост")
 	_expect(CASE_ID not in state.story_timeline.available_events(12), "Гавриле нужен период, чтобы собрать список дворов")
 	state = WorldState.from_data(state.to_data())
 	state.advance_period()
@@ -1019,14 +1022,21 @@ func _test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment() -> voi
 	_expect(not state.story_timeline.choose(state, CASE_ID, "public_receipts") and int(state.resources["grain"]) == 2, "Нельзя списать зерно сверх запаса")
 	var credit := WorldState.from_data(state.to_data())
 	_expect(credit.story_timeline.choose(credit, CASE_ID, "winter_credit") and int(credit.resources["grain"]) == 2, "Осенняя очередь должна быть доступна без расхода")
+	_expect(str(SEAL_CASE_FILE.entries(credit)).contains("Расписка о получении ещё не поступила"),
+		"Грамота об осенней очереди ещё не подтверждает выдачу")
 	var direct := WorldState.from_data(state.to_data())
 	direct.resources["grain"] = 3
 	_expect(direct.story_timeline.choose(direct, CASE_ID, "public_receipts") and int(direct.resources["grain"]) == 0, "Немедленная выдача должна расходовать ровно три меры")
 	direct = WorldState.from_data(direct.to_data())
 	_expect(direct.facts.get("rural_repair") == "public_receipts" and not direct.story_timeline.choose(direct, CASE_ID, "winter_credit"), "Выданное зерно нельзя повторно заменить грамотой после загрузки")
+	var compensation_file := str(SEAL_CASE_FILE.entries(direct))
+	_expect(compensation_file.contains("мельник получил все шесть мер") and compensation_file.contains("деревням выдали три меры из княжеского запаса"),
+		"Новая выдача не должна подменять первоначальное решение о шести мерах")
 	while state.advance_period():
 		pass
 	_expect(state.facts.get("rural_repair") == "missed", "Пропуск просьбы старост должен остаться в итогах главы")
+	_expect(str(SEAL_CASE_FILE.entries(state)).contains("Гаврила ушёл без зерна и без грамоты"),
+		"Досье должно отличать пропущенную просьбу от назначенной выдачи")
 
 func _test_autumn_grain_fulfills_the_commitment_once() -> void:
 	var state := WorldState.new()
@@ -1053,6 +1063,9 @@ func _test_autumn_grain_fulfills_the_commitment_once() -> void:
 		_expect(branch.facts.get("autumn_grain_delivery") == expected and branch.resources["grain"] == balance,
 			"Выдача должна использовать остаток после месячного расчёта и списывать только фактическое количество")
 		_expect(str(branch.period_report["notes"]).contains("Первая осенняя выдача"), "После выдачи должна появиться сводка")
+		var delivery_note := "выдали ноль мер" if expected == 0 else "выдали %d из трёх мер княжеского запаса" % expected
+		_expect(str(SEAL_CASE_FILE.entries(branch)).contains(delivery_note),
+			"В досье указывается фактическая осенняя выдача даже при пустом запасе")
 		if expected > 0:
 			_expect(str(branch.period_report["notes"]).contains("поставил гирю"), "Осенняя выдача должна учитывать порядок, согласованный с Мироном")
 		branch = WorldState.from_data(branch.to_data())

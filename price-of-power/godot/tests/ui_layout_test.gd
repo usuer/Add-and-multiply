@@ -1196,8 +1196,8 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	await _show_agenda_event(app, "grain_restitution", "Запечатать мешки у судей")
 	await _click_secretary_choice(body, scroll, "Запечатать мешки у судей")
 	var receipt := body.get_node_or_null("StoryResult") as Label
-	if receipt == null or not receipt.text.contains("опечатает мешки"):
-		failures.append("Канцелярия должна показать приказ о передаче мешков судьям")
+	if receipt == null or not receipt.text.contains("опечатает мешки") or not receipt.text.contains("через 2 периода"):
+		failures.append("Передача мешков судьям должна указать срок до слушания")
 	if _find_button(body, "Вернуть найденное зерно") != null:
 		failures.append("После приказа другие способы распорядиться зерном должны исчезнуть")
 	app.call("_close_secretary")
@@ -1217,11 +1217,19 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	_collect_label_text(report, labels)
 	if not str(labels).contains("Кому отдать зерно со спорного склада"):
 		failures.append("Сводка должна сообщить, когда суд готов разобрать дело")
-	app.call("_close_period_report")
-	chapter.state_treasury = 1
-	app.call("_open_secretary")
+	var report_case := report.get("secretary_button") as Button
+	var previous := report.get("previous_button") as Button
+	var next := report.get("next_button") as Button
+	_click(previous.get_global_rect().get_center())
 	await process_frame
-	await _show_agenda_event(app, "grain_debt_hearing", "Все шесть мер хозяину")
+	if report_case.is_visible_in_tree():
+		failures.append("Архив итогов не должен открывать текущее дело о зерне")
+	_click(next.get_global_rect().get_center())
+	await process_frame
+	chapter.state_treasury = 1
+	await _click_grain_report_case(app, report, "К суду о зерне", "grain_debt_hearing", "Все шесть мер хозяину")
+	if chapter.state_treasury != 1 or chapter.facts.has("grain_debt_verdict"):
+		failures.append("Переход из сводки должен только открыть слушание")
 	var paid_choice := _find_button(body, "Все шесть мер деревням")
 	if paid_choice == null or not paid_choice.disabled or not paid_choice.text.contains("4 монеты") or not paid_choice.text.contains("Нужно ещё 3 монеты"):
 		failures.append("У платного решения должны быть видны цена и сумма, которой недостаёт")
@@ -1231,19 +1239,19 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 			failures.append("Нажатие при нехватке средств не должно списывать деньги и закрывать дело")
 	await _click_secretary_choice(body, scroll, "Все шесть мер хозяину")
 	receipt = body.get_node_or_null("StoryResult") as Label
-	if receipt == null or not receipt.text.contains("за помол ему больше ничего не должны"):
-		failures.append("После решения канцелярия должна показать итог слушания")
+	if receipt == null or not receipt.text.contains("ему больше ничего не должны") or not receipt.text.contains("В следующем периоде Лада приведёт Гаврилу"):
+		failures.append("Итог слушания должен сообщить, что долг закрыт и когда вернётся Гаврила")
 	if _find_button(body, "Три меры деревням") != null:
 		failures.append("После вынесенного решения альтернативы суда должны исчезнуть")
 	app.call("_close_secretary")
+	await _check_grain_report_after_choice(app, report)
 	app.call("_on_advance_period")
 	await process_frame
-	app.call("_close_period_report")
 	chapter.resources["grain"] = 0
 	chapter.state_treasury = 0
-	app.call("_open_secretary")
-	await process_frame
-	await _show_agenda_event(app, "rural_repair", "Дать дворам первое место")
+	await _click_grain_report_case(app, report, "К просьбе Гаврилы", "rural_repair", "Дать дворам первое место")
+	if chapter.resources["grain"] != 0 or chapter.facts.has("rural_repair"):
+		failures.append("Переход к Гавриле должен оставить решение игроку")
 	var grain_choice := _find_button(body, "Выдать зерно сейчас")
 	if grain_choice == null or not grain_choice.disabled or not grain_choice.text.contains("3 меры"):
 		failures.append("Немедленная выдача должна показать цену и блокироваться без зерна")
@@ -1252,8 +1260,34 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	if receipt == null or not receipt.text.contains("Гаврила расписались"):
 		failures.append("При пустом амбаре и казне игрок должен получить подписанную грамоту")
 	app.call("_close_secretary")
+	await _check_grain_report_after_choice(app, report)
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _click_grain_report_case(app: Node, report: Control, caption: String, event_id: String, option_caption: String) -> void:
+	var button := report.get("secretary_button") as Button
+	if report.visible and button.is_visible_in_tree() and button.text == caption:
+		_click(button.get_global_rect().get_center())
+		await process_frame
+	var body := app.get("secretary_case_body") as Control
+	var secretary := app.get("secretary_panel") as Control
+	var title := app.get("secretary_title") as Label
+	var chapter := app.get("state") as WorldState
+	var event := chapter.story_timeline.contextual_definition(chapter, event_id)
+	if report.visible or not secretary.visible or title.text != event["title"] or _find_button(body, option_caption) == null:
+		failures.append("Кнопка «%s» должна открыть продолжение дела из сводки" % caption)
+		app.call("_open_secretary")
+		await _show_agenda_event(app, event_id, option_caption)
+
+func _check_grain_report_after_choice(app: Node, report: Control) -> void:
+	var reopen := app.get("period_report_button") as Button
+	await process_frame
+	_click(reopen.get_global_rect().get_center())
+	await process_frame
+	var button := report.get("secretary_button") as Button
+	if not report.visible or not button.is_visible_in_tree() or button.text != "К делам секретаря":
+		failures.append("После решения повторно открытая сводка должна вести к делам секретаря")
+	app.call("_close_period_report")
 
 func _check_riverside_recovery(app: Node, original: WorldState) -> void:
 	var chapter := WorldState.new()

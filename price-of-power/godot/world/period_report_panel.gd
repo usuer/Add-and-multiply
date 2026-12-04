@@ -89,7 +89,7 @@ func _ready() -> void:
 	resized.connect(_layout_panel)
 	_layout_panel()
 
-func show_report(report: Dictionary, page: int, total: int, campaign_finished: bool, map_caption: String = "") -> void:
+func show_report(report: Dictionary, page: int, total: int, campaign_finished: bool, map_caption: String = "", case_caption: String = "") -> void:
 	if report.is_empty():
 		return
 	_current_report = report
@@ -101,8 +101,10 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 	next_button.disabled = page >= total
 	map_followup_button.text = map_caption
 	map_followup_button.visible = page == total and not map_caption.is_empty()
-	secretary_button.visible = page == total and (campaign_finished or bool(report.get("has_secretary_items", false)))
-	secretary_button.text = "Читать эпилог" if campaign_finished else "К делам секретаря"
+	secretary_button.visible = page == total and (campaign_finished or not case_caption.is_empty() or bool(report.get("has_secretary_items", false)))
+	secretary_button.text = "К делам секретаря" if case_caption.is_empty() else case_caption
+	if campaign_finished:
+		secretary_button.text = "Читать эпилог"
 	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty()
 	visible = true
 	_render_content()

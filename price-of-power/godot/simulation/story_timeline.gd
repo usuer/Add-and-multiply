@@ -3,6 +3,7 @@ extends Resource
 
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const RURAL_GRAIN_SHARE := 3
+const GRAIN_HEARING_PERIODS := 2
 const PUMP_WORKSHOP_PERIODS := 3
 const NORTHERN_NEGOTIATION_ROUTES := ["scout_report", "border_consequence"]
 const NORTH_GATE_FLOUR := 4
@@ -94,7 +95,7 @@ const DEFINITIONS: Dictionary = {
 	"rural_repair": {
 		"cycle": 13, "title": "С чем Гавриле вернуться в деревни", "location": "Двор княжеского амбара",
 		"open_until_finale": true,
-		"summary": "После суда Гаврила вернулся с листом, сложенным вчетверо. «Вот дворы, где до новой муки не дотянут. Мне бы три меры из вашего амбара. Если сейчас нельзя, дайте бумагу, с которой меня пропустят первым осенью». Лада просит оставить копию в деревнях. По грамоте они получат до трёх мер из того, что будет в запасе.",
+		"summary": "Суд отдал мельнику все шесть найденных мер за работу, которую ему не оплатили при вашем отце. Гаврила вернулся к Ладе с деревенским списком. «Вот дворы, где до новой муки не дотянут. Мне бы три меры из княжеского амбара. Если сейчас нельзя, дайте бумагу, с которой меня пропустят первым осенью».\n\nЛада просит оставить копию в деревнях. По грамоте они получат до трёх мер из того, что будет в запасе осенью.",
 		"choices": {
 			"public_receipts": "Выдать зерно сейчас и дать старостам копию ведомости",
 			"winter_credit": "Дать дворам первое место при осенней выдаче"
@@ -211,7 +212,7 @@ func opening_cycle(event_id: String) -> int:
 		return maxi(first_cycle, maxi(int(witness.get("cycle", 0)), int(meeting.get("cycle", 0))) + 1)
 	if event_id == "grain_debt_hearing":
 		var referral: Dictionary = resolved.get("grain_restitution", {})
-		return maxi(first_cycle, int(referral.get("cycle", 0)) + 2)
+		return maxi(first_cycle, int(referral.get("cycle", 0)) + GRAIN_HEARING_PERIODS)
 	if event_id == "rural_repair":
 		var hearing: Dictionary = resolved.get("grain_debt_hearing", {})
 		return maxi(first_cycle, int(hearing.get("cycle", 0)) + 1)
@@ -727,7 +728,7 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 			event["summary"] += " У писаря есть люди, которых можно позвать поручиться за семьи без грамот."
 		if state.facts.get("vardan_river_manifest") == "listed":
 			event["summary"] += " У писаря есть и список перевозчиков Вардана. По нему можно сверить имена возчиков."
-	if event_id == "grain_restitution" and state.calendar.cycle + 2 > deadline_cycle("grain_debt_hearing"):
+	if event_id == "grain_restitution" and state.calendar.cycle + GRAIN_HEARING_PERIODS > deadline_cycle("grain_debt_hearing"):
 		event["summary"] += " Если передать зерно судьям сейчас, они примут мешки на хранение. Слушание начнётся уже после конца лета."
 	if event_id == "grain_debt_hearing" and state.calendar.cycle == deadline_cycle(event_id):
 		event["summary"] += " Если всё зерно уйдёт хозяину склада, вернуться к просьбе старост получится уже после конца лета."
@@ -1163,7 +1164,10 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 		"grain_restitution:reserve":
 			return "В княжеский амбар послали приказ принять мешки в общий запас, взвесить их отдельно и отметить, с какого склада они приехали. Лада предупредит старост, что зерно пока отвезут в город."
 		"grain_restitution:court":
-			return "Марек позвал судебного писца. Тот сверит бирки и опечатает мешки. Лада просит копию описи для старост и записку, когда судьи смогут выслушать обе стороны."
+			var hearing := "Слушание отложили до осени. Мешки будут хранить под печатью."
+			if state.calendar.cycle + GRAIN_HEARING_PERIODS <= deadline_cycle("grain_debt_hearing"):
+				hearing = "Судьи выслушают мельника и старост через %d периода." % GRAIN_HEARING_PERIODS
+			return "Марек позвал судебного писца. Тот сверит бирки и опечатает мешки. Лада заберёт копию описи для старост.\n\n" + hearing
 		"granary_roof:repair":
 			state.state_treasury -= 5
 			state.facts["granary_roof"] = "repaired"
@@ -1550,7 +1554,10 @@ func _settle_grain_debt(state: WorldState, choice_id: String) -> String:
 			return "Хозяин отнёс четыре монеты своим людям и вернул расписку о долге. Старосты при Ладе взвесили все шесть мер и приняли их для деревень. Судьи внесли плату за помол в расходную книгу отдельно от выдачи зерна."
 	rural.react(state.calendar.cycle, -4, "Весь груз отдали в счёт долга двора, а деревни остались без найденного зерна.")
 	guilds.react(state.calendar.cycle, 3, "Двор сдержал обещание об оплате помола зерном.")
-	return "Хозяин получил все шесть мер и вернул расписку: за помол ему больше ничего не должны. Судьи записали возражение старост. Те ушли с бумагой, но без зерна. Лада просит назвать день, когда двор выслушает их снова."
+	var followup := "В следующем периоде Лада приведёт Гаврилу с просьбой о помощи из княжеского запаса."
+	if state.calendar.cycle == deadline_cycle("grain_debt_hearing"):
+		followup = "До конца главы Гаврила вернуться с новой просьбой уже не успеет."
+	return "Хозяин получил все шесть мер и подтвердил при судье, что за помол ему больше ничего не должны. Старосты оставили возражение. Домой они ушли с копией решения.\n\n" + followup
 
 func outcome(event_id: String) -> String:
 	return str((resolved.get(event_id, {}) as Dictionary).get("outcome", ""))

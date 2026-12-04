@@ -86,7 +86,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var custody := str(facts.get("second_seal_custody", ""))
 	if custody not in ["crown", "judges", "unknown"] and (facts.get("second_seal_holder") == "vardan" or facts.get("savva_named_vardan", false)):
 		result.append(_entry("Вторая печать", "Со слов Саввы", "Савва назвал Вардана Речного и сказал, что печать перешла к нему после побега Ильи.\nПока это показание: сам предмет вам не предъявили. Оно даёт направление проверки, но местонахождение печати ещё нельзя записать как установленный факт."))
-	var grain_restitution := _grain_restitution_entry(str(facts.get("grain_restitution_result", "")), str(facts.get("grain_debt_verdict", "")))
+	var grain_restitution := _grain_restitution_entry(facts)
 	if not grain_restitution.is_empty():
 		result.append(grain_restitution)
 	if facts.get("family_letter_reply") == "trust_through_lada":
@@ -132,21 +132,38 @@ static func _letter_entry(result: String, witness_silent: bool) -> Dictionary:
 			return _entry(TITLE, "Оригинал пропал", "В тюремной описи отметили, что приняли письмо Милены. Самого листа нет. Номера накладных по этой записи больше не сверить.")
 	return {}
 
-static func _grain_restitution_entry(outcome: String, verdict: String) -> Dictionary:
+static func _grain_restitution_entry(facts: Dictionary) -> Dictionary:
 	const TITLE := "Зерно со старого обоза"
 	const EVIDENCE := "Как нашли: Савва узнал помету речного склада в спасённой накладной; Марек проверил бирки на мешках и складские расписки. Нашлись шесть мер из старого обоза. Это часть прежнего груза, а не новая помощь деревням."
-	match outcome:
+	match str(facts.get("grain_restitution_result", "")):
 		"delivered": return _entry(TITLE, "Доставка подтверждена", EVIDENCE + "\nФактический итог: старосты расписались за все шесть мер в деревнях. Найденное зерно уже передано получателям.")
 		"in_reserve": return _entry(TITLE, "Принято в запас", EVIDENCE + "\nФактический итог: княжеский амбар принял его в общий запас. Это ещё не выдача деревням.")
 		"registered":
-			match verdict:
+			match str(facts.get("grain_debt_verdict", "")):
 				"split": return _entry(TITLE, "Разделено по решению суда", EVIDENCE + "\nФактический итог: по решению суда три меры выдали деревням, три — в счёт старого долга двора за помол.")
 				"villages": return _entry(TITLE, "Выдано деревням по решению суда", EVIDENCE + "\nФактический итог: деревни получили все шесть мер. Подтверждённую работу мельницы казна оплатила отдельно — четырьмя монетами.")
-				"creditor": return _entry(TITLE, "Выдано в счёт долга", EVIDENCE + "\nФактический итог: все шесть мер получил держатель расписки за помол. Просьба деревень о возмещении осталась без исполнения.")
+				"creditor":
+					var verdict := "\nПо решению суда мельник получил все шесть мер в счёт долга за помол."
+					return _entry(TITLE, "Выдано в счёт долга", EVIDENCE + verdict + "\n" + _rural_compensation_note(facts))
 				"unheard": return _entry(TITLE, "Слушание не состоялось", EVIDENCE + "\nФактический итог: судьи приняли документы, но распоряжения о выдаче не получили. Мешки остались под печатью — не у деревень и не у держателя долга.")
 			return _entry(TITLE, "Передано на рассмотрение", EVIDENCE + "\nСейчас: мешки под печатью судей. Хозяин склада предъявил расписку о долге за помол; старосты просят выдать зерно деревням. Ни одно требование ещё не стало решением суда.")
 		"missed": return _entry(TITLE, "Распоряжение не принято", EVIDENCE + "\nФактический итог: решения до отведённого срока не было; хозяин пустил мешки в помол. Вернуть именно это зерно уже нельзя. По оставшимся бумагам можно разбирать долг, но нельзя записать доставку деревням как состоявшуюся.")
 	return {}
+
+static func _rural_compensation_note(facts: Dictionary) -> String:
+	match str(facts.get("rural_repair", "")):
+		"public_receipts":
+			return "Позже деревням выдали три меры из княжеского запаса по открытой ведомости."
+		"winter_credit":
+			var delivered := int(facts.get("autumn_grain_delivery", -1))
+			if delivered < 0:
+				return "Двор дал деревням первую очередь на осеннюю выдачу до трёх мер. Расписка о получении ещё не поступила."
+			if delivered == 0:
+				return "К осенней выдаче запас оказался пуст. В книге записали, что по грамоте выдали ноль мер."
+			return "Осенью по грамоте деревням выдали %d из трёх мер княжеского запаса." % delivered
+		"missed":
+			return "Гаврила ушёл без зерна и без грамоты об осенней выдаче."
+	return "Старосты ждут ответа на просьбу о зерне из княжеского запаса."
 
 static func _entry(title: String, status: String, text: String) -> Dictionary:
 	return {"title": title, "status": status, "text": text}

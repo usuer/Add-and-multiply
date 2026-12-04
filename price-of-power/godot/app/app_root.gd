@@ -18,6 +18,7 @@ const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
+const PERIOD_CASE_CAPTIONS := {"grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
 
 var state: WorldState = WorldState.new()
 var autosave_path: String = CampaignSaveService.AUTOSAVE_PATH
@@ -428,7 +429,7 @@ func _create_ui() -> void:
 	period_report_panel = PERIOD_REPORT.new()
 	period_report_panel.z_index = 80
 	period_report_panel.dismiss_requested.connect(_close_period_report)
-	period_report_panel.secretary_requested.connect(_open_secretary)
+	period_report_panel.secretary_requested.connect(_open_report_secretary)
 	period_report_panel.map_followup_requested.connect(_show_task_on_map.bind("witness"))
 	period_report_panel.archive_step_requested.connect(_step_period_report)
 	layer.add_child(period_report_panel)
@@ -2533,7 +2534,26 @@ func _step_period_report(step: int) -> void:
 	var map_caption := ""
 	if period_report_index == latest_index and report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		map_caption = "К Руте на карте"
-	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption)
+	var case_caption := str(PERIOD_CASE_CAPTIONS.get(_period_report_case(), ""))
+	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption, case_caption)
+
+func _period_report_case() -> String:
+	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
+		return ""
+	var timeline := state.story_timeline
+	var cycle := state.calendar.cycle
+	var available := timeline.available_events(cycle)
+	for event_id: String in PERIOD_CASE_CAPTIONS:
+		if event_id in available and timeline.opening_cycle(event_id) == cycle:
+			return event_id
+	return ""
+
+func _open_report_secretary() -> void:
+	var event_id := _period_report_case()
+	_open_secretary()
+	if not event_id.is_empty():
+		var event := state.story_timeline.contextual_definition(state, event_id)
+		_open_closing_case({"kind": "event", "title": event["title"], "target": event_id}, "agenda")
 
 func _close_period_report() -> void:
 	if not period_report_panel.visible:
