@@ -66,35 +66,7 @@ func _run() -> void:
 	await process_frame
 	await _check_location_sizes(app, 4)
 	var location := app.get("location_scene") as Control
-	var actors: Dictionary = location.get("person_actors")
-	var spouse := actors["spouse"] as Control
-	_click(spouse.get_global_rect().get_center())
-	await process_frame
-	_check_character_dialogue(app)
-	var introduction := location.get("dialogue_introduction") as Label
-	if not introduction.visible or not introduction.text.contains("Ты сюда на минуту или можешь сесть?") or introduction.get_index() >= (location.get("dialogue_prompt") as Label).get_index():
-		failures.append("Сначала должна звучать личная реплика, затем открываться суть дела")
-	var choices := location.get("dialogue_options") as Control
-	var reply := _find_button(choices, "Рассказать, чего")
-	if reply == null:
-		failures.append("В разговоре отсутствует доступная реплика Аделе")
-	else:
-		_click(reply.get_global_rect().get_center())
-		await process_frame
-		if _find_button(choices, "Рассказать, чего") != null or _find_button(choices, "Попросить её пока") != null:
-			failures.append("После ответа должны исчезнуть все варианты того же решения")
-		if _find_button(choices, "Спросить, что сейчас тревожит") == null:
-			failures.append("После решения вопрос о семье должен оставаться доступным")
-	_click(Vector2(8, 8))
-	if location.get("dialogue_layer").visible:
-		failures.append("Нажатие по затемнённой области должно закрывать разговор")
-	_click(spouse.get_global_rect().get_center())
-	await process_frame
-	if introduction.visible:
-		failures.append("При повторной встрече знакомство не должно повторяться")
-	if location.get("dialogue_case_heading").text != "Решение принято" or not location.get("dialogue_response").text.contains("Всеволод"):
-		failures.append("Повторная встреча должна напомнить предыдущий ответ")
-	_click(Vector2(8, 8))
+	await _check_first_family_conversation(app, location)
 	app.call("_open_location_management", "castle")
 	await process_frame
 	_check_council_cards(app)
@@ -160,6 +132,7 @@ func _run() -> void:
 	_check_header(app, "при повторном открытии секретаря")
 	await _check_seal_dossier(app)
 	await _check_campaign_contact(app, state)
+	await _check_secretary_result_pacing(app, state)
 	await _check_compact_dialogue(location, state)
 	await _check_battle_clicks(app, state)
 	await _check_castle_people_picker(app, state)
@@ -691,6 +664,29 @@ func _check_campaign_contact(app: Node, state: WorldState) -> void:
 	_press_key(KEY_ESCAPE)
 	if location.visible:
 		failures.append("Второй Escape должен вернуть из тронного зала на карту")
+
+func _check_secretary_result_pacing(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_open_secretary")
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var first := str(chapter.story_timeline.definition("dead_prince_order")["choices"]["quiet"])
+	var second := str(chapter.story_timeline.definition("smiths_dispute")["choices"]["mediate"])
+	await _click_secretary_choice(body, scroll, first)
+	if body.get_node_or_null("StoryResult") == null or _find_button(body, second) != null:
+		failures.append("Итог одного дела должен оставаться видимым без карточки с вариантами следующего дела")
+	await _click_secretary_choice(body, scroll, "Открыть следующее дело")
+	if body.get_node_or_null("StoryResult") != null or _find_button(body, second) == null or chapter.story_timeline.resolved.has("smiths_dispute"):
+		failures.append("Следующее дело должно открываться по кнопке, сохраняя выбор за игроком")
+	app.call("_close_secretary")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
 
 func _check_seal_dossier(app: Node) -> void:
 	var body := app.get("secretary_case_body") as Control
@@ -1374,9 +1370,14 @@ func _check_riverside_recovery(app: Node, original: WorldState) -> void:
 	chapter.opening_decision.resolve(chapter)
 	while chapter.calendar.cycle < 10:
 		chapter.advance_period()
-	chapter.story_timeline.choose(chapter, "fever_outbreak", "quarantine")
-	chapter.advance_period()
 	app.set("state", chapter)
+	app.call("_open_secretary")
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _show_agenda_event(app, "fever_outbreak", "Перекрыть квартал")
+	await _click_secretary_choice(body, scroll, "Перекрыть квартал")
+	app.call("_close_secretary")
+	chapter.advance_period()
 	app.call("_on_illustrated_building_selected", &"temple")
 	await process_frame
 	var location := app.get("location_scene") as Control
@@ -1388,8 +1389,6 @@ func _check_riverside_recovery(app: Node, original: WorldState) -> void:
 		failures.append("Решение о записках должно работать из разговора в храме")
 	app.call("_close_location_scene")
 	app.call("_open_secretary")
-	var body := app.get("secretary_case_body") as Control
-	var scroll := app.get("secretary_scroll") as ScrollContainer
 	await _show_agenda_event(app, "fever_recovery", "Развезти зерно семьям")
 	await _click_secretary_choice(body, scroll, "Развезти зерно семьям")
 	if _find_button(body, "Открыть грузовой двор") != null:
@@ -1611,11 +1610,15 @@ func _check_compact_dialogue(location: Control, state: WorldState) -> void:
 	var panel := location.get("dialogue_panel") as Control
 	var scroll := location.get("dialogue_scroll") as ScrollContainer
 	var choices := location.get("dialogue_options") as Control
+	var questions := choices.get_node("DialogueQuestions") as Control
 	if not root.get_visible_rect().encloses(panel.get_global_rect()) or scroll.get_h_scroll_bar().visible:
 		failures.append("На 720×440 длинные реплики должны помещаться без горизонтальной прокрутки")
+	if questions.visible:
+		failures.append("Дополнительные вопросы должны быть свёрнуты при открытии разговора")
+	await _click_secretary_choice(choices, scroll, "Уточнить детали")
 	if not scroll.get_v_scroll_bar().visible:
 		failures.append("Шесть длинных реплик должны прокручиваться вертикально")
-	var last_reply := choices.get_child(choices.get_child_count() - 1) as Control
+	var last_reply := questions.get_child(questions.get_child_count() - 1) as Control
 	last_reply.grab_focus()
 	await process_frame
 	if scroll.scroll_vertical <= 0:
@@ -1696,6 +1699,67 @@ func _check_character_dialogue(app: Node) -> void:
 	var spouse := actors.get("spouse") as Control
 	if spouse == null or spouse.get("display_name") == "":
 		failures.append("Персонаж в локации должен иметь видимое имя и отдельное состояние")
+
+func _check_first_family_conversation(app: Node, location: Control) -> void:
+	var original := app.get("state") as WorldState
+	var snapshot := original.to_data()
+	var actors := location.get("person_actors") as Dictionary
+	var spouse := actors["spouse"] as Control
+	var introduction := location.get("dialogue_introduction") as Label
+	var prompt := location.get("dialogue_prompt") as Label
+	var choices := location.get("dialogue_options") as Control
+	var scroll := location.get("dialogue_scroll") as ScrollContainer
+	var response := location.get("dialogue_response") as Label
+	var captions := {
+		"share": "Пойти к детям вместе с Аделой",
+		"comfort_children": "Поговорить с детьми самому",
+		"duty": "Закончить дела и прийти к детям к ужину"
+	}
+	var shown_results: Array[String] = []
+	for option_id: String in captions:
+		var branch := original if option_id == "share" else WorldState.from_data(snapshot)
+		app.set("state", branch)
+		_click(spouse.get_global_rect().get_center())
+		await process_frame
+		_check_character_dialogue(app)
+		if not introduction.visible or not introduction.text.contains("У тебя есть минутка?") or introduction.get_index() >= prompt.get_index():
+			failures.append("Сначала должна звучать личная реплика, затем открываться суть дела")
+		var briefing := prompt.text.to_lower()
+		if not briefing.contains("милиц") or not briefing.contains("всеволод") or not briefing.contains("дед умер"):
+			failures.append("В разговоре Аделы должно быть понятно, что дети переживают смерть деда")
+		for caption: String in captions.values():
+			var choice := _find_button(choices, caption)
+			if choice == null or choice.disabled:
+				failures.append("В семейном разговоре должно быть доступно решение «%s»" % caption)
+		var question := _find_button(choices, "Спросить, что сейчас тревожит семью")
+		if question == null or question.is_visible_in_tree():
+			failures.append("Вопрос о семье должен быть под кнопкой уточнения, отдельно от решений")
+		await _click_secretary_choice(choices, scroll, str(captions[option_id]))
+		var record: Dictionary = branch.conversations.latest_decision("spouse")
+		if record.get("option_id") != option_id or not response.visible or response.text != record.get("response") or response.text in shown_results:
+			failures.append("У решения «%s» должен быть свой видимый результат" % captions[option_id])
+		shown_results.append(response.text)
+		for caption: String in captions.values():
+			if _find_button(choices, caption) != null:
+				failures.append("После ответа должны исчезнуть все варианты того же решения")
+		if option_id == "share":
+			var fatigue := branch.ruler_fatigue
+			await _click_secretary_choice(choices, scroll, "Уточнить детали")
+			await _click_secretary_choice(choices, scroll, "Спросить, что сейчас тревожит семью")
+			if not location.get("dialogue_answer").visible or not response.visible or response.text != record.get("response") or branch.ruler_fatigue != fatigue:
+				failures.append("Дополнительный вопрос должен показывать ответ без расхода сил и сохранять итог решения")
+		_click(Vector2(8, 8))
+		if location.get("dialogue_layer").visible:
+			failures.append("Нажатие по затемнённой области должно закрывать разговор")
+		_click(spouse.get_global_rect().get_center())
+		await process_frame
+		if introduction.visible:
+			failures.append("При повторной встрече знакомство не должно повторяться")
+		if location.get("dialogue_case_heading").text != "Решение принято" or not response.visible or response.text != record.get("response"):
+			failures.append("Повторная встреча должна напомнить предыдущий ответ")
+		_click(Vector2(8, 8))
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
 
 func _check_secretary_summary(app: Node, expected_cases: int) -> void:
 	var title := app.get("secretary_title") as Label

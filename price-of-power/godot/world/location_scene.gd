@@ -34,6 +34,7 @@ var active_case_id: String = ""
 var person_hotspots: Dictionary = {}
 var dialogue_close: Button
 var dialogue_map: Button
+var dialogue_questions_open := false
 var portrait_actor: Control
 var navigation_bar: HBoxContainer
 var navigation_back: Button
@@ -234,6 +235,8 @@ func _update_people_focus() -> void:
 	_cycle_focus(focus_order)
 
 func show_dialogue(person_id: String, character: CharacterState, profile: Dictionary, view: Dictionary) -> void:
+	if active_person != person_id or active_case_id != str(view.get("case", {}).get("id", "")):
+		dialogue_questions_open = false
 	if active_person != person_id or portrait_actor == null:
 		if portrait_actor != null:
 			dialogue_portrait.remove_child(portrait_actor)
@@ -273,8 +276,8 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	var has_choices := can_reply and not options.is_empty()
 	dialogue_cost.visible = has_choices and not field_case
 	var focus_order: Array[Control] = [dialogue_close, dialogue_map]
-	if has_choices and field_case:
-		_add_dialogue_choices(options, focus_order)
+	if has_choices:
+		_add_dialogue_choices(options, dialogue_options, focus_order)
 	var next_contact: Dictionary = view.get("next_contact", {})
 	if can_reply and not next_contact.is_empty():
 		var visit := Button.new()
@@ -286,11 +289,26 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 		dialogue_options.add_child(visit)
 		focus_order.append(visit)
 	if can_reply and not questions.is_empty():
-		dialogue_options.add_child(_dialogue_heading("Вопросы · без последствий"))
-		_add_dialogue_choices(questions, focus_order)
-	if has_choices and not field_case:
-		dialogue_options.add_child(_dialogue_heading("Как распорядиться"))
-		_add_dialogue_choices(options, focus_order)
+		var question_list := VBoxContainer.new()
+		question_list.name = "DialogueQuestions"
+		question_list.add_theme_constant_override("separation", 8)
+		var question_toggle := Button.new()
+		question_toggle.text = "Уточнить детали · %d" % questions.size()
+		question_toggle.toggle_mode = true
+		question_toggle.button_pressed = dialogue_questions_open
+		question_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		question_toggle.custom_minimum_size.y = 42
+		question_toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		dialogue_options.add_child(question_toggle)
+		focus_order.append(question_toggle)
+		question_list.visible = dialogue_questions_open
+		dialogue_options.add_child(question_list)
+		_add_dialogue_choices(questions, question_list, focus_order)
+		question_toggle.toggled.connect(func(open: bool):
+			dialogue_questions_open = open
+			question_list.visible = open
+			_update_dialogue_focus(focus_order)
+		)
 	var other_cases: Array = view.get("other_cases", [])
 	if can_reply and not other_cases.is_empty():
 		dialogue_options.add_child(_dialogue_heading("Другие дела"))
@@ -310,12 +328,18 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 		complete.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		complete.modulate = Color("b9c2b3")
 		dialogue_options.add_child(complete)
-	_cycle_focus(focus_order)
-	dialogue_close.focus_neighbor_right = dialogue_close.get_path_to(dialogue_map)
-	dialogue_map.focus_neighbor_left = dialogue_map.get_path_to(dialogue_close)
 	dialogue_layer.visible = true
+	_update_dialogue_focus(focus_order)
 	dialogue_close.grab_focus()
 	dialogue_scroll.scroll_vertical = 0
+	if dialogue_answer.visible:
+		dialogue_scroll.call_deferred("ensure_control_visible", dialogue_answer)
+
+func _update_dialogue_focus(focus_order: Array[Control]) -> void:
+	var visible_controls := focus_order.filter(func(control: Control) -> bool: return control.is_visible_in_tree())
+	_cycle_focus(visible_controls)
+	dialogue_close.focus_neighbor_right = dialogue_close.get_path_to(dialogue_map)
+	dialogue_map.focus_neighbor_left = dialogue_map.get_path_to(dialogue_close)
 
 func _dialogue_heading(text: String) -> Label:
 	var heading := Label.new()
@@ -328,7 +352,7 @@ func _dialogue_heading(text: String) -> Label:
 func _open_other_case(case_id: String) -> void:
 	new_case_requested.emit(active_person, case_id)
 
-func _add_dialogue_choices(options: Dictionary, focus_order: Array[Control]) -> void:
+func _add_dialogue_choices(options: Dictionary, container: VBoxContainer, focus_order: Array[Control]) -> void:
 	for option_id: String in options:
 		var choice := Button.new()
 		var option: Dictionary = options[option_id]
@@ -343,7 +367,7 @@ func _add_dialogue_choices(options: Dictionary, focus_order: Array[Control]) -> 
 		choice.custom_minimum_size.y = 42
 		choice.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		choice.pressed.connect(func(): option_selected.emit(active_person, option_id))
-		dialogue_options.add_child(choice)
+		container.add_child(choice)
 		if not choice.disabled:
 			focus_order.append(choice)
 

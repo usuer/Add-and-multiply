@@ -608,18 +608,21 @@ func _test_every_story_choice_has_working_outcome() -> void:
 			_expect(not state.story_timeline.outcome(event_id).is_empty(), "Ветка %s:%s должна давать понятный непосредственный итог" % [event_id, choice_id])
 
 func _test_questions_do_not_replace_decisions() -> void:
-	var state := WorldState.new()
-	var reply: String = state.conversations.choose(state, "spouse", "share")
-	var fatigue := state.ruler_fatigue
-	var trust := (state.characters["spouse"] as CharacterState).trust
-	_expect(not reply.is_empty(), "Адела должна ответить на принятое решение")
-	_expect(state.conversations.choose(state, "spouse", "duty").is_empty(), "Противоположное решение после принятия первого должно блокироваться")
-	_expect(not state.conversations.choose(state, "spouse", "listen").is_empty(), "Уточняющий вопрос должен остаться доступным")
-	_expect(state.ruler_fatigue == fatigue and (state.characters["spouse"] as CharacterState).trust == trust,
-		"Уточнение не должно тратить силы или менять отношения")
-	var restored := WorldState.from_data(state.to_data())
-	_expect(restored.conversations.latest_decision("spouse").get("response") == reply, "Вопрос не должен стирать итог после загрузки")
-	_expect(restored.conversations.decision_cases("spouse", restored).is_empty(), "Закрытое дело не должно открываться после загрузки")
+	var choices := ["share", "comfort_children", "duty"]
+	for option_id: String in choices:
+		var state := WorldState.new()
+		var reply: String = state.conversations.choose(state, "spouse", option_id)
+		var fatigue := state.ruler_fatigue
+		var trust := (state.characters["spouse"] as CharacterState).trust
+		_expect(not reply.is_empty(), "Адела должна ответить на принятое решение")
+		for alternative: String in choices:
+			_expect(state.conversations.choose(state, "spouse", alternative).is_empty(), "После выбора должны закрываться все варианты семейного разговора")
+		_expect(not state.conversations.choose(state, "spouse", "listen").is_empty(), "Уточняющий вопрос должен остаться доступным")
+		_expect(state.ruler_fatigue == fatigue and (state.characters["spouse"] as CharacterState).trust == trust,
+			"Уточнение не должно тратить силы или менять отношения")
+		var restored := WorldState.from_data(state.to_data())
+		_expect(restored.conversations.latest_decision("spouse").get("response") == reply, "Вопрос не должен стирать итог после загрузки")
+		_expect(restored.conversations.decision_cases("spouse", restored).is_empty(), "Закрытое дело не должно открываться после загрузки")
 
 func _test_forge_request_changes_the_grain_route() -> void:
 	var state := WorldState.new()

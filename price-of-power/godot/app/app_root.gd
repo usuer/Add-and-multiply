@@ -978,6 +978,9 @@ func _add_available_story_events() -> void:
 	var available := state.story_timeline.available_events(state.calendar.cycle)
 	if available.is_empty():
 		return
+	if selected_story_record.get("fresh", false):
+		_add_secretary_button("Открыть следующее дело →", _resume_secretary_agenda)
+		return
 	var divider := HSeparator.new()
 	secretary_case_body.add_child(divider)
 	var agenda_heading := Label.new()
@@ -997,6 +1000,10 @@ func _add_available_story_events() -> void:
 			var event := state.story_timeline.contextual_definition(state, event_id)
 			var entry := {"kind": "event", "title": event["title"], "target": event_id}
 			_add_secretary_button(str(entry["title"]), _open_closing_case.bind(entry, "agenda"))
+
+func _resume_secretary_agenda() -> void:
+	selected_story_record.clear()
+	_set_secretary_page("agenda")
 
 func _add_agenda_toggle(section: String, caption: String) -> void:
 	var button := _add_secretary_button(("▾  " if agenda_section == section else "▸  ") + caption, _toggle_agenda_section.bind(section))
@@ -1341,7 +1348,7 @@ func _choose_story_event(event_id: String, choice_id: String) -> void:
 		_play_ui_sound("decision")
 		var record: Dictionary = state.story_timeline.resolved[event_id]
 		_refresh_ui("Распоряжение записано в летописи.")
-		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id})
+		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id, "fresh": true})
 
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
@@ -1645,7 +1652,7 @@ func _find_dialogue_case(cases: Array[Dictionary], topic: String) -> Dictionary:
 	return {}
 
 func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "", next_contact: Dictionary = {}) -> void:
-	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() and answer.is_empty() else {}
+	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() and (answer.is_empty() or location_scene.active_case_id.is_empty()) else {}
 	var other_cases: Array[Dictionary] = []
 	for entry: Dictionary in cases:
 		if entry["id"] != case_data.get("id", ""):
