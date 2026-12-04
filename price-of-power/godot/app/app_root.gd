@@ -10,6 +10,7 @@ const CAMPAIGN_HELP := preload("res://world/campaign_help.gd")
 const PROLOGUE := preload("res://world/prologue_scene.gd")
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
+const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
@@ -20,6 +21,7 @@ const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 const PERIOD_CASE_CAPTIONS := {"granary_roof": "К делу о протечке", "grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
+const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
 var state: WorldState = WorldState.new()
 var autosave_path: String = CampaignSaveService.AUTOSAVE_PATH
@@ -93,6 +95,11 @@ var closing_case_return: String = "finish_review"
 var opening_step: int = 0
 var agenda_section: String = ""
 var dossier_return_page: String = "agenda"
+var political_return_page: String = "agenda"
+var political_groups: Array[String] = []
+var political_group_index: int = 0
+var political_event_id := ""
+var political_answer := ""
 var battle_view: Control
 var interface_root: VBoxContainer
 var modal_shade: ColorRect
@@ -848,6 +855,9 @@ func _refresh_secretary_case() -> void:
 		"dossier":
 			_add_seal_dossier()
 			return
+		"political_brief":
+			_add_political_brief()
+			return
 		"epilogue":
 			_add_campaign_outcome()
 			return
@@ -909,6 +919,8 @@ func _refresh_secretary_case() -> void:
 			file.text = "Материалы дела о печати"
 			file.pressed.connect(_set_seal_dossier.bind(true))
 			secretary_case_body.add_child(file)
+		if state.calendar.cycle > 1:
+			_add_secretary_button("Позиции в Ардене", _open_political_brief)
 		_add_agenda_toggle("history", "Летопись и прочитанные донесения")
 		if agenda_section == "history":
 			_add_story_history()
@@ -1120,6 +1132,8 @@ func _add_story_event_card(event_id: String) -> void:
 		choice.disabled = not state.story_timeline.can_choose(state, event_id, choice_id)
 		choice.pressed.connect(_choose_story_event.bind(event_id, choice_id))
 		card_content.add_child(choice)
+	if POLITICAL_BRIEF.CASE_GROUPS.has(event_id):
+		_add_secretary_button("Кто чего добивается →", _open_political_brief.bind(event_id))
 
 func _add_story_history() -> void:
 	var history := state.story_timeline.resolved_history(6)
@@ -1127,7 +1141,7 @@ func _add_story_history() -> void:
 	history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["cycle"]) > int(b["cycle"]))
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	if not verdict.is_empty():
-		history.push_front({"cycle": int(verdict["cycle"]), "title": "Дело о подложных приказах", "choice": verdict["title"], "outcome": verdict["outcome"]})
+		history.push_front({"cycle": int(verdict["cycle"]), "title": "Дело о подложных приказах", "choice": verdict["title"], "outcome": verdict["outcome"], "reactions": verdict.get("reactions", [])})
 	if history.size() > 6:
 		history.resize(6)
 	if state.opening_followup.status == OpeningFollowup.Status.RESOLVED:
@@ -1194,6 +1208,7 @@ func _add_selected_story_result() -> void:
 	result.text = str(selected_story_record["outcome"])
 	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	secretary_case_body.add_child(result)
+	_add_political_reactions(selected_story_record.get("reactions", []))
 
 	var event_id := str(selected_story_record.get("event_id", ""))
 	if event_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
@@ -1317,6 +1332,7 @@ func _add_council_hearing() -> void:
 	if not verdict.is_empty():
 		_add_secretary_text(str(verdict["title"]), Color("d9bd72"))
 		_add_secretary_text(str(verdict["outcome"]))
+		_add_political_reactions(verdict.get("reactions", []))
 		return
 	if terms.is_empty():
 		_add_secretary_text("Сейчас дело недоступно.")
@@ -1335,12 +1351,13 @@ func _add_council_hearing() -> void:
 		choice.pressed.connect(_choose_council_verdict.bind(choice_id))
 		secretary_case_body.add_child(choice)
 
-func _add_secretary_text(text: String, color: Color = Color.WHITE) -> void:
+func _add_secretary_text(text: String, color: Color = Color.WHITE) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.modulate = color
 	secretary_case_body.add_child(label)
+	return label
 
 func _add_secretary_button(caption: String, callback: Callable) -> Button:
 	var button := Button.new()
@@ -1358,6 +1375,76 @@ func _choose_council_verdict(choice_id: String) -> void:
 		_play_ui_sound("decision")
 		_refresh_ui(outcome)
 		_set_secretary_page(secretary_page)
+
+func _add_political_reactions(reactions: Array) -> void:
+	if reactions.is_empty():
+		return
+	_add_secretary_text("Реакции на решение", Color("d9bd72"))
+	for reaction: Dictionary in reactions:
+		_add_secretary_text("%s · %s" % [reaction["title"], reaction["reason"]])
+
+func _open_political_brief(event_id: String = "") -> void:
+	political_return_page = secretary_page
+	political_event_id = event_id
+	political_answer = ""
+	political_groups.assign(POLITICAL_BRIEF.CASE_GROUPS.get(event_id, POLITICAL_BRIEF.INTERESTS.keys()))
+	political_groups = political_groups.filter(func(group_id: String) -> bool: return state.factions.has(group_id))
+	political_group_index = 0
+	_set_secretary_page("political_brief")
+
+func _add_political_brief() -> void:
+	secretary_title.text = "Позиции в Ардене"
+	secretary_introduction.text = "Выберите, чьи интересы и недавние реакции хотите узнать."
+	resolve_opening_button.visible = false
+	var back_caption := "← К делам канцелярии" if political_return_page == "agenda" else "← Вернуться к разговору"
+	_add_secretary_page_link(back_caption, political_return_page)
+	if political_groups.is_empty():
+		return
+	var picker := OptionButton.new()
+	picker.name = "PoliticalGroupPicker"
+	picker.custom_minimum_size.y = 44
+	for group_id: String in political_groups:
+		picker.add_item((state.factions[group_id] as FactionState).display_name)
+	picker.selected = political_group_index
+	picker.item_selected.connect(_select_political_group)
+	secretary_case_body.add_child(picker)
+	var group_id := political_groups[political_group_index]
+	var faction := state.factions[group_id] as FactionState
+	_add_secretary_text(str(POLITICAL_BRIEF.INTERESTS[group_id]))
+	if faction.known_reasons.is_empty():
+		_add_secretary_text("На ваши распоряжения ещё не поступало откликов от этой группы.", Color("b9c2b3"))
+	else:
+		_add_secretary_text("Последние отклики", Color("d9bd72"))
+		for index in range(faction.known_reasons.size() - 1, maxi(-1, faction.known_reasons.size() - 4), -1):
+			_add_secretary_text(str(faction.known_reasons[index].get("reason", "")))
+	if political_event_id == "new_rule" and state.can_govern():
+		_add_rule_advisers()
+
+func _add_rule_advisers() -> void:
+	_add_secretary_text("Советы по делу", Color("d9bd72"))
+	if not political_answer.is_empty():
+		_add_secretary_text(political_answer).name = "PoliticalAnswer"
+	for person_id: String in RULE_ADVISERS:
+		var option_id: String = RULE_ADVISERS[person_id]
+		var question: Dictionary = state.conversations.question_options(person_id, state).get(option_id, {})
+		if not question.is_empty():
+			var button := _add_secretary_button(str(question["title"]), _ask_rule_adviser.bind(person_id, option_id))
+			button.name = option_id
+
+func _ask_rule_adviser(person_id: String, option_id: String) -> void:
+	var response: String = state.conversations.choose(state, person_id, option_id)
+	if response.is_empty():
+		return
+	var adviser := state.characters[person_id] as CharacterState
+	political_answer = "%s\n%s" % [adviser.display_name, response]
+	_refresh_secretary_case()
+	secretary_case_body.get_node(option_id).grab_focus()
+	secretary_scroll.call_deferred("ensure_control_visible", secretary_case_body.get_node("PoliticalAnswer"))
+
+func _select_political_group(index: int) -> void:
+	political_group_index = index
+	_refresh_secretary_case()
+	secretary_case_body.get_node("PoliticalGroupPicker").grab_focus()
 
 func _add_seal_dossier() -> void:
 	secretary_title.text = "Дело о второй печати"
@@ -1401,7 +1488,7 @@ func _choose_story_event(event_id: String, choice_id: String) -> void:
 		_play_ui_sound("decision")
 		var record: Dictionary = state.story_timeline.resolved[event_id]
 		_refresh_ui("Распоряжение записано в летописи.")
-		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id, "fresh": true})
+		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id, "fresh": true, "reactions": record.get("reactions", [])})
 
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome

@@ -86,11 +86,12 @@ func _initialize() -> void:
 	_test_family_conversations_close_with_different_outcomes()
 	_test_council_hearing_requires_evidence_to_keep_vardan_in_custody()
 	_test_council_hearing_separates_charges_and_records_inaction()
+	_test_political_directions_record_actual_reactions()
 	_test_late_audiences_reach_the_epilogue()
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 75 checks")
+		print("PASS Godot foundation: 76 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -100,6 +101,44 @@ func _initialize() -> void:
 func _expect(condition: bool, message: String) -> void:
 	if not condition:
 		failures.append(message)
+
+func _test_political_directions_record_actual_reactions() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 17:
+		state.advance_period()
+	_expect(state.conversations.choose(state, "miron", "ask_open_register").is_empty(),
+		"Совет об открытом реестре не должен опережать ночное столкновение")
+	state.story_timeline.choose(state, "night_of_second_seal", "capital")
+	state.advance_period()
+	var fatigue := state.ruler_fatigue
+	var contacts := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
+	for person_id: String in contacts:
+		_expect(not state.conversations.choose(state, person_id, contacts[person_id]).is_empty(),
+			"После ночного дела советник должен объяснить свою позицию")
+	_expect(state.ruler_fatigue == fatigue and not state.facts.has("new_rule"),
+		"Такие вопросы не меняют указ и не добавляют усталость")
+	var by_choice := {"law": ["nobility", "guilds"], "mercy": ["clergy", "rural"], "purge": ["guilds", "military"]}
+	for choice_id: String in by_choice:
+		var branch := WorldState.from_data(state.to_data())
+		_expect(branch.story_timeline.choose(branch, "new_rule", choice_id) and not COUNCIL_VERDICT.terms(branch).is_empty(),
+			"После любого нового порядка слушание остаётся отдельным решением")
+		var reactions: Array = branch.story_timeline.resolved["new_rule"].get("reactions", [])
+		var groups := reactions.map(func(reaction: Dictionary) -> Variant: return reaction["faction_id"])
+		_expect(groups == by_choice[choice_id], "У разных указов должны быть разные реальные отклики групп")
+		for reaction: Dictionary in reactions:
+			_expect(reaction["reason"] == (branch.factions[reaction["faction_id"]] as FactionState).latest_reaction(),
+				"Квитанция должна показывать фактическую реакцию, записанную при выборе")
+		_expect(not branch.story_timeline.choose(branch, "new_rule", choice_id)
+			and branch.conversations.choose(branch, "miron", "ask_open_register").is_empty(),
+			"Повторное принятие указа и подготовительный разговор закрываются")
+		branch = WorldState.from_data(branch.to_data())
+		var record := branch.story_timeline.resolved_history().filter(func(entry: Dictionary) -> bool: return entry["event_id"] == "new_rule")
+		_expect(record.size() == 1 and record[0].get("reactions", []) == reactions,
+			"После загрузки в летописи должны остаться отклики на выбранный указ")
+		branch.advance_period()
+		for reaction: Dictionary in reactions:
+			_expect(reaction in branch.period_report.get("faction_reactions", []),
+				"Отклики на решение должны попасть в подробности сводки")
 
 func _test_location_conversations_are_stateful() -> void:
 	var state := WorldState.new()

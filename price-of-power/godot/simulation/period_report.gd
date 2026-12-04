@@ -3,6 +3,7 @@ extends RefCounted
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
+const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 const MAX_HIGHLIGHTS := 3
 
 const METRIC_LABELS: Dictionary = {
@@ -25,8 +26,12 @@ const METRIC_LABELS: Dictionary = {
 }
 
 static func capture(state: WorldState) -> Dictionary:
+	var last_report_counts: Dictionary = state.period_report.get("faction_reaction_counts", {})
+	if not state.period_report.is_empty() and not state.period_report.has("faction_reaction_counts"):
+		last_report_counts = POLITICAL_BRIEF.reaction_counts(state)
 	return {
 		"metrics": _metrics(state),
+		"faction_reaction_counts": last_report_counts,
 		"report_count": state.story_timeline.reports.size(),
 		"cases": state.story_timeline.available_events(state.calendar.cycle),
 		"opening_grain_dispatch": state.facts.get("opening_grain_dispatch", ""),
@@ -125,6 +130,8 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"cycle": state.calendar.cycle,
 		"date": state.calendar.display_date(),
 		"changes": changes,
+		"faction_reactions": POLITICAL_BRIEF.reactions_since(state, before["faction_reaction_counts"]),
+		"faction_reaction_counts": POLITICAL_BRIEF.reaction_counts(state),
 		"notes": notes,
 		"highlights": highlights,
 		"ruta_reply": household_changed and household.get("stage") == "reply",

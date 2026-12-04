@@ -125,6 +125,7 @@ func _run() -> void:
 	await process_frame
 	_check_header(app, "после отправки плотников")
 	_check_secretary_summary(app, 0)
+	await _check_political_brief_from_agenda(app, state)
 	await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "▸  Летопись")
 	_check_story_history(app)
 	var story_body := app.get("secretary_case_body") as Control
@@ -772,6 +773,59 @@ func _check_secretary_result_pacing(app: Node, original: WorldState) -> void:
 	app.call("_close_secretary")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_political_brief_from_agenda(app: Node, state: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var title := app.get("secretary_title") as Label
+	await _click_secretary_choice(body, scroll, "Позиции в Ардене")
+	if title.text != "Позиции в Ардене":
+		failures.append("Канцелярия должна открывать отдельную страницу об интересах групп")
+		return
+	var picker := body.get_node_or_null("PoliticalGroupPicker") as OptionButton
+	if picker == null or _political_group_names(picker) != ["Знать", "Городские цехи", "Духовенство", "Войско", "Жители областей"]:
+		failures.append("На общей странице должны быть доступны все пять групп")
+	elif await _select_political_group(scroll, picker, "Духовенство"):
+		var labels: Array[String] = []
+		_collect_visible_label_text(body, labels)
+		var clergy := state.factions["clergy"] as FactionState
+		var text := "\n".join(labels)
+		if not text.contains("Приходы кормят нуждающихся") or not text.contains(clergy.latest_reaction()) \
+			or text.contains(" %d " % clergy.disposition) or text.contains("%+d" % clergy.disposition):
+			failures.append("Карточка духовенства должна показывать его интерес и реальный отклик на похороны без числовой оценки")
+	await _click_secretary_choice(body, scroll, "← К делам канцелярии")
+	var receipt := body.get_node_or_null("StoryResult") as Label
+	if title.text != "Дела княжеской канцелярии" or receipt == null or receipt.text != state.story_timeline.outcome("granary_roof"):
+		failures.append("Возврат с политической справки должен сохранять открытый результат дела")
+
+func _political_group_names(picker: OptionButton) -> Array[String]:
+	var result: Array[String] = []
+	for index in range(picker.item_count):
+		result.append(picker.get_item_text(index))
+	return result
+
+func _select_political_group(scroll: ScrollContainer, picker: OptionButton, caption: String) -> bool:
+	var target := _political_group_names(picker).find(caption)
+	scroll.ensure_control_visible(picker)
+	await process_frame
+	_click(picker.get_global_rect().get_center())
+	await process_frame
+	var popup := picker.get_popup()
+	if target < 0 or not popup.visible:
+		failures.append("Выбор политической группы должен открываться по нажатию")
+		return false
+	for _index in range(picker.item_count):
+		if popup.get_focused_item() == target:
+			break
+		_press_key(KEY_DOWN)
+		await process_frame
+	_press_key(KEY_ENTER)
+	await process_frame
+	var current := scroll.find_child("PoliticalGroupPicker", true, false) as OptionButton
+	if current == null or current.selected != target or not current.has_focus():
+		failures.append("После выбора группы должны меняться её сведения и сохраняться фокус списка")
+		return false
+	return true
 
 func _check_seal_dossier(app: Node) -> void:
 	var body := app.get("secretary_case_body") as Control
@@ -1601,7 +1655,33 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 		if _find_button(body, "Выслушать Руту в храме") != null:
 			failures.append("После разговора напоминание о Руте должно исчезнуть")
 	await _click_secretary_choice(body, scroll, "Первое утро после второй печати")
+	await _click_secretary_choice(body, scroll, "Кто чего добивается")
+	var political_picker := body.get_node_or_null("PoliticalGroupPicker") as OptionButton
+	if title.text != "Позиции в Ардене" or political_picker == null \
+		or _political_group_names(political_picker) != ["Городские цехи", "Знать", "Духовенство", "Войско", "Жители областей"]:
+		failures.append("Из решения о порядке суда должна открываться справка о сторонах спора")
+	var fatigue_before_consultation := chapter.ruler_fatigue
+	await _click_secretary_choice(body, scroll, "Зачем Мирону открытая книга приказов?")
+	var answer := body.get_node_or_null("PoliticalAnswer") as Label
+	if answer == null or not answer.text.contains("Мирон") or not answer.text.contains("Даже если подпись ваша"):
+		failures.append("Мирон должен объяснить, сможет ли суд сверять приказы самого князя")
+	await _click_secretary_choice(body, scroll, "Почему Дарен хочет закрытой проверки?")
+	answer = body.get_node_or_null("PoliticalAnswer") as Label
+	if answer == null or not answer.text.contains("Дарен") or not answer.text.contains("кому я объясню каждое задержание") \
+		or chapter.ruler_fatigue != fatigue_before_consultation or chapter.facts.has("new_rule"):
+		failures.append("Каждый советник должен давать отдельный ответ без расхода сил и выбора указа")
+	await _click_secretary_choice(body, scroll, "← Вернуться к разговору")
+	if _find_button(body, "Учредить открытый суд") == null or chapter.facts.has("new_rule"):
+		failures.append("Возврат из справки должен открывать тот же спор и оставлять решение за игроком")
+	var guilds := chapter.factions["guilds"] as FactionState
+	var previous_guild_reasons := guilds.known_reasons.size()
 	await _click_secretary_choice(body, scroll, "Учредить открытый суд и реестр всех княжеских приказов")
+	var displayed_reactions: Array[String] = []
+	_collect_visible_label_text(body, displayed_reactions)
+	var law_group_reaction := "Городские цехи · %s" % guilds.latest_reaction()
+	if guilds.known_reasons.size() <= previous_guild_reasons or not displayed_reactions.has("Реакции на решение") \
+		or not displayed_reactions.has(law_group_reaction):
+		failures.append("После решения об открытом суде нужно показать новый отклик цехов")
 	if chapter.facts.get("new_rule") != "public_law" or chapter.facts.has("council_verdict"):
 		failures.append("Новый порядок суда должен открывать отдельное слушание без автоматического вердикта")
 	await _click_secretary_choice(body, scroll, "К слушанию о второй печати →")
@@ -1633,6 +1713,11 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	if not report.visible or open_ending.text != "Читать эпилог":
 		failures.append("Последняя сводка должна предложить перейти к эпилогу")
 	else:
+		await _expand_period_details(report)
+		var report_labels: Array[String] = []
+		_collect_visible_label_text(report, report_labels)
+		if not report_labels.has("Реакции в княжестве") or not report_labels.has(law_group_reaction):
+			failures.append("В подробностях итогов должна быть реакция цехов на открытый реестр")
 		_click(open_ending.get_global_rect().get_center())
 		await process_frame
 		if report.visible or title.text != "Итог первой главы":
@@ -1649,6 +1734,11 @@ func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 		await _click_secretary_choice(body, scroll, "▸  Летопись")
 		if _find_button(body, "Ход 18 · Дело о подложных приказах") == null:
 			failures.append("Из эпилога игрок должен открыть летопись с принятым распоряжением")
+		await _click_secretary_choice(body, scroll, "Ход 18 · Первое утро после второй печати")
+		displayed_reactions.clear()
+		_collect_visible_label_text(body, displayed_reactions)
+		if not displayed_reactions.has("Реакции на решение") or not displayed_reactions.has(law_group_reaction):
+			failures.append("Летопись должна хранить именно отклик на решение о порядке суда")
 	app.call("_close_period_report")
 	app.call("_close_secretary")
 	app.set("state", original)

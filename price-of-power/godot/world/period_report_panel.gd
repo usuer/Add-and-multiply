@@ -105,7 +105,8 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 	secretary_button.text = "К делам секретаря" if case_caption.is_empty() else case_caption
 	if campaign_finished:
 		secretary_button.text = "Читать эпилог"
-	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty()
+	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty() \
+		or not (report.get("faction_reactions", []) as Array).is_empty()
 	visible = true
 	_render_content()
 	_update_focus()
@@ -122,14 +123,19 @@ func _render_content() -> void:
 	details_button.text = "Свернуть подробности" if _details_open else "Подробнее"
 	var notes: Array = _current_report.get("notes", [])
 	var changes: Array = _current_report.get("changes", [])
+	var reactions: Array = _current_report.get("faction_reactions", [])
 	var pager_height := 52.0 if pager.visible else 0.0
 	if _details_open:
 		if not notes.is_empty():
 			_add_heading("Донесения и расчёты")
 			for value in notes:
 				_add_note("•  " + str(value))
+		if not reactions.is_empty():
+			_add_heading("Реакции в княжестве")
+			for reaction: Dictionary in reactions:
+				_add_note("%s · %s" % [reaction["title"], reaction["reason"]])
 		_add_changes(changes)
-		preferred_height = clampf(210.0 + pager_height + changes.size() * 27.0 + notes.size() * 55.0, 285.0, 510.0)
+		preferred_height = clampf(210.0 + pager_height + changes.size() * 27.0 + (notes.size() + reactions.size()) * 55.0, 285.0, 510.0)
 	else:
 		var highlights: Array = _current_report.get("highlights", [])
 		if not _current_report.has("highlights"):
