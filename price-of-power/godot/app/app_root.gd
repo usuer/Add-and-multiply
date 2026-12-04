@@ -1142,6 +1142,8 @@ func _add_selected_story_result() -> void:
 		var return_page := closing_case_return if secretary_page == "closing_case" else "agenda"
 		var hearing := {"kind": "hearing", "title": COUNCIL_VERDICT.TITLE}
 		_add_secretary_button("К слушанию о второй печати →", _open_closing_case.bind(hearing, return_page))
+	if event_id == "rural_repair" and not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
+		_add_secretary_button("К зерну для Гаврилы →", _open_autumn_grain_reserve)
 	if not event_id.is_empty():
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if _topic_follows_event(topic, event_id):
@@ -1394,6 +1396,9 @@ func _add_chapter_review() -> void:
 		_add_secretary_button(str(entry["title"]), _open_closing_case.bind(entry))
 
 func _open_closing_case(entry: Dictionary, return_page: String = "finish_review") -> void:
+	if entry["kind"] == "autumn_reserve":
+		_open_autumn_grain_reserve()
+		return
 	if entry["kind"] == "contact":
 		_visit_story_contact(str(entry["target"]), str(entry["person_id"]), str(entry["topic"]))
 		return
@@ -1676,6 +1681,11 @@ func _open_location_management(location_id: String) -> void:
 			_on_building_selected(child as CityBuilding)
 			return
 
+func _open_autumn_grain_reserve() -> void:
+	_close_secretary()
+	_open_location_scene("granary")
+	_open_location_management("granary")
+
 func _on_modal_shade_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if building_panel.visible:
@@ -1733,6 +1743,8 @@ func _refresh_building_actions() -> void:
 	if selected_building.building_id == &"barracks":
 		_add_army_actions()
 		return
+	if selected_building.building_id == &"granary" and not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
+		_add_autumn_grain_actions()
 	var project_id := _project_for_building(selected_building.building_id)
 	if not project_id.is_empty():
 		_add_development_actions(project_id)
@@ -1764,6 +1776,48 @@ func _refresh_building_actions() -> void:
 		inspect_button.text = "Осмотреть объект"
 		inspect_button.pressed.connect(_inspect_selected_building)
 		building_actions.add_child(inspect_button)
+
+func _add_autumn_grain_actions() -> void:
+	var reserved := state.story_timeline.autumn_reserved_grain(state)
+	var target := StoryTimeline.RURAL_GRAIN_SHARE
+	var heading := Label.new()
+	heading.text = "Грамота Гаврилы · отложено %d из %d мер" % [reserved, target]
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading.modulate = Color("d9bd72")
+	building_actions.add_child(heading)
+	var context := Label.new()
+	context.text = "Отложенное зерно сразу вычитается из общего запаса. Осенью его передадут дворам из списка."
+	context.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	building_actions.add_child(context)
+	if reserved == target:
+		return
+	var available := state.story_timeline.autumn_reserve_available(state)
+	var reserve := Button.new()
+	reserve.name = "AutumnGrainReserve"
+	reserve.text = "Отложить · %s" % RESOURCE_PRICE.caption({"grain": available}) if available > 0 else "Отложить зерно · свободного зерна нет"
+	reserve.disabled = available == 0
+	reserve.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reserve.custom_minimum_size.y = 42
+	reserve.pressed.connect(_reserve_autumn_grain.bind(available))
+	building_actions.add_child(reserve)
+	if available > 1:
+		var reserve_one := Button.new()
+		reserve_one.text = "Отложить только одну меру"
+		reserve_one.custom_minimum_size.y = 42
+		reserve_one.pressed.connect(_reserve_autumn_grain.bind(1))
+		building_actions.add_child(reserve_one)
+
+func _reserve_autumn_grain(amount: int) -> void:
+	if not state.story_timeline.reserve_autumn_grain(state, amount):
+		return
+	_play_ui_sound("decision")
+	_refresh_ui("Зерно отложено для дворов из списка Гаврилы.")
+	_refresh_building_actions()
+	var reserve := building_actions.get_node_or_null("AutumnGrainReserve") as Button
+	if reserve != null and not reserve.disabled:
+		reserve.grab_focus()
+	else:
+		building_close_button.grab_focus()
 
 func _project_for_building(building_id: StringName) -> String:
 	return {&"granary": "granary", &"smithy": "smithy", &"market": "housing", &"temple": "clinic", &"school": "school"}.get(building_id, "")

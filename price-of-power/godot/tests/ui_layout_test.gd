@@ -1259,10 +1259,68 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	receipt = body.get_node_or_null("StoryResult") as Label
 	if receipt == null or not receipt.text.contains("Гаврила расписались"):
 		failures.append("При пустом амбаре и казне игрок должен получить подписанную грамоту")
+	await _check_gavrila_grain_reserve(app, chapter, body, scroll)
 	app.call("_close_secretary")
 	await _check_grain_report_after_choice(app, report)
+	await _check_gavrila_grain_final_review(app, chapter, body, scroll)
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_gavrila_grain_reserve(app: Node, chapter: WorldState, case_body: Control, case_scroll: ScrollContainer) -> void:
+	chapter.resources["grain"] = 2
+	await _click_secretary_choice(case_body, case_scroll, "К зерну для Гаврилы →")
+	await process_frame
+	var panel := app.get("building_panel") as Control
+	var building := app.get("selected_building") as CityBuilding
+	if not panel.visible or building == null or building.building_id != &"granary":
+		failures.append("Из итога обещания Гавриле должно открываться управление амбаром")
+		return
+	if chapter.resources["grain"] != 2 or int(chapter.facts.get("autumn_grain_reserved", 0)) != 0:
+		failures.append("Открытие амбара не должно само откладывать зерно")
+	var actions := app.get("building_actions") as Control
+	var scroll := app.get("building_scroll") as ScrollContainer
+	var reserve := _find_button(actions, "Отложить ")
+	if reserve == null or reserve.disabled or not reserve.text.contains("2 меры"):
+		failures.append("В амбаре должна быть видна возможность отложить две доступные меры")
+	else:
+		await _click_secretary_choice(actions, scroll, "Отложить ")
+		await process_frame
+		if chapter.facts.get("autumn_grain_reserved") != 2 or chapter.resources["grain"] != 0:
+			failures.append("Распоряжение должно переложить две меры из свободного запаса в запас Гаврилы")
+		var empty_reserve := _find_button(actions, "Отложить ")
+		var labels: Array[String] = []
+		_collect_visible_label_text(actions, labels)
+		if empty_reserve == null or not empty_reserve.disabled or not empty_reserve.text.contains("свободного зерна нет") \
+			or not str(labels).contains("отложено 2 из 3 мер"):
+			failures.append("При пустом амбаре должны быть видны итог пополнения и причина блокировки")
+	if not root.get_visible_rect().encloses(panel.get_global_rect()) or actions.size.x > scroll.size.x or scroll.get_h_scroll_bar().visible:
+		failures.append("Распоряжения в амбаре должны помещаться без прокрутки вправо")
+	app.call("_close_building_panel")
+	var location := app.get("location_scene") as Control
+	if location.visible:
+		app.call("_close_location_scene")
+
+func _check_gavrila_grain_final_review(app: Node, chapter: WorldState, case_body: Control, case_scroll: ScrollContainer) -> void:
+	while chapter.calendar.cycle < 18:
+		chapter.advance_period()
+	chapter.resources["grain"] = 2
+	app.call("_refresh_ui", "Последний период главы")
+	await process_frame
+	var finish := app.get("advance_button") as Button
+	_click(finish.get_global_rect().get_center())
+	await process_frame
+	await _click_secretary_choice(case_body, case_scroll, "Амбар · для дворов Гаврилы отложено 2 из 3 мер")
+	var panel := app.get("building_panel") as Control
+	var building := app.get("selected_building") as CityBuilding
+	var reserve := _find_button(app.get("building_actions"), "Отложить ")
+	if not panel.visible or building == null or building.building_id != &"granary" or reserve == null or reserve.disabled:
+		failures.append("Из последних дел должно сразу открываться пополнение запаса в амбаре")
+	if chapter.calendar.cycle != 18 or chapter.resources["grain"] != 2 or chapter.facts.get("autumn_grain_reserved") != 2 \
+		or chapter.facts.has("autumn_grain_delivery"):
+		failures.append("Переход в амбар из последних дел не должен завершать главу или расходовать зерно")
+	app.call("_close_secretary")
+	app.call("_close_building_panel")
+	app.call("_close_location_scene")
 
 func _click_grain_report_case(app: Node, report: Control, caption: String, event_id: String, option_caption: String) -> void:
 	var button := report.get("secretary_button") as Button

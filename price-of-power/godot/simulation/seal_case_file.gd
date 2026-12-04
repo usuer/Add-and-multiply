@@ -55,7 +55,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	if household.get("choice") == "paid" and bool(household.get("settled", false)):
 		var repayment := "Кредитор расписался в получении пяти монет от казны. В расходной книге этот счёт заведён отдельно от показания о телеге."
 		var witness_cycle := int(state.story_timeline.resolved.get("east_gate_witness", {}).get("cycle", 0))
-		if witness_cycle > 0 and int(household.get("settled_cycle", 0)) > witness_cycle:
+		if witness_cycle > 0 and int(household.get("decision_cycle", 0)) > witness_cycle:
 			repayment += " Показание записали до оплаты. Сверка дат нужна при проверке самого расхода."
 		if facts.get("bridge_testimony") == "sealed":
 			repayment += " Имена остаются у писца под отдельной печатью."
@@ -157,6 +157,9 @@ static func _rural_compensation_note(facts: Dictionary) -> String:
 		"winter_credit":
 			var delivered := int(facts.get("autumn_grain_delivery", -1))
 			if delivered < 0:
+				var reserved := clampi(int(facts.get("autumn_grain_reserved", 0)), 0, StoryTimeline.RURAL_GRAIN_SHARE)
+				if reserved > 0:
+					return "Двор дал деревням первую очередь на осеннюю выдачу. В отдельном ларе уже отложено %d из трёх мер." % reserved
 				return "Двор дал деревням первую очередь на осеннюю выдачу до трёх мер. Расписка о получении ещё не поступила."
 			if delivered == 0:
 				return "К осенней выдаче запас оказался пуст. В книге записали, что по грамоте выдали ноль мер."

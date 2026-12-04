@@ -74,6 +74,7 @@ func _initialize() -> void:
 	_test_grain_debt_hearing_has_distinct_settlements_and_deadlines()
 	_test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment()
 	_test_autumn_grain_fulfills_the_commitment_once()
+	_test_autumn_reserve_protects_grain_for_the_signed_commitment()
 	_test_authority_changes_cast_and_records_fallout()
 	_test_opening_promises_have_followthrough()
 	_test_exchange_resolves_before_the_crisis()
@@ -89,7 +90,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 74 checks")
+		print("PASS Godot foundation: 75 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -878,6 +879,8 @@ func _test_witness_household_hearing_respects_sealed_accounts() -> void:
 		_expect(not hearing.is_empty(), "Выбор открытого порядка должен открыть слушание")
 		_expect(context.contains("Расписка о закрытии долга"),
 			"Судьи должны увидеть расписку как отдельный расход")
+		_expect(str(SEAL_CASE_FILE.entries(branch)).contains("Показание записали до оплаты"),
+			"Досье показывает порядок событий, когда дата распоряжения об оплате известна")
 		if testimony == "seal":
 			_expect(context.contains("под отдельной печатью") and not context.contains("Рута") and not context.contains("Самуил"),
 				"Расход на помощь не должен раскрывать имена закрытых свидетелей на слушании")
@@ -892,6 +895,9 @@ func _test_witness_household_hearing_respects_sealed_accounts() -> void:
 			var legacy_context := str(COUNCIL_VERDICT.terms(legacy).get("context", ""))
 			_expect(legacy_context.contains("проверить даты") and not legacy_context.contains("Оплата —"),
 				"Если дата выдачи денег не записана, судья просит проверить даты")
+			var legacy_file := str(SEAL_CASE_FILE.entries(legacy))
+			_expect(legacy_file.contains("Расписка о закрытии долга") and not legacy_file.contains("Показание записали до оплаты"),
+				"Дата подтверждения долга сама по себе не доказывает, когда выдали деньги")
 		_expect(not branch.facts.get("second_seal_order_proof", false),
 			"Уплата долга не создаёт доказательства подлога")
 		_expect(CHAPTER_REVIEW.entries(branch).count(RUTA_REVIEW_ENTRY) == 1,
@@ -988,6 +994,14 @@ func _test_grain_debt_hearing_has_distinct_settlements_and_deadlines() -> void:
 		_expect(rural.disposition == approval + impact, "Отношение деревень должно зависеть от их доли")
 		var reloaded := WorldState.from_data(branch.to_data())
 		_expect(not reloaded.story_timeline.choose(reloaded, HEARING, "split") and reloaded.facts.get("grain_debt_verdict") == option, "После загрузки решение должно сохраняться без повторной выплаты")
+	var last_hearing := WorldState.from_data(state.to_data())
+	while last_hearing.calendar.cycle < 18:
+		last_hearing.advance_period()
+	_expect(last_hearing.story_timeline.choose(last_hearing, HEARING, "creditor"), "В последний период суд ещё может отдать зерно мельнику")
+	last_hearing.advance_period()
+	var last_hearing_obligations := str(last_hearing.campaign_outcome.obligations)
+	_expect(last_hearing_obligations.contains("Просьба старост о зерне") and not last_hearing_obligations.contains("Зерно под печатью судей"),
+		"После позднего вердикта открытым остаётся вопрос о новой выдаче старостам")
 	while state.calendar.cycle < 19:
 		state.advance_period()
 	_expect(state.facts.get("grain_debt_verdict") == "unheard", "Если слушание успело открыться, пропуск должен остаться в летописи")
@@ -997,6 +1011,9 @@ func _test_grain_debt_hearing_has_distinct_settlements_and_deadlines() -> void:
 	late.story_timeline.choose(late, "grain_restitution", "court")
 	late.advance_period()
 	_expect(late.facts.get("grain_restitution_result") == "registered" and not late.facts.has("grain_debt_verdict"), "Если дело только зарегистрировали, эпилог не должен считать слушание пропущенным")
+	var late_referral_obligations := str(late.campaign_outcome.obligations)
+	_expect(late_referral_obligations.contains("Зерно под печатью судей") and not late_referral_obligations.contains("Просьба старост о зерне"),
+		"Переданное судьям зерно остаётся самостоятельным открытым делом")
 
 func _test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment() -> void:
 	const CASE_ID := "rural_repair"
@@ -1032,11 +1049,16 @@ func _test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment() -> voi
 	var compensation_file := str(SEAL_CASE_FILE.entries(direct))
 	_expect(compensation_file.contains("мельник получил все шесть мер") and compensation_file.contains("деревням выдали три меры из княжеского запаса"),
 		"Новая выдача не должна подменять первоначальное решение о шести мерах")
+	while direct.advance_period():
+		pass
+	_expect(not str(direct.campaign_outcome.obligations).contains("Просьба старост о зерне"), "Исполненная выдача снимает просьбу старост с повестки")
 	while state.advance_period():
 		pass
 	_expect(state.facts.get("rural_repair") == "missed", "Пропуск просьбы старост должен остаться в итогах главы")
 	_expect(str(SEAL_CASE_FILE.entries(state)).contains("Гаврила ушёл без зерна и без грамоты"),
 		"Досье должно отличать пропущенную просьбу от назначенной выдачи")
+	_expect(str(state.campaign_outcome.obligations).contains("Просьба старост о зерне"),
+		"Если Гаврила ушёл без помощи, его просьба остаётся открытой в эпилоге")
 
 func _test_autumn_grain_fulfills_the_commitment_once() -> void:
 	var state := WorldState.new()
@@ -1066,11 +1088,76 @@ func _test_autumn_grain_fulfills_the_commitment_once() -> void:
 		var delivery_note := "выдали ноль мер" if expected == 0 else "выдали %d из трёх мер княжеского запаса" % expected
 		_expect(str(SEAL_CASE_FILE.entries(branch)).contains(delivery_note),
 			"В досье указывается фактическая осенняя выдача даже при пустом запасе")
+		var obligations := str(branch.campaign_outcome.obligations)
+		_expect(not obligations.contains("Просьба старост о зерне") and obligations.contains("Осенняя выдача зерна") == (expected < 3),
+			"После осенней выдачи в эпилоге остаётся только недостача по грамоте")
 		if expected > 0:
 			_expect(str(branch.period_report["notes"]).contains("поставил гирю"), "Осенняя выдача должна учитывать порядок, согласованный с Мироном")
 		branch = WorldState.from_data(branch.to_data())
 		branch.story_timeline.settle_autumn_delivery(branch)
 		_expect(branch.resources["grain"] == balance and branch.facts.get("autumn_grain_delivery") == expected, "Автосохранение не должно приводить к повторной выдаче")
+
+func _test_autumn_reserve_protects_grain_for_the_signed_commitment() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 18:
+		state.advance_period()
+	state.council.appointments.clear()
+	state.development.levels["granary"] = 1
+	state.technology.unlocked.clear()
+	state.resources["grain"] = 2
+	_expect(state.story_timeline.autumn_reserve_available(state) == 0 and not state.story_timeline.reserve_autumn_grain(state, 1)
+		and state.resources["grain"] == 2, "Зерно откладывают только под действующую осеннюю грамоту")
+	state.facts["rural_repair"] = "winter_credit"
+	state.incapacitated_periods = 1
+	_expect(state.story_timeline.autumn_reserve_available(state) == 0 and not state.story_timeline.reserve_autumn_grain(state, 1),
+		"Распоряжение о новом резерве недоступно, пока князь болен")
+	state.incapacitated_periods = 0
+	_expect(str(CHAPTER_REVIEW.entries(state)).contains("отложено 0 из 3 мер"),
+		"Перед эпилогом игроку предлагают отложить зерно, пока в амбаре есть свободный запас")
+	_expect(state.story_timeline.autumn_reserve_available(state) == 2
+		and not state.story_timeline.reserve_autumn_grain(state, -1)
+		and not state.story_timeline.reserve_autumn_grain(state, 0)
+		and not state.story_timeline.reserve_autumn_grain(state, 3) and state.resources["grain"] == 2,
+		"Недопустимый размер резерва не изменяет амбар")
+	_expect(state.story_timeline.reserve_autumn_grain(state, 2) and state.resources["grain"] == 0
+		and state.story_timeline.autumn_reserved_grain(state) == 2 and state.story_timeline.autumn_reserve_available(state) == 0,
+		"Две отложенные меры сразу списываются из доступного зерна")
+	_expect(not str(CHAPTER_REVIEW.entries(state)).contains("autumn_reserve"),
+		"При пустом свободном запасе список последних дел не предлагает невыполнимое распоряжение")
+	state = WorldState.from_data(state.to_data())
+	state.story_timeline.settle_autumn_delivery(state)
+	_expect(state.story_timeline.autumn_reserved_grain(state) == 2 and state.resources["grain"] == 0
+		and not state.facts.has("autumn_grain_delivery"), "Загрузка сохраняет отдельный резерв до наступления осени")
+	var topped_up := WorldState.from_data(state.to_data())
+	topped_up.resources["grain"] = 6
+	_expect(topped_up.story_timeline.autumn_reserve_available(topped_up) == 1
+		and not topped_up.story_timeline.reserve_autumn_grain(topped_up, 2)
+		and topped_up.story_timeline.reserve_autumn_grain(topped_up, 1) and topped_up.resources["grain"] == 5
+		and topped_up.story_timeline.autumn_reserve_available(topped_up) == 0,
+		"Можно пополнить резерв до трёх мер, а приказ сверх этого предела отклоняется")
+	topped_up.advance_period()
+	_expect(topped_up.facts.get("autumn_grain_delivery") == 3 and topped_up.resources["grain"] == 0,
+		"Полный резерв выдаётся даже тогда, когда месячный расход исчерпал свободный запас")
+	var surplus := WorldState.from_data(state.to_data())
+	surplus.resources["grain"] = 8
+	surplus.advance_period()
+	_expect(surplus.facts.get("autumn_grain_delivery") == 3 and surplus.resources["grain"] == 2,
+		"В осеннюю выдачу берут из свободного запаса только недостающую меру")
+	state.advance_period()
+	_expect(state.facts.get("autumn_grain_delivery") == 2 and state.resources["grain"] == 0
+		and state.story_timeline.autumn_reserved_grain(state) == 0 and state.story_timeline.autumn_reserve_available(state) == 0,
+		"При пустом амбаре старосты получают сохранённые две меры, после чего резерв закрывается")
+	var reserve_changes: Array = state.period_report["changes"].filter(func(change: Dictionary) -> bool:
+		return change["id"] == "autumn_grain_reserved")
+	_expect(reserve_changes.size() == 1 and reserve_changes[0]["before"] == 2 and reserve_changes[0]["after"] == 0
+		and str(state.period_report["notes"]).contains("открыли отдельный ларь"),
+		"Осенняя сводка показывает выдачу из ранее отложенного зерна")
+	state = WorldState.from_data(state.to_data())
+	var report_count := state.story_timeline.reports.size()
+	state.story_timeline.settle_autumn_delivery(state)
+	_expect(not state.story_timeline.reserve_autumn_grain(state, 1) and state.facts.get("autumn_grain_delivery") == 2
+		and state.resources["grain"] == 0 and state.story_timeline.reports.size() == report_count,
+		"После загрузки эпилога нельзя сделать повторную выдачу или распоряжение о резерве")
 
 func _test_riverside_recovery_follows_the_actual_outbreak() -> void:
 	const CASE_ID := "fever_recovery"

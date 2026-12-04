@@ -30,6 +30,10 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		result.append({"kind": "opening_followup", "title": state.opening_followup.title})
 	if WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		result.append({"kind": "contact", "title": "Выслушать Руту в храме", "target": "temple", "person_id": "ruta", "topic": WITNESS_HOUSEHOLD.CASE_ID})
+	if state.story_timeline.autumn_reserve_available(state) > 0:
+		var reserved := state.story_timeline.autumn_reserved_grain(state)
+		var title := "Амбар · для дворов Гаврилы отложено %d из %d мер" % [reserved, StoryTimeline.RURAL_GRAIN_SHARE]
+		result.append({"kind": "autumn_reserve", "title": title})
 	var contacts := {}
 	for lead: Dictionary in state.conversations.pending_story_topics(state):
 		var topic := str(lead.get("case_id", ""))

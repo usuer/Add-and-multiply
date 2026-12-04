@@ -9,6 +9,7 @@ const METRIC_LABELS: Dictionary = {
 	"state_treasury": "Казна",
 	"family_treasury": "Личные средства",
 	"grain": "Зерно",
+	"autumn_grain_reserved": "Зерно, отложенное для деревень",
 	"wood": "Древесина",
 	"stone": "Камень",
 	"iron_ore": "Железная руда",
@@ -127,6 +128,7 @@ static func _metrics(state: WorldState) -> Dictionary:
 	for key: String in ["grain", "wood", "stone", "iron_ore", "worked_iron", "tools", "weapons"]:
 		metrics[key] = int(state.resources.get(key, 0))
 	metrics.merge({
+		"autumn_grain_reserved": state.story_timeline.autumn_reserved_grain(state),
 		"state_treasury": state.state_treasury,
 		"family_treasury": state.family_treasury,
 		"residents": state.population.residents,

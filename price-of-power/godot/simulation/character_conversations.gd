@@ -8,6 +8,7 @@ const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const MAP_CASE_PREFIXES := ["relief", "winter", "witness"]
+const GRAIN_REPAYMENT_QUESTIONS := ["ask_grain_debt_creditor", "ask_grain_debt_receipts"]
 
 const FIRST_VISITS := {
 	"spouse": "«Ты сюда на минуту или можешь сесть? Я скажу детям, когда им прийти. Они сегодня уже дважды ждали у двери».",
@@ -156,19 +157,19 @@ const OPTIONS: Dictionary = {
 			"response": "«Гаврила снова спросил, что ответить дома. У него в руке моя записка про помощь, а телеги пустые. Я попрошу у Марека копию приказа об отсрочке. На этот раз пусть люди услышат то, что ты решил»."
 		},
 		"ask_grain_debt_split": {
-			"title": "Кому досталась деревенская доля?",
+			"title": "Куда Гаврила повёз три меры?",
 			"requires_facts": {"grain_debt_verdict": "split"},
-			"response": "«Хозяин склада расписался за три меры. Гаврила забрал остальные. Он мне у двери шепнул, что первым делом везёт в те дворы, где уже мелют последнюю горсть. Список для следующей выдачи оставил у меня»."
+			"response": "«За три расписался мельник, за три Гаврила. Я спросила, будет ли он делить поровну. Он назвал два двора, где уже второй день не топят печь. Велел положить их мешок у борта, чтобы снять первым»."
 		},
 		"ask_grain_debt_villages": {
 			"title": "Как деревни приняли решение о зерне?",
 			"requires_facts": {"grain_debt_verdict": "villages"},
-			"response": "«Гаврила взял все шесть мер, мельнику выдали четыре монеты за помол. Староста хотел сразу везти мешки к жерновам. Я попросила сперва показать вес тем, кто ждал у дороги»."
+			"response": "«Гаврила хотел сразу везти мешки к жерновам. Я задержала его у весов. Люди столько раз видели записи про этот обоз, пусть хоть раз увидят сами мешки. Отмерили все шесть мер, а мельник тут же пересчитал свои четыре монеты. Спорить больше не стал»."
 		},
 		"ask_grain_debt_creditor": {
-			"title": "С чем старосты вернутся домой?",
+			"title": "Что в итоге досталось дворам Гаврилы?",
 			"requires_facts": {"grain_debt_verdict": "creditor"},
-			"response": "«Хозяин склада получил все шесть мер. Гаврила забрал копию, чтобы объяснить это дома. На его просьбе даты нет. Он уже дважды спросил, когда снова ехать во дворец. Я пока не знаю, что ему сказать»."
+			"response": "«За помол двор был должен. Гаврила это понял и забрал копию решения. Мне оставил список тех, кто ждёт муку. Мешки уже у мельника, так что помочь этим дворам можно только из нашего амбара»."
 		},
 		"ask_fever_cordon": {
 			"title": "Что рассказали люди у оцепления?",
@@ -349,9 +350,9 @@ const OPTIONS: Dictionary = {
 		"goal": {"title": "Чего Мирон добивается публичными речами?", "response": "«Пусть тот, кто пришёл с жалобой, сам её читает. Вчера у меня женщина забрала бумагу прямо из рук. Я сказал, что она ждала хлеб до утра. Она поправила — до следующего утра. Вот зачем ей стоять рядом»."},
 		"limit": {"title": "Где Мирон проводит границу публичного спора?", "response": "«Я не вынесу на площадь, кто выходит в ночной дозор. А если человек пришёл с распиской на муку и пустым мешком, я выслушаю его при всех. Хоть эту расписку сам воевода поставил»."},
 		"ask_grain_debt_receipts": {
-			"title": "Что Мирон скажет о долге на площади?",
+			"title": "Как Мирон объяснит решение о зерне на площади?",
 			"requires_facts": {"grain_debt_verdict": "creditor"},
-		"response": "«Расписка скажет, куда ушло зерно. Когда придёт Гаврила, положите рядом его просьбу. Он тоже стоял у тех весов. Если показать одну бумагу, его ещё спросят, был ли он там вообще»."
+			"response": "«Я прочту расписку мельника и возражение старост. Гаврила стоял у тех же весов. Если показать только расписку, люди ещё решат, что он приехал к вам просить милости. Он приехал за своим»."
 		},
 		"silence": {"title": "Предложить место в совете в обмен на молчание", "response": "Мирон смотрит на место, которое вы указали. «Мне туда идти с этими листами или вы ждёте, что я их оставлю снаружи?» Он забирает жалобы со стола.", "changes": {"trust": -3, "resentment": 2}},
 		"hear_in_public": {"title": "Выслушать жалобы в присутствии тех, кто их подал", "response": "«Троих приведу сам. Только не велите писцу читать за них. Один в грамоте запинается, у него бумагу всегда забирают». Мирон кладёт самое мятое письмо сверху.", "sets_facts": {"miron_hearing_promised": true}, "changes": {"respect": 2}},
@@ -497,6 +498,49 @@ const OPTIONS: Dictionary = {
 			"changes": {"respect": 2, "trust": -1}, "order_change": 1, "faction_changes": {"guilds": -1, "nobility": 2},
 			"reaction": "Причал и очередь остались под властью города. Некоторые купцы прождали до вечера."
 		}
+	}
+}
+
+const GRAIN_COMPENSATION_REPLIES := {
+	"public_receipts": {
+		"sister": "«Все три меры Гаврила довёз. Копию повесил у мельницы. Сказал, теперь каждый, кто ждёт долю, сам может посмотреть, сколько привезли для его двора».",
+		"miron": "«У весов покажу обе записи. Шесть мер ушли за помол, три потом дали деревням из княжеского амбара. Кто начнёт складывать всё это в один обоз, пусть спросит Гаврилу, сколько тот увёз домой»."
+	},
+	"winter_credit": {
+		"sister": "«Грамота у Гаврилы. Он спросил прямо: „Три дадут?“ Я сказала, что осенью его пустят первым. Сколько будет зерна, увидим у весов. Он попросил записать оба ответа».",
+		"miron": "«Грамоту людям покажу. Только у весов попрошу писца вписать, сколько Гаврила унесёт. Сейчас у нас обещанная очередь. До настоящей выдачи ещё надо дожить»."
+	},
+	"reserve_partial": {
+		"sister": "«В отдельном ларе лежит %d из трёх мер. Его запечатали для Гаврилы. Остальное доберём осенью из общего запаса, если там хватит зерна».",
+		"miron": "«Для Гаврилы отложили %d из трёх мер. Если спросят на площади, так и скажу. Ему важно знать, на сколько он может рассчитывать уже сейчас»."
+	},
+	"reserve_full": {
+		"sister": "«Отложили все три меры. Я сверила отметку на ларе, чтобы его не открыли при обычной выдаче. Теперь Гавриле можно сказать, за чем он едет».",
+		"miron": "«Все три меры уже в отдельном ларе. Печать могу показать. А в книгу выдачи пусть впишут, когда Гаврила сам заберёт зерно»."
+	},
+	"autumn_unknown": {
+		"sister": "«Первым к весам записали Гаврилу. Осенней ведомости у меня нет. Сколько он в итоге увёз, я тебе не скажу».",
+		"miron": "«Грамоту я видел. Сколько дали по ней, пусть скажет тот, кто держал мерку. Итоговой ведомости у меня нет»."
+	},
+	"autumn_empty": {
+		"sister": "«Я открыла ларь при Гавриле. Он даже внутрь не взглянул, только спросил, что в копии будет стоять. Я написала, что зерна не выдали. С этой бумагой он и уехал».",
+		"miron": "«Гаврила приехал первым, как вы ему обещали. Амбар был пуст. Пусть люди увидят запись об осенней выдаче, а то ещё решат, что он сам не пришёл»."
+	},
+	"autumn_partial": {
+		"sister": "«На весах набралось %d из трёх мер. Гаврила дождался, пока я запишу в его копии, скольких не хватило. Сказал, дома хоть сможет объяснить, почему телега такая лёгкая».",
+		"miron": "«Гаврила забрал %d из трёх мер, на которые надеялся. Писца попрошу читать число вслух. Некоторые до сих пор по одной печати считают, что выдали всё»."
+	},
+	"autumn_full": {
+		"sister": "«На этот раз Гаврила получил все три меры. Уже с телеги крикнул, чтобы я последний двор тоже в ведомость вписала. И туда теперь хватит».",
+		"miron": "«Гаврила получил все три меры. Мельнику заплатили старым грузом, а деревням дали из осеннего запаса. Теперь можно показать обе записи и спросить у Гаврилы, совпали ли они с тем, что он видел»."
+	},
+	"missed": {
+		"sister": "«Гаврила дождался последней телеги. Я вышла к нему с тем же списком. Он забирать не стал. „Оставь, — говорит. — Вы теперь и без меня знаете, кто просил“».",
+		"miron": "«Видел Гаврилу перед отъездом. У него была копия решения про мельника. Когда спросили, что он повезёт своим, он ответил, что может прочитать им решение»."
+	},
+	"chapter_ended": {
+		"sister": "«Старосты увезли решение суда. В книге княжеского амбара для них так ничего и не назначили. Список дворов у меня, если вернёмся к этому осенью».",
+		"miron": "«На площади могу прочитать, за что отпустили зерно мельнику. А про деревни скажу, что до конца лета для них выдачу так и не назначили»."
 	}
 }
 
@@ -803,7 +847,7 @@ func question_options(person_id: String, state: WorldState) -> Dictionary:
 	for option_id: String in available_options(person_id, state):
 		if option_kind(person_id, option_id) == "question":
 			var data := option(person_id, option_id).duplicate()
-			data["asked"] = bool(discussed.get(_key(person_id, option_id), false))
+			data["asked"] = option_id not in GRAIN_REPAYMENT_QUESTIONS and bool(discussed.get(_key(person_id, option_id), false))
 			questions[option_id] = data
 	return questions
 
@@ -968,6 +1012,8 @@ func choose(state: WorldState, person_id: String, option_id: String) -> String:
 	discussed[_key(person_id, option_id)] = true
 	last_topics[person_id] = option_id
 	if case.is_empty():
+		if option_id in GRAIN_REPAYMENT_QUESTIONS:
+			return _grain_compensation_reply(state, person_id, str(data["response"]))
 		return str(data["response"])
 	_record_decision(person_id, option_id, case, data, state.calendar.cycle)
 	var person: CharacterState = state.characters[person_id]
@@ -981,6 +1027,30 @@ func choose(state: WorldState, person_id: String, option_id: String) -> String:
 	state.add_fatigue(1)
 	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "character_conversation", "person": person_id, "option": option_id})
 	return str(data["response"])
+
+func _grain_compensation_reply(state: WorldState, person_id: String, initial: String) -> String:
+	var phase := str(state.facts.get("rural_repair", ""))
+	var amount := int(state.facts.get("autumn_grain_delivery", -1))
+	if phase == "winter_credit":
+		if amount == 0:
+			phase = "autumn_empty"
+		elif amount >= StoryTimeline.RURAL_GRAIN_SHARE:
+			phase = "autumn_full"
+		elif amount > 0:
+			phase = "autumn_partial"
+		elif state.calendar.is_demo_complete():
+			phase = "autumn_unknown"
+		else:
+			amount = state.story_timeline.autumn_reserved_grain(state)
+			if amount == StoryTimeline.RURAL_GRAIN_SHARE:
+				phase = "reserve_full"
+			elif amount > 0:
+				phase = "reserve_partial"
+	elif phase.is_empty() and state.calendar.is_demo_complete():
+		phase = "chapter_ended"
+	var replies: Dictionary = GRAIN_COMPENSATION_REPLIES.get(phase, {})
+	var reply := str(replies.get(person_id, initial))
+	return reply % amount if phase in ["autumn_partial", "reserve_partial"] else reply
 
 func _map_case(state: WorldState, person_id: String, scope: String) -> Dictionary:
 	match scope:

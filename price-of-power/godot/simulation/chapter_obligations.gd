@@ -23,6 +23,11 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		elif delivered < share:
 			var text := "Писарь записал для деревень %d из обещанных %d мер. Лада ждёт, когда двор скажет, откуда взять остаток." % [delivered, share]
 			result.append({"title": "Осенняя выдача зерна", "text": text})
+	elif facts.get("grain_debt_verdict") == "creditor" and facts.get("rural_repair", "") in ["", "missed"]:
+		var request := "Мельник получил спорное зерно в счёт старого долга. Лада просит назначить встречу со старостами: они ждут ответа, выделит ли им двор зерно из княжеского запаса."
+		if facts.get("rural_repair") == "missed":
+			request = "Гаврила дождался отъезда последней телеги. Лада оставила в канцелярии его список дворов, которые всё ещё ждут решения о выдаче зерна."
+		result.append({"title": "Просьба старост о зерне", "text": request})
 
 	var gate_text := _north_gate_text(facts)
 	if not gate_text.is_empty():

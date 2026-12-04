@@ -555,12 +555,34 @@ func _north_gate_has_cargo_records(state: WorldState) -> bool:
 func _north_gate_has_family_witnesses(state: WorldState) -> bool:
 	return state.facts.get("northern_posture") in ["local_watch", "personally_inspected"] or state.facts.get("daren_watch_repair") == "paired_posts"
 
+func has_autumn_grain_commitment(state: WorldState) -> bool:
+	return state.facts.get("rural_repair") == "winter_credit" and not state.facts.has("autumn_grain_delivery")
+
+func autumn_reserved_grain(state: WorldState) -> int:
+	if not has_autumn_grain_commitment(state):
+		return 0
+	return clampi(int(state.facts.get("autumn_grain_reserved", 0)), 0, RURAL_GRAIN_SHARE)
+
+func autumn_reserve_available(state: WorldState) -> int:
+	if state.calendar.is_demo_complete() or not state.can_govern() or not has_autumn_grain_commitment(state):
+		return 0
+	return clampi(int(state.resources.get("grain", 0)), 0, RURAL_GRAIN_SHARE - autumn_reserved_grain(state))
+
+func reserve_autumn_grain(state: WorldState, amount: int) -> bool:
+	if amount <= 0 or amount > autumn_reserve_available(state):
+		return false
+	state.resources["grain"] = int(state.resources.get("grain", 0)) - amount
+	state.facts["autumn_grain_reserved"] = autumn_reserved_grain(state) + amount
+	return true
+
 func settle_autumn_delivery(state: WorldState) -> void:
-	if not state.calendar.is_demo_complete() or state.facts.get("rural_repair") != "winter_credit" or state.facts.has("autumn_grain_delivery"):
+	if not state.calendar.is_demo_complete() or not has_autumn_grain_commitment(state):
 		return
 	var grain := int(state.resources.get("grain", 0))
-	var delivered := clampi(grain, 0, RURAL_GRAIN_SHARE)
-	state.resources["grain"] = grain - delivered
+	var reserved := autumn_reserved_grain(state)
+	var from_stock := clampi(grain, 0, RURAL_GRAIN_SHARE - reserved)
+	var delivered := reserved + from_stock
+	state.resources["grain"] = grain - from_stock
 	state.facts["autumn_grain_delivery"] = delivered
 	var note := "Гаврила приехал с грамотой. Из трёх мер, на которые рассчитывали деревни, ему выдали %d." % delivered
 	var reaction := 2
@@ -575,6 +597,8 @@ func settle_autumn_delivery(state: WorldState) -> void:
 		if delivered < RURAL_GRAIN_SHARE:
 			note += " На остальное запаса не хватило."
 			reaction = -1
+		if reserved > 0:
+			note += " Для выдачи открыли отдельный ларь, который вы велели запечатать заранее."
 	(state.factions["rural"] as FactionState).react(state.calendar.cycle, reaction, note)
 	_add_report(state.calendar.cycle, "Первая осенняя выдача", note)
 
@@ -1156,7 +1180,7 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 		"rural_repair:winter_credit":
 			state.facts["rural_repair"] = "winter_credit"
 			(state.factions["rural"] as FactionState).react(state.calendar.cycle, 1, "У дворов есть подписанная грамота на первую осеннюю выдачу.")
-			return "Марек внёс дворы в начало списка осенней выдачи. Лада и Гаврила расписались при свидетелях. Гаврила увёз копию с печатью и попросил назвать день, как только станет известен размер осеннего запаса."
+			return "Марек внёс дворы в начало списка осенней выдачи. Лада и Гаврила расписались при свидетелях.\n\nЛада задержалась у двери. «Если хочешь, велим отложить зерно прямо сейчас. Иначе к осени в общем закроме может ничего не остаться»."
 		"grain_debt_hearing:split", "grain_debt_hearing:villages", "grain_debt_hearing:creditor":
 			return _settle_grain_debt(state, choice_id)
 		"grain_restitution:villages":
