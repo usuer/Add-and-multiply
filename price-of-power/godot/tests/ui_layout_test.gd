@@ -240,13 +240,33 @@ func _check_playable_prologue(app: Node) -> void:
 	var intro := app.get("intro_overlay") as Control
 	var stage := intro.get("stage") as Control
 	var next := intro.get("next_button") as Button
+	var body := intro.get("body_label") as Label
+	var scroll := intro.get("scroll") as ScrollContainer
 	var began := float(stage.get("elapsed"))
 	await create_timer(0.12).timeout
 	if float(stage.get("elapsed")) <= began:
 		failures.append("Графическая сцена вступления должна двигаться")
-	for beat in range(3):
+	for beat in range(1, 4):
 		_click(next.get_global_rect().get_center())
 		await process_frame
+		var narration := body.text.to_lower()
+		if beat == 1:
+			if not narration.contains("я обещал старостам зерно") or not narration.contains("эту запись я не подписывал") \
+				or not narration.contains("в понедельник") or not narration.contains("во вторник"):
+				failures.append("Отец должен объяснить своё обещание, расхождение дат и оспорить подпись под записью")
+			var lada_named := narration.contains("лада") or narration.contains("ладе")
+			var lada_role := narration.contains("ваша сестра") or narration.contains("вашей сестре")
+			if not narration.contains("ваша жена адела") or not lada_named or not lada_role:
+				failures.append("При первом упоминании Аделы и Лады вступление должно объяснить их родство с князем")
+		elif beat == 2:
+			if not narration.contains("ваша дочь милица") or not narration.contains("ваш сын всеволод") or not narration.contains("священник лука"):
+				failures.append("Сцена в храме должна сразу представить детей князя и священника")
+			if not narration.contains("деревянным конём") or not narration.contains("вырезать ему гриву"):
+				failures.append("Должно быть ясно, что дед начал вырезать деревянного коня, а Всеволод хочет закончить ему гриву")
+		if scroll.get_h_scroll_bar().visible or body.size.x > scroll.size.x \
+			or scroll.get_global_rect().intersects(next.get_global_rect()) \
+			or not root.get_visible_rect().encloses(next.get_global_rect()):
+			failures.append("Текст вступления должен читаться по ширине, а кнопка продолжения оставаться доступной")
 	var contacts: Dictionary = intro.get("contact_buttons")
 	var marek := contacts.get("secretary") as Button
 	if marek == null or not marek.is_visible_in_tree():
