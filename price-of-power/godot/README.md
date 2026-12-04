@@ -36,6 +36,12 @@ godot4 --headless --path godot --script res://tests/test_runner.gd
 
 В `build/Price-of-Power-macOS.zip` лежит приложение для Apple Silicon и Intel. Эта сборка использует локальную подпись Godot, без нотарификации Apple.
 
+Для запуска через официальное приложение Godot соберите игровой пакет командой `./scripts/build_release.sh --macos-pack`. Перенесите официальный `Godot.app` той же версии в «Программы», а файл `Price-of-Power-Mac.pck` из каталога `build` скачайте в «Загрузки» на Mac. Следующая команда откроет игру в отдельном окне Godot.
+
+```bash
+open -n -a /Applications/Godot.app --args --main-pack "$HOME/Downloads/Price-of-Power-Mac.pck"
+```
+
 Сейчас реализованы:
 
 - запускаемая 3D-сцена укреплённой столицы;

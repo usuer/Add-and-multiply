@@ -9,6 +9,13 @@ godot --headless --path "$repo_root/godot" --import
 godot --headless --path "$repo_root/godot" --script res://tests/test_runner.gd
 godot --headless --path "$repo_root/godot" --script res://tests/ui_layout_test.gd
 
+if [[ "${1:-}" == "--macos-pack" ]]; then
+  macos_pack="$build_dir/Price-of-Power-Mac.pck"
+  godot --headless --path "$repo_root/godot" --export-pack "macOS" "$macos_pack"
+  printf 'Built %s\n' "$macos_pack"
+  exit 0
+fi
+
 if [[ "${1:-}" == "--macos" ]]; then
   macos_zip="$build_dir/Price-of-Power-macOS.zip"
   godot --headless --path "$repo_root/godot" --export-release "macOS" "$macos_zip"
