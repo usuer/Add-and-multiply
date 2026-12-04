@@ -6,6 +6,7 @@ const ILLUSTRATED_MAP := preload("res://world/illustrated_capital_map.gd")
 const LOCATION_SCENE := preload("res://world/location_scene.gd")
 const LOCATION_CATALOG := preload("res://world/location_catalog.gd")
 const PERIOD_REPORT := preload("res://world/period_report_panel.gd")
+const CAMPAIGN_HELP := preload("res://world/campaign_help.gd")
 const PROLOGUE := preload("res://world/prologue_scene.gd")
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
@@ -18,12 +19,14 @@ const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
-const PERIOD_CASE_CAPTIONS := {"grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
+const PERIOD_CASE_CAPTIONS := {"granary_roof": "К делу о протечке", "grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
 
 var state: WorldState = WorldState.new()
 var autosave_path: String = CampaignSaveService.AUTOSAVE_PATH
 var date_label: Label
 var resource_label: Label
+var resource_details: Label
+var resources_button: Button
 var notice_label: Label
 var camera_rig: CapitalCamera
 var selected_building: CityBuilding
@@ -53,6 +56,8 @@ var advance_button: Button
 var period_report_button: Button
 var period_report_panel: Control
 var period_report_index: int = 0
+var campaign_help: Control
+var help_button: Button
 var exit_button: Button
 var menu_button: Button
 var pause_overlay: Control
@@ -70,6 +75,7 @@ var selected_person: String = "spouse"
 var people_list_open: bool = false
 var intro_overlay: Control
 var objectives_label: Label
+var guide_button: Button
 var tracked_task_button: Button
 var task_switch_button: Button
 var tracked_task_id := "relief"
@@ -126,6 +132,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		if pause_overlay.visible:
 			_hide_pause_menu()
+		elif campaign_help.visible:
+			_close_campaign_help()
 		elif intro_overlay.visible:
 			get_viewport().set_input_as_handled()
 			return
@@ -352,12 +360,26 @@ func _create_ui() -> void:
 
 	resource_label = Label.new()
 	resource_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	resource_label.custom_minimum_size = Vector2(0, 48)
+	resource_label.custom_minimum_size.y = 36
 	resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	resource_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	resource_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	resource_label.add_theme_font_size_override("font_size", 14)
-	header_content.add_child(resource_label)
+	var resource_row := HBoxContainer.new()
+	header_content.add_child(resource_row)
+	resource_row.add_child(resource_label)
+	resources_button = Button.new()
+	resources_button.text = "Показатели"
+	resources_button.toggle_mode = true
+	resources_button.custom_minimum_size = Vector2(108, 36)
+	resources_button.toggled.connect(func(expanded: bool): resource_details.visible = expanded)
+	resource_row.add_child(resources_button)
+	resource_details = Label.new()
+	resource_details.visible = false
+	resource_details.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	resource_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	resource_details.add_theme_font_size_override("font_size", 14)
+	header_content.add_child(resource_details)
 
 	illustrated_map = ILLUSTRATED_MAP.new() as IllustratedCapitalMap
 	illustrated_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -369,11 +391,19 @@ func _create_ui() -> void:
 	var objectives_panel := PanelContainer.new()
 	objectives_panel.custom_minimum_size = Vector2(0, 42)
 	root.add_child(objectives_panel)
+	var guide_row := HBoxContainer.new()
+	guide_row.add_theme_constant_override("separation", 10)
+	objectives_panel.add_child(guide_row)
 	objectives_label = Label.new()
-	objectives_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	objectives_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	objectives_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	objectives_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	objectives_panel.add_child(objectives_label)
+	guide_row.add_child(objectives_label)
+	guide_button = Button.new()
+	guide_button.text = "К первым решениям"
+	guide_button.custom_minimum_size.y = 42
+	guide_button.pressed.connect(_follow_campaign_guide)
+	guide_row.add_child(guide_button)
 	var task_row := HBoxContainer.new()
 	objectives_panel.add_child(task_row)
 	tracked_task_button = Button.new()
@@ -401,11 +431,16 @@ func _create_ui() -> void:
 	footer.add_child(footer_row)
 	notice_label = Label.new()
 	notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	notice_label.text = "Перетаскивайте карту · колесо — масштаб · выберите здание для управления"
 	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	footer_row.add_child(notice_label)
+	help_button = Button.new()
+	help_button.text = "Как играть"
+	help_button.custom_minimum_size.y = 42
+	help_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	help_button.pressed.connect(_show_campaign_help)
+	footer_row.add_child(help_button)
 	period_report_button = Button.new()
 	period_report_button.text = "Итоги периода"
 	period_report_button.custom_minimum_size = Vector2(145, 42)
@@ -430,10 +465,14 @@ func _create_ui() -> void:
 	period_report_panel.z_index = 80
 	period_report_panel.dismiss_requested.connect(_close_period_report)
 	period_report_panel.secretary_requested.connect(_open_report_secretary)
-	period_report_panel.map_followup_requested.connect(_show_task_on_map.bind("witness"))
+	period_report_panel.map_followup_requested.connect(_open_report_map_followup)
 	period_report_panel.archive_step_requested.connect(_step_period_report)
 	layer.add_child(period_report_panel)
 	_create_intro_overlay(layer)
+	campaign_help = CAMPAIGN_HELP.new()
+	campaign_help.z_index = 110
+	campaign_help.dismiss_requested.connect(_close_campaign_help)
+	layer.add_child(campaign_help)
 	_create_pause_menu(layer)
 
 func _create_modal_shade(layer: CanvasLayer) -> void:
@@ -576,6 +615,17 @@ func _pause_load() -> void:
 	_on_load()
 	_hide_pause_menu()
 
+func _show_campaign_help() -> void:
+	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	campaign_help.open()
+
+func _close_campaign_help() -> void:
+	if not campaign_help.visible:
+		return
+	campaign_help.hide()
+	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	help_button.grab_focus()
+
 func _toggle_fullscreen() -> void:
 	var window := get_window()
 	window.mode = Window.MODE_WINDOWED if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN] else Window.MODE_FULLSCREEN
@@ -604,8 +654,11 @@ func _finish_intro() -> void:
 		state.facts["father_warned_of_traitor"] = true
 	intro_overlay.visible = false
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
-	_refresh_ui("Первое дело ждёт в канцелярии. Откройте «Дела секретаря».")
-	cases_button.grab_focus()
+	_refresh_ui("Перед вами карта Ардена, столицы княжества.")
+	if guide_button.is_visible_in_tree():
+		guide_button.grab_focus()
+	else:
+		cases_button.grab_focus()
 
 func _create_building_panel(layer: CanvasLayer) -> void:
 	building_panel = PanelContainer.new()
@@ -871,18 +924,18 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	resolve_opening_button.text = "Скрепить решение печатью"
 	match opening_step:
 		0:
-			_add_secretary_text("Марек ждёт у двери. «У храма уже собираются люди. Спрашивают, по какой улице понесут вашего отца. Можно дать всему Ардену проститься с ним. Если хотите провести службу тише, скажите сейчас, пока я не послал глашатая».")
+			_add_secretary_text("Марек, ваш секретарь, ждёт у двери. «Горожане уже у храма. Решите, будет ли прощание только для семьи, для горожан или ещё и для гостей из областей. Потом я займусь зерном для деревень».")
 			_add_choice_section("Похороны старого князя", OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
-			var signature := " Отец сказал тебе, что эту запись не подписывал. Марек может сверить подпись и поискать возчиков." if state.facts.get("father_warned_of_traitor", false) else " Марек может поискать возчиков."
-			_add_secretary_text("Лада пришла со старостой Гаврилой. Он ждёт за дверью. «У него в двух деревнях хлеба недели на две. Зимний обоз они так и не дождались. По книге возы прошли мост во вторник, хотя плотники сняли настил ещё в понедельник.%s А Гаврила завтра едет домой. Что ему сказать про хлеб?»" % signature)
+			var clue := "Отец сказал, что не подписывал запись о доставке. Марек ещё будет разбираться, куда увезли те мешки." if state.facts.get("father_warned_of_traitor", false) else "По книге зерно привезли ещё зимой, а старосты говорят, что телеги так и не приехали. Марек выяснит, куда они делись."
+			_add_secretary_text("Ваша сестра Лада привела Гаврилу, старосту из Долинной области. «В двух его деревнях хлеба на две недели. Они ждут зерно с зимы. %s А Гавриле завтра ехать домой. Какую помощь ему обещать сейчас?»" % clue)
 			_add_choice_section("Помощь Долинной области", OpeningDecision.GRAIN_RESPONSES, decision.grain_response, _choose_grain)
 		2:
-			_add_secretary_text(_chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
-			_add_secretary_text(_chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
+			_add_secretary_text("Похороны · %s" % _chosen_title(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan))
+			_add_secretary_text("Помощь деревням · %s" % _chosen_title(OpeningDecision.GRAIN_RESPONSES, decision.grain_response))
 			var total := {"gold": decision.required_gold(), "grain": decision.required_grain()}
-			var grain_source := "Зерно возьмут из княжеского амбара. " if decision.required_grain() > 0 else ""
-			_add_secretary_text("Итого · %s\n%sВыберите, откуда оплатить расходы." % [RESOURCE_PRICE.caption(total), grain_source])
+			var grain_source := "\nЗерно выдадут из княжеских амбаров." if decision.required_grain() > 0 else ""
+			_add_secretary_text("Общий расход · %s%s\nВыберите, из какой казны оплатить похороны и выбранную помощь." % [RESOURCE_PRICE.caption(total), grain_source])
 			for source: String in ["state", "family"]:
 				var button := Button.new()
 				var funds := state.state_treasury if source == "state" else state.family_treasury
@@ -916,7 +969,7 @@ func _set_opening_step(step: int) -> void:
 	opening_step = step
 	secretary_close_button.grab_focus()
 	_refresh_secretary_case()
-	objectives_label.text = state.guide.next_instruction(state)
+	_refresh_map_guidance()
 	secretary_scroll.set_deferred("scroll_vertical", 0)
 
 
@@ -1150,7 +1203,7 @@ func _add_selected_story_result() -> void:
 		var hearing := {"kind": "hearing", "title": COUNCIL_VERDICT.TITLE}
 		_add_secretary_button("К слушанию о второй печати →", _open_closing_case.bind(hearing, return_page))
 	if event_id == "rural_repair" and not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
-		_add_secretary_button("К зерну для Гаврилы →", _open_autumn_grain_reserve)
+		_add_secretary_button("К зерну для Гаврилы →", _open_granary_management)
 	if not event_id.is_empty():
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if _topic_follows_event(topic, event_id):
@@ -1404,7 +1457,7 @@ func _add_chapter_review() -> void:
 
 func _open_closing_case(entry: Dictionary, return_page: String = "finish_review") -> void:
 	if entry["kind"] == "autumn_reserve":
-		_open_autumn_grain_reserve()
+		_open_granary_management()
 		return
 	if entry["kind"] == "contact":
 		_visit_story_contact(str(entry["target"]), str(entry["person_id"]), str(entry["topic"]))
@@ -1458,7 +1511,7 @@ func _add_choice_section(title: String, choices: Dictionary, selected_id: String
 func _chosen_title(choices: Dictionary, selected_id: String) -> String:
 	if selected_id.is_empty() or not choices.has(selected_id):
 		return "Решение пока не выбрано"
-	return "Выбрано: %s" % choices[selected_id]["title"]
+	return str(choices[selected_id]["title"])
 
 func _choose_funeral(plan_id: String) -> void:
 	if state.opening_decision.choose_funeral(plan_id):
@@ -1688,7 +1741,7 @@ func _open_location_management(location_id: String) -> void:
 			_on_building_selected(child as CityBuilding)
 			return
 
-func _open_autumn_grain_reserve() -> void:
+func _open_granary_management() -> void:
 	_close_secretary()
 	_open_location_scene("granary")
 	_open_location_management("granary")
@@ -1763,14 +1816,18 @@ func _refresh_building_actions() -> void:
 		heading.modulate = Color("d9bd72")
 		building_actions.add_child(heading)
 		var crisis_text := Label.new()
-		crisis_text.text = state.grain_crisis.status_text()
+		crisis_text.text = state.grain_crisis.status_text(state.calendar.cycle)
 		crisis_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(crisis_text)
 		if state.grain_crisis.stage == GrainCrisis.Stage.REPORTED:
 			for delegate_id: String in GrainCrisis.DELEGATES:
 				var delegate: Dictionary = GrainCrisis.DELEGATES[delegate_id]
 				var button := Button.new()
-				button.text = "Поручить: %s" % delegate["name"]
+				var duration := "1 период" if delegate["duration"] == 1 else "%d периода" % delegate["duration"]
+				button.text = "Поручить: %s · %s\n%s" % [delegate["name"], duration, delegate["assignment"]]
+				button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				button.custom_minimum_size.y = 54
 				button.pressed.connect(_assign_grain_investigation.bind(delegate_id))
 				building_actions.add_child(button)
 		elif state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY:
@@ -2552,7 +2609,7 @@ func _close_building_panel() -> void:
 	camera_rig.overview()
 
 func _on_advance_period(finish_confirmed: bool = false) -> void:
-	if period_report_panel.visible or pause_overlay.visible or intro_overlay.visible:
+	if period_report_panel.visible or pause_overlay.visible or intro_overlay.visible or campaign_help.visible:
 		return
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED and state.can_govern():
 		_open_secretary()
@@ -2592,11 +2649,27 @@ func _step_period_report(step: int) -> void:
 	var latest_index := state.period_archive.size()
 	period_report_index = clampi(period_report_index + step, 0, latest_index)
 	var report: Dictionary = state.period_report if period_report_index == latest_index else state.period_archive[period_report_index]
-	var map_caption := ""
-	if period_report_index == latest_index and report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
-		map_caption = "К Руте на карте"
+	var map_caption := str({"relief": "К Марте в амбары", "witness": "К Руте на карте"}.get(_period_report_map_case(), ""))
 	var case_caption := str(PERIOD_CASE_CAPTIONS.get(_period_report_case(), ""))
 	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption, case_caption)
+
+func _period_report_map_case() -> String:
+	if period_report_index != state.period_archive.size():
+		return ""
+	if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and LOWLAND_RELIEF.first_stop_pending(state):
+		return "relief"
+	if state.period_report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
+		return "witness"
+	return ""
+
+func _open_report_map_followup() -> void:
+	match _period_report_map_case():
+		"relief":
+			_close_period_report()
+			tracked_task_id = "relief"
+			_visit_story_contact("granary", "granary_keeper", LOWLAND_RELIEF.CASE_ID)
+		"witness":
+			_show_task_on_map("witness")
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
@@ -2656,6 +2729,7 @@ func _on_new_campaign() -> void:
 func _reset_city_view() -> void:
 	if authority_confirmation != null:
 		authority_confirmation.hide()
+	_close_campaign_help()
 	_close_period_report()
 	_close_secretary()
 	_close_location_scene()
@@ -2690,30 +2764,33 @@ func _cancel_exit_confirmation() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
+		_close_campaign_help()
 		if not pause_overlay.visible:
 			_show_pause_menu()
 		_on_exit_requested()
 
 func _refresh_ui(message: String) -> void:
 	date_label.text = state.calendar.display_date()
-	resource_label.text = "Казна %d · Личные %d · Жители %d · Зерно %d · Железо %d · Оружие %d\nЗдоровье князя %d · Усталость %d · Здоровье жителей %d · Порядок %d · Недовольство %d" % [
-		state.state_treasury,
+	resource_label.text = "Казна · %s    Зерно · %s    Усталость князя · %d/100" % [
+		RESOURCE_PRICE.caption({"gold": state.state_treasury}) if state.state_treasury > 0 else "0 монет",
+		RESOURCE_PRICE.caption({"grain": state.resources.get("grain", 0)}) if int(state.resources.get("grain", 0)) > 0 else "0 мер",
+		state.ruler_fatigue
+	]
+	resource_details.text = "Семейные средства %d · Жители %d · Железо %d · Оружие %d\nЗдоровье князя %d · Здоровье жителей %d · Порядок %d · Недовольство %d" % [
 		state.family_treasury,
 		state.population.residents,
-		int(state.resources.get("grain", 0)),
 		int(state.resources.get("worked_iron", 0)),
 		int(state.resources.get("weapons", 0)),
 		state.ruler_health,
-		state.ruler_fatigue,
 		state.public_health,
 		state.public_order,
 		state.population.unrest
 	]
-	notice_label.text = message + "    ·    перетаскивание — движение карты · колесо — масштаб"
+	notice_label.text = message
 	advance_button.disabled = state.calendar.is_demo_complete()
 	var final_period := state.calendar.month_index == CampaignCalendar.MONTH_NAMES.size() - 1 and state.calendar.period == CampaignCalendar.Period.END
 	advance_button.text = "Завершить главу" if final_period or advance_button.disabled else "Завершить период"
-	advance_button.tooltip_text = "После этого откроется эпилог. Оставшиеся решения можно принять сейчас." if final_period else ""
+	advance_button.tooltip_text = "После этого откроется эпилог. Оставшиеся решения можно принять сейчас." if final_period else "Пройдёт треть месяца. Игра покажет итоги и создаст автосохранение."
 	period_report_button.visible = not state.period_report.is_empty()
 	_refresh_map_guidance()
 	if cases_button != null:
@@ -2780,13 +2857,29 @@ func _refresh_map_guidance() -> void:
 	tracked_task_button.disabled = tracked_task_locations.is_empty()
 	task_switch_button.visible = not other.is_empty()
 	task_switch_button.text = str(other.get("title", ""))
-	objectives_label.visible = not has_task
-	objectives_label.text = "" if has_task else state.guide.next_instruction(state)
+	var step := state.guide.next_step(state) if not has_task else {}
+	var guide_row := objectives_label.get_parent() as Control
+	guide_row.visible = not step.is_empty()
+	objectives_label.text = str(step.get("text", ""))
+	guide_button.text = str(step.get("caption", ""))
 	if has_task:
 		tracked_task_button.text = "%s · %s" % [task["title"], task["status"]]
-	(objectives_label.get_parent() as Control).visible = has_task or not objectives_label.text.is_empty()
+	(guide_row.get_parent() as Control).visible = has_task or not step.is_empty()
 	if tracking_locations_shown:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
+
+func _follow_campaign_guide() -> void:
+	match state.guide.next_step(state).get("action"):
+		"secretary":
+			_open_secretary()
+		"advance":
+			_on_advance_period()
+		"roof":
+			_open_secretary()
+			var event := state.story_timeline.contextual_definition(state, "granary_roof")
+			_open_closing_case({"kind": "event", "title": event["title"], "target": "granary_roof"}, "agenda")
+		"granary":
+			_open_granary_management()
 
 func _show_tracked_task() -> void:
 	if tracked_task_locations.is_empty():

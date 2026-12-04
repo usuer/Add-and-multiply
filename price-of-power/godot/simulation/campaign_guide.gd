@@ -4,29 +4,29 @@ extends Resource
 @export var intro_seen: bool = false
 @export var prologue_seen: bool = false
 
-func next_instruction(state: WorldState) -> String:
+func next_step(state: WorldState) -> Dictionary:
 	var cycle := state.calendar.cycle
 	if cycle > 5 or state.calendar.is_demo_complete():
-		return ""
+		return {}
 	var decision := state.opening_decision
 	if decision.status != OpeningDecision.Status.RESOLVED:
 		if decision.funeral_plan.is_empty():
-			return "Откройте «Дела секретаря». Марек ждёт решения о похоронах."
+			return _step("Марек ждёт решения о похоронах. Затем вы решите, как помочь деревням.", "К первым решениям", "secretary")
 		if decision.grain_response.is_empty():
-			return "В канцелярии решите, сколько зерна отправить в деревни."
-		return "Проверьте расходы в канцелярии и скрепите решение печатью."
+			return _step("Похороны выбраны. Решите, сколько зерна отправить в деревни.", "К первым решениям", "secretary")
+		return _step("Выберите, откуда оплатить расходы, и скрепите оба решения печатью.", "К первым решениям", "secretary")
 	if cycle == 1:
-		if state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
-			var person := "Аделу" if state.opening_followup.actor_id == "spouse" else "Ладу"
-			return "В канцелярии можно выслушать %s. Когда будете готовы, завершите период." % person
-		return "Завершите период, чтобы увидеть первый ответ на ваши распоряжения."
+		return _step("Один период — треть месяца. Завершите его, чтобы прошли первые распоряжения и открылась сводка.", "Завершить первый период", "advance")
 	if "granary_roof" in state.story_timeline.available_events(cycle):
-		return "В старом амбаре течь. Откройте «Дела секретаря», чтобы решить, что спасать."
+		return _step("В старом амбаре течь. Марек ждёт вашего решения.", "К делу о протечке", "roof")
 	if state.grain_crisis.stage == GrainCrisis.Stage.REPORTED:
-		return "Зайдите в «Амбары» и откройте «Управление местом», чтобы поручить проверку зерновых книг."
+		return _step("В амбаре можно поручить проверку запасов и узнать, почему деревням не хватает зерна.", "К проверке зерна", "granary")
 	if state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY:
-		return "Откройте отчёт о зерне в управлении амбарами."
-	return ""
+		return _step("Проверка запасов завершена. Отчёт ждёт в амбаре.", "К отчёту о зерне", "granary")
+	return {}
+
+func _step(text: String, caption: String, action: String) -> Dictionary:
+	return {"text": text, "caption": caption, "action": action}
 
 func objectives(state: WorldState) -> Array[Dictionary]:
 	return [

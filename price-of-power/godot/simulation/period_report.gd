@@ -29,6 +29,7 @@ static func capture(state: WorldState) -> Dictionary:
 		"metrics": _metrics(state),
 		"report_count": state.story_timeline.reports.size(),
 		"cases": state.story_timeline.available_events(state.calendar.cycle),
+		"opening_grain_dispatch": state.facts.get("opening_grain_dispatch", ""),
 		"topics": state.conversations.pending_story_topics(state),
 		"battle_status": state.army.status,
 		"relief_status": LOWLAND_RELIEF.tracking(state).get("status", ""),
@@ -56,10 +57,16 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 	var timeline := state.story_timeline
 	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT and before.get("battle_status") != state.army.status:
 		priorities.append("Отряды готовы к расстановке. Откройте казармы на карте.")
+	var grain_update := _opening_dispatch_highlight(state, str(before.get("opening_grain_dispatch", "")))
+	if not grain_update.is_empty():
+		priorities.append(grain_update)
 	var relief := LOWLAND_RELIEF.tracking(state)
 	var relief_status := str(relief.get("status", ""))
 	if not relief_status.is_empty() and (relief_status != before.get("relief_status") or relief.get("stage") == "credit"):
-		priorities.append(relief_status)
+		if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and LOWLAND_RELIEF.first_stop_pending(state):
+			priorities.append("Новую доставку в дальние деревни можно обсудить с Мартой в амбарах.")
+		else:
+			priorities.append(relief_status)
 	var payment_deadline := LOWLAND_RELIEF.payment_deadline(state)
 	if not payment_deadline.is_empty() and payment_deadline != before.get("payment_deadline", ""):
 		priorities.append("Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline])
@@ -85,7 +92,9 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			var definition := timeline.contextual_definition(state, event_id)
 			var new_case := "Новое дело у секретаря — «%s»." % definition["title"]
 			notes.append(new_case)
-			if event_id != WINTER_CONVOY.WITNESS_EVENT or winter.get("stage") != "audience":
+			if event_id == "granary_roof":
+				priorities.append("В старом амбаре протекает крыша. Марек ждёт решения о мешках и намокших бумагах.")
+			elif event_id != WINTER_CONVOY.WITNESS_EVENT or winter.get("stage") != "audience":
 				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
 	for topic: Dictionary in topics:
@@ -122,6 +131,20 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}
+
+static func _opening_dispatch_highlight(state: WorldState, before: String) -> String:
+	var dispatch := str(state.facts.get("opening_grain_dispatch", ""))
+	if dispatch == "delivered" and dispatch != before:
+		match state.opening_decision.grain_response:
+			"partial": return "Ближние деревни получили восемь мер зерна, которые вы отправили. Дальние ещё ждут."
+			"full": return "Зерно, которое вы отправили под охраной, приняли и в ближних, и в дальних деревнях."
+			"purchase": return "Купцы из Сарна привезли деревням оплаченное зерно."
+	if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD:
+		if dispatch == "contracted":
+			return "Купцы получили заказ на зерно. Старосты ждут доставку."
+		if dispatch == "withheld":
+			return "Старосты уехали без нового зерна. Канцелярия проверяет зимнюю доставку."
+	return ""
 
 static func _metrics(state: WorldState) -> Dictionary:
 	var metrics: Dictionary = {}

@@ -23,8 +23,7 @@ func _run() -> void:
 		failures.append("Escape не должен открывать меню позади вступления")
 	await _check_playable_prologue(app)
 	await process_frame
-	if not str(app.get("objectives_label").text).contains("Марек ждёт решения о похоронах"):
-		failures.append("Выход из вступления должен показывать конкретное первое действие")
+	await _check_opening_map_interface(app)
 	_check_header(app, "при запуске")
 	app.call("_show_pause_menu")
 	await process_frame
@@ -97,10 +96,20 @@ func _run() -> void:
 	_click(advance.get_global_rect().get_center())
 	if state.calendar.cycle != 1 or not app.get("secretary_panel").visible:
 		failures.append("До подписания первого решения переход должен открывать дело без смены даты")
+	app.call("_close_secretary")
+	var guide := app.get("guide_button") as Button
+	await process_frame
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	if not app.get("secretary_panel").visible or state.calendar.cycle != 1:
+		failures.append("Кнопка «К первым решениям» должна открывать канцелярию без смены даты")
 	await _check_opening_sequence(app)
 	app.call("_close_secretary")
 	await _check_formal_burial(app, state)
-	_click(advance.get_global_rect().get_center())
+	await process_frame
+	if not guide.is_visible_in_tree() or guide.text != "Завершить первый период" or not str(app.get("objectives_label").text).contains("треть месяца"):
+		failures.append("После похорон первый переход должен объяснять, сколько длится период")
+	_click(guide.get_global_rect().get_center())
 	await process_frame
 	var first_task := app.get("tracked_task_button") as Button
 	if first_task == null or not first_task.visible or not first_task.text.contains("Начните с Марты"):
@@ -167,6 +176,50 @@ func _run() -> void:
 			push_error(failure)
 		quit(1)
 
+func _check_opening_map_interface(app: Node) -> void:
+	var guide := app.get("guide_button") as Button
+	if guide == null or not guide.is_visible_in_tree() or guide.text != "К первым решениям" \
+		or not str(app.get("objectives_label").text).to_lower().contains("похорон"):
+		failures.append("После вступления подсказка и кнопка должны вести к первым решениям")
+	var resource_button := app.get("resources_button") as Button
+	var resource_details := app.get("resource_details") as Control
+	var resource_label := app.get("resource_label") as Label
+	if resource_details.is_visible_in_tree() or not resource_label.text.contains("Казна") or not resource_label.text.contains("Зерно"):
+		failures.append("На карте сперва должны быть видны главные запасы, дополнительные показатели свёрнуты")
+	_click(resource_button.get_global_rect().get_center())
+	await process_frame
+	if not resource_details.is_visible_in_tree():
+		failures.append("Кнопка «Показатели» должна раскрывать остальные числа")
+	_click(resource_button.get_global_rect().get_center())
+	await process_frame
+	if resource_details.is_visible_in_tree():
+		failures.append("Показатели должны сворачиваться повторным нажатием")
+	var help_button := app.get("help_button") as Button
+	var help := app.get("campaign_help") as Control
+	_click(help_button.get_global_rect().get_center())
+	await process_frame
+	var help_card := help.get("panel") as Control
+	var help_scroll := help.get("scroll") as ScrollContainer
+	if not help.visible or not root.get_visible_rect().encloses(help_card.get_global_rect()) or help_scroll.get_h_scroll_bar().visible:
+		failures.append("Кнопка «Как играть» должна открывать справку целиком и без горизонтальной прокрутки")
+	var normal_scale := root.content_scale_size
+	var normal_size := root.size
+	root.content_scale_size = Vector2i.ZERO
+	root.size = Vector2i(720, 440)
+	await process_frame
+	await process_frame
+	var help_close := help.get("close_button") as Button
+	if not root.get_visible_rect().encloses(help_card.get_global_rect()) or not help_card.get_global_rect().encloses(help_close.get_global_rect()) \
+		or help_scroll.get_h_scroll_bar().visible:
+		failures.append("Справка и её кнопка закрытия должны помещаться и при размере 720×440")
+	root.content_scale_size = normal_scale
+	root.size = normal_size
+	await process_frame
+	_press_key(KEY_ESCAPE)
+	await process_frame
+	if help.visible or root.gui_get_focus_owner() != help_button or app.get("pause_overlay").visible:
+		failures.append("Escape должен закрывать справку и возвращать фокус к кнопке на карте")
+
 func _check_period_report(app: Node, state: WorldState, advance: Button) -> void:
 	var overlay := app.get("period_report_panel") as Control
 	var card := overlay.get("panel") as Control
@@ -203,10 +256,27 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 	var reopen := app.get("period_report_button") as Button
 	_click(reopen.get_global_rect().get_center())
 	await process_frame
+	var marta := overlay.get("map_followup_button") as Button
+	if not marta.is_visible_in_tree() or marta.text != "К Марте в амбары":
+		failures.append("Сводка должна вести к Марте, если дальние деревни остались без зерна")
+	else:
+		_click(marta.get_global_rect().get_center())
+		await process_frame
+		var location := app.get("location_scene") as Control
+		if overlay.visible or not location.visible or location.get("active_person") != "granary_keeper" \
+			or location.get("active_case_id") != LOWLAND_RELIEF.CASE_ID:
+			failures.append("Ссылка к Марте должна открывать нужный разговор о зерне")
+		app.call("_close_location_scene")
+		_click(reopen.get_global_rect().get_center())
+		await process_frame
 	var secretary := overlay.get("secretary_button") as Button
+	if not secretary.is_visible_in_tree() or secretary.text != "К делу о протечке":
+		failures.append("Сводка должна предлагать открыть дело о протечке")
 	_click(secretary.get_global_rect().get_center())
-	if overlay.visible or not app.get("secretary_panel").visible:
-		failures.append("Из повторно открытой сводки должен работать переход к секретарю")
+	await process_frame
+	if overlay.visible or not app.get("secretary_panel").visible \
+		or _find_button(app.get("secretary_case_body"), "Вынести старые накладные") == null:
+		failures.append("Из повторно открытой сводки должно открываться именно дело о протечке")
 	app.call("_close_secretary")
 
 func _check_playable_prologue(app: Node) -> void:
@@ -214,19 +284,27 @@ func _check_playable_prologue(app: Node) -> void:
 	var stage := intro.get("stage") as Control
 	var next := intro.get("next_button") as Button
 	var body := intro.get("body_label") as Label
+	var title := intro.get("title_label") as Label
+	var place := intro.get("location_label") as Label
 	var scroll := intro.get("scroll") as ScrollContainer
 	var began := float(stage.get("elapsed"))
 	await create_timer(0.12).timeout
 	if float(stage.get("elapsed")) <= began:
 		failures.append("Графическая сцена вступления должна двигаться")
+	var opening := body.text.to_lower()
+	if title.text != "Вы — наследник князя" or not place.text.contains("Арден, столица княжества") \
+		or not opening.contains("ваш отец правит арденским княжеством") or not opening.contains("тяжело болен") \
+		or not opening.contains("послал за вами"):
+		failures.append("На первом экране должно быть ясно, кем играет человек, кто его отец и зачем они встретились")
 	for beat in range(1, 4):
 		_click(next.get_global_rect().get_center())
 		await process_frame
 		var narration := body.text.to_lower()
 		if beat == 1:
 			if not narration.contains("я обещал старостам зерно") or not narration.contains("эту запись я не подписывал") \
-				or not narration.contains("в понедельник") or not narration.contains("во вторник"):
-				failures.append("Отец должен объяснить своё обещание, расхождение дат и оспорить подпись под записью")
+				or not narration.contains("в понедельник") or not narration.contains("во вторник") \
+				or not narration.contains("сняли доски, по которым едут телеги") or not narration.contains("телеги с мешками"):
+				failures.append("Отец должен объяснить, что везли деревням, почему мост был закрыт и что не так с записью о доставке")
 			var lada_named := narration.contains("лада") or narration.contains("ладе")
 			var lada_role := narration.contains("ваша сестра") or narration.contains("вашей сестре")
 			if not narration.contains("ваша жена адела") or not lada_named or not lada_role:
@@ -250,9 +328,14 @@ func _check_playable_prologue(app: Node) -> void:
 		var state := app.get("state") as WorldState
 		if not state.facts.get("prologue_met_secretary", false):
 			failures.append("Знакомство в храме должно оставаться фактом кампании")
-	for beat in range(2):
-		_click(next.get_global_rect().get_center())
-		await process_frame
+	_click(next.get_global_rect().get_center())
+	await process_frame
+	var hint := intro.get("hint_label") as Label
+	if not body.text.contains("Теперь вы правите Арденом") or not hint.text.contains("Дела секретаря") \
+		or not hint.text.contains("Завершить период") or not hint.text.contains("треть месяца"):
+		failures.append("Перед картой вступление должно объяснить переход власти, первые действия и длительность хода")
+	_click(next.get_global_rect().get_center())
+	await process_frame
 	if intro.visible:
 		failures.append("Последняя сцена должна выводить в город")
 		intro.call("skip")
@@ -348,6 +431,8 @@ func _check_period_archive(app: Node, state: WorldState) -> void:
 	await process_frame
 	if date.text != state.period_archive[0]["date"] or later.disabled:
 		failures.append("Кнопка «Раньше» должна показывать дату и сверку прошлого периода")
+	if overlay.get("map_followup_button").is_visible_in_tree() or overlay.get("secretary_button").is_visible_in_tree():
+		failures.append("Действия из старой сводки не должны открывать уже прошедшие дела")
 	var labels: Array[String] = []
 	_collect_visible_label_text(overlay, labels)
 	if not str(labels).contains("Старое донесение") or str(labels).contains("Подробность из прежней сводки"):
@@ -1656,6 +1741,12 @@ func _check_building_panel(app: Node) -> void:
 		failures.append("Карточка здания должна показывать художественное приближение объекта")
 	if context == null or context.text != "ЗАПАСЫ И СНАБЖЕНИЕ":
 		failures.append("Карточка амбара должна объяснять назначение места")
+	var actions := app.get("building_actions") as Control
+	var captain := _find_button(actions, "Поручить: Капитан гарнизона")
+	var lada := _find_button(actions, "Поручить: Лада")
+	if captain == null or not captain.text.contains("1 период") or not captain.text.contains("мост") \
+		or lada == null or not lada.text.contains("2 периода") or not lada.text.contains("старост"):
+		failures.append("Перед выбором помощника в амбаре должны быть видны предмет проверки и срок")
 
 func _check_location_scene(app: Node, expected_people: int) -> void:
 	var scene := app.get("location_scene") as Control

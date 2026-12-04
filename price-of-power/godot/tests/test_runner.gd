@@ -1768,6 +1768,27 @@ func _test_city_dilemmas_offer_distinct_free_choices() -> void:
 			_expect(str(loaded.conversations.city_case_brief(person_id, loaded)).is_empty(), "Завершённое дело не должно предлагать противоположный выбор после загрузки")
 
 func _test_period_report_tracks_actual_changes() -> void:
+	var opening_delivery := {
+		"partial": "Ближние деревни получили восемь мер",
+		"full": "приняли и в ближних, и в дальних деревнях",
+		"purchase": "Купцы получили заказ",
+		"defer": "Старосты уехали без нового зерна"
+	}
+	for choice_id: String in opening_delivery:
+		var opening := WorldState.new()
+		opening.opening_decision.choose_funeral("modest")
+		opening.opening_decision.choose_grain(choice_id)
+		opening.opening_decision.resolve(opening)
+		opening.advance_period()
+		var first_report := str(opening.period_report["highlights"])
+		_expect(first_report.contains(opening_delivery[choice_id]) and first_report.contains("протекает крыша"),
+			"Первая сводка должна показать фактический итог помощи и новое дело о протечке для варианта %s" % choice_id)
+		_expect(first_report.contains("Новую доставку в дальние деревни") == (choice_id in ["partial", "defer"]),
+			"Путь к Марте нужен только если дальние деревни ещё ждут решения")
+		if choice_id == "purchase":
+			opening.advance_period()
+			_expect(str(opening.period_report["highlights"]).contains("привезли деревням оплаченное зерно"),
+				"Сводка должна различать заказ купцам и фактическую доставку")
 	var state := WorldState.new()
 	_expect(state.period_report.is_empty(), "У новой кампании не должно быть отчёта за несыгранный период")
 	state.advance_period()

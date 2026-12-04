@@ -6,21 +6,25 @@ enum Stage { REPORTED, INVESTIGATING, FINDINGS_READY, RESOLVED }
 const DELEGATES: Dictionary = {
 	"steward": {
 		"name": "Управляющий землями",
+		"assignment": "Сверит, сколько зерна приняли и сколько выдали",
 		"duration": 2,
 		"finding": "В книгах амбара расходятся приход и выдача. Часть зерна исчезла ещё до неурожая."
 	},
 	"sister": {
-		"name": "Младшая сестра князя",
+		"name": "Лада, ваша сестра",
+		"assignment": "Расспросит старост и жителей о запасах в деревнях",
 		"duration": 2,
 		"finding": "Несколько семей покинули деревни. Староста скрывает, насколько тяжело положение бедняков."
 	},
 	"captain": {
 		"name": "Капитан гарнизона",
+		"assignment": "Осмотрит мост, дороги и охрану склада",
 		"duration": 1,
 		"finding": "Плотники временно вернули настил, но разбитая дорога к мосту задержит обоз. Подъезд через мельницу суше. Охрана склада недостаточна."
 	},
 	"agent": {
 		"name": "Агент тайной службы",
+		"assignment": "Проследит, кто скупает зерно и куда его везут",
 		"duration": 3,
 		"finding": "Купцы скупали зерно через подставных людей и вывозили его ночью в соседнюю область."
 	}
@@ -48,12 +52,20 @@ func update(current_cycle: int) -> bool:
 	stage = Stage.FINDINGS_READY
 	return true
 
-func status_text() -> String:
+func status_text(current_cycle: int) -> String:
 	match stage:
 		Stage.REPORTED:
-			return "Область просит открыть княжеские амбары. Причины нехватки противоречивы."
+			return "Старосты говорят, что в деревнях кончается зерно. Выберите, кому поручить проверку. Каждый начнёт со своей версии."
 		Stage.INVESTIGATING:
-			return "%s ведёт расследование. Донесение ожидается к циклу %d." % [DELEGATES[delegate_id]["name"], due_cycle]
+			var delegate: Dictionary = DELEGATES.get(delegate_id, {})
+			var name := str(delegate.get("name", "Назначенный помощник"))
+			var remaining := due_cycle - current_cycle
+			var wait := "Отчёт ещё не получен."
+			if remaining == 1:
+				wait = "Отчёт ожидается в следующем периоде."
+			elif remaining > 1:
+				wait = "Отчёт через %d периода." % remaining if remaining <= 4 else "Периодов до отчёта: %d." % remaining
+			return "%s ведёт проверку. %s" % [name, wait]
 		Stage.FINDINGS_READY:
 			return findings.back()
 		Stage.RESOLVED:
