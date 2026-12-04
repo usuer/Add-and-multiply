@@ -76,6 +76,8 @@ static func _evidence(state: WorldState) -> Dictionary:
 		"year": state.calendar.year,
 		"saved_copy": bool(state.facts.get("marek_copy_saved", false)),
 		"stance": str(state.facts.get("vardan_stance", "")),
+		"compensation": str(state.facts.get("vardan_compensation", "")),
+		"compensation_result": str(state.facts.get("vardan_compensation_result", "")),
 		"seal": str(state.facts.get("second_seal_custody", ""))
 	}
 
@@ -115,7 +117,8 @@ static func _brief(evidence: Dictionary, rule: String) -> String:
 			if evidence["seal"] == "judges":
 				result += " Изъятая печать уже в описи судей."
 		"inside_council":
-			result += "\n\nВардан занял место в совете. «На вопросы отвечу. Сперва прочтите, что вы обещали моим людям за печать»."
+			result += "\n\nМарек зачитывает сделку с Варданом. Лодочников не станут преследовать за саму перевозку прежних грузов. Убытки разбирают отдельно. На ночные приказы гарантия не распространяется. Судьи хотят спросить Вардана, могла ли грамота появиться ещё до того, как он вернул печать."
+			result += "\n\n" + _vardan_claims_brief(evidence)
 		"escaped_exchange":
 			result += "\n\nПосле сорванного обмена у Дарена нет вестей о Вардане."
 		_:
@@ -123,6 +126,15 @@ static func _brief(evidence: Dictionary, rule: String) -> String:
 	if evidence["petition"]:
 		result += "\n\nЗа дверью родные погибшего чиновника. Они просят суд выяснить, кто из замка приказал его увести."
 	return result
+
+static func _vardan_claims_brief(evidence: Dictionary) -> String:
+	match str(evidence["compensation_result"]):
+		"two_paid": return "Двое купцов получили в общей сложности шесть мер зерна Вардана. Третий отказался от выплаты и оставил своё требование судьям."
+		"claims_registered": return "Судьи приняли каждое требование отдельно и выдали расписки. Размер убытков ещё проверяют, зерно пока не выдавали."
+	match str(evidence["compensation"]):
+		"settlement": return "Для купцов, которые подтвердят потери и согласятся уладить спор напрямую, Вардан обещал шесть мер своего зерна. Выдачу ещё предстоит подтвердить."
+		"individual_claims": return "По вашему распоряжению судьи примут требования о потерях по одному. Зерно заранее выдавать не будут."
+	return "По требованиям о старых грузах распоряжения ещё нет."
 
 static func _household_brief(evidence: Dictionary) -> String:
 	if not evidence["repaid_witness_debt"]:
@@ -154,7 +166,7 @@ static func _vardan_action(evidence: Dictionary) -> String:
 		"in_custody":
 			return "Оставить Вардана под стражей до проверки передачи печати" if evidence["proof"] else "Освободить Вардана под обязательство явиться к судьям"
 		"inside_council":
-			return "Соблюсти сделку и попросить Вардана дать показания добровольно"
+			return "Сохранить сделку и попросить Вардана объяснить оттиск на ночной грамоте"
 	return "Вызвать Вардана на слушание по ночным грамотам" if evidence["proof"] else "Сначала вызвать свидетелей по ночным грамотам"
 
 static func _publish(state: WorldState, evidence: Dictionary) -> String:
@@ -190,7 +202,7 @@ static func _hear_vardan(state: WorldState, evidence: Dictionary) -> String:
 			var vardan := state.characters["vardan"] as CharacterState
 			vardan.remember(state.calendar.cycle, "council_hearing", "Вы сохранили условия сделки и предложили ему ответить на вопросы о печати.", {"trust": 2})
 			_react(state, "guilds", -1, "Вардан сохранит место в совете, пока судьи спрашивают его об условиях передачи печати.")
-			return "Марек огласил условия сделки. Вардан сохранил место в совете и согласился рассказать, кому передал печать. «А кто ответит за мой склад?» — спросил старшина. Судья записал его вопрос."
+			return "Марек огласил условия сделки. Вардан сохранил место в совете и согласился ответить, у кого была печать до передачи и видел ли он тогда ночную грамоту. Судья записал, о чём его спросят. Пока заказчика ночных приказов не назвали."
 	if evidence["proof"]:
 		state.facts["vardan_hearing"] = "summons_issued"
 		return "Судья назначил дату и отправил гонца с вызовом для Вардана. «Дату вывесим сегодня. Явку обещать пока не могу»."

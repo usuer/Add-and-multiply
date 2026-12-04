@@ -103,6 +103,7 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
 	var miron_pledge := false
+	var vardan_compensation := false
 	for topic: Dictionary in topics:
 		if topic not in before["topics"]:
 			var new_topic := "Новый разговор. %s." % topic["label"]
@@ -110,6 +111,9 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			if topic.get("case_id") == POLITICAL_BRIEF.MIRON_PLEDGE_CASE:
 				miron_pledge = true
 				priorities.append("Мирон ждёт на рынке. Он хочет договориться, когда и как примут жалобы трёх дворов.")
+			elif topic.get("case_id") == CharacterConversations.VARDAN_COMPENSATION_CASE:
+				vardan_compensation = true
+				priorities.append("Трое хозяев требуют возместить пропавший груз. Вардан ждёт во дворе послов.")
 			else:
 				new_topics.append(new_topic)
 	if state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY and int(before["grain_stage"]) != GrainCrisis.Stage.FINDINGS_READY:
@@ -141,6 +145,7 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"highlights": highlights,
 		"ruta_reply": household_changed and household.get("stage") == "reply",
 		"miron_pledge": miron_pledge,
+		"vardan_compensation": vardan_compensation,
 		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}

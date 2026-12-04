@@ -21,7 +21,10 @@ const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 const PERIOD_CASE_CAPTIONS := {"granary_roof": "К делу о протечке", "grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
-const PERIOD_MAP_CAPTIONS := {"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок"}
+const PERIOD_MAP_CAPTIONS := {
+	"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
+	"vardan": "К Вардану в посольский двор"
+}
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
 var state: WorldState = WorldState.new()
@@ -2750,6 +2753,10 @@ func _period_report_map_case() -> String:
 		return "witness"
 	if state.period_report.get("miron_pledge", false) and POLITICAL_BRIEF.miron_pledge_open(state):
 		return "miron"
+	if state.period_report.get("vardan_compensation", false):
+		for topic: Dictionary in state.conversations.pending_story_topics(state):
+			if topic.get("case_id") == CharacterConversations.VARDAN_COMPENSATION_CASE:
+				return "vardan"
 	return ""
 
 func _open_report_map_followup() -> void:
@@ -2763,6 +2770,9 @@ func _open_report_map_followup() -> void:
 		"miron":
 			_close_period_report()
 			_visit_story_contact("market", "miron", POLITICAL_BRIEF.MIRON_PLEDGE_CASE)
+		"vardan":
+			_close_period_report()
+			_visit_story_contact("embassy", "vardan", CharacterConversations.VARDAN_COMPENSATION_CASE)
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():

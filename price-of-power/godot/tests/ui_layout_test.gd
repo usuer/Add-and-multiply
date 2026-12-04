@@ -156,6 +156,7 @@ func _run() -> void:
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
 	await _check_miron_pledge_followup(app, state)
+	await _check_vardan_compensation_followup(app, state)
 	await _check_hearing_and_epilogue(app, state)
 	app.call("_open_secretary")
 	await _check_common_desktop_sizes(app)
@@ -1634,19 +1635,9 @@ func _check_miron_pledge_followup(app: Node, original: WorldState) -> void:
 	await process_frame
 	var report := app.get("period_report_panel") as Control
 	var followup := report.get("map_followup_button") as Button
-	if chapter.calendar.cycle != 9 or not followup.is_visible_in_tree() or followup.text != "К Мирону на рынок":
-		failures.append("В сводке после разгона площади должен появляться переход к Мирону на рынок")
-	else:
-		var previous := report.get("previous_button") as Button
-		var next := report.get("next_button") as Button
-		_click(previous.get_global_rect().get_center())
-		await process_frame
-		if followup.is_visible_in_tree():
-			failures.append("Старая сводка не должна вести к разговору, открывшемуся только сейчас")
-		_click(next.get_global_rect().get_center())
-		await process_frame
-		_click(followup.get_global_rect().get_center())
-		await process_frame
+	if chapter.calendar.cycle != 9:
+		failures.append("Особый разговор о разгоне ожидается в девятом периоде")
+	elif await _open_latest_report_contact(report, "К Мирону на рынок"):
 		var location := app.get("location_scene") as Control
 		if report.visible or not location.visible or not location.get("dialogue_layer").visible \
 			or location.get("location_id") != "market" or location.get("active_person") != "miron" \
@@ -1679,6 +1670,91 @@ func _check_miron_pledge_followup(app: Node, original: WorldState) -> void:
 	app.call("_close_period_report")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_vardan_compensation_followup(app: Node, original: WorldState) -> void:
+	const CASE_ID := "vardan_compensation"
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	while chapter.calendar.cycle < 15:
+		chapter.advance_period()
+	if not chapter.story_timeline.choose(chapter, "vardan_offer", "accept"):
+		failures.append("Принятая сделка с Варданом нужна для разговора о возмещении")
+		return
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка сделки с Варданом")
+	await process_frame
+	var advance := app.get("advance_button") as Button
+	_click(advance.get_global_rect().get_center())
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	if chapter.calendar.cycle != 16:
+		failures.append("Разговор о возмещении Вардана должен появляться в шестнадцатом периоде")
+	elif await _open_latest_report_contact(report, "К Вардану в посольский двор"):
+		var location := app.get("location_scene") as Control
+		if report.visible or not location.visible or not location.get("dialogue_layer").visible \
+			or location.get("location_id") != "embassy" or location.get("active_person") != "vardan" \
+			or location.get("active_case_id") != CASE_ID or chapter.facts.has(CASE_ID):
+			failures.append("Сводка должна вести прямо к разговору о возмещении, оставляя выбор за игроком")
+		else:
+			var case_options: Dictionary = {}
+			for case_data: Dictionary in chapter.conversations.decision_cases("vardan", chapter):
+				if case_data["id"] == CASE_ID:
+					case_options = case_data["options"]
+					break
+			if not case_options.has_all(["hear_quay_claims", "fund_quay_compensation"]):
+				failures.append("В деле Вардана должны быть оба решения о возмещении")
+			else:
+				var choices := location.get("dialogue_options") as Control
+				var scroll := location.get("dialogue_scroll") as ScrollContainer
+				await _click_secretary_choice(choices, scroll, str(case_options["hear_quay_claims"]["title"]))
+				if chapter.facts.get(CASE_ID) != "individual_claims" or chapter.facts.has("vardan_compensation_result"):
+					failures.append("Судьи должны получить поручение, а принятие требований произойдёт в следующем периоде")
+				for option: Dictionary in case_options.values():
+					if _find_button(choices, str(option["title"])) != null:
+						failures.append("Принятое распоряжение должно закрыть все варианты возмещения")
+			await _close_lowland_contact(location)
+			var reopen := app.get("period_report_button") as Button
+			_click(reopen.get_global_rect().get_center())
+			await process_frame
+			if not report.visible or report.get("map_followup_button").is_visible_in_tree():
+				failures.append("После решения по возмещению переход к Вардану должен исчезнуть из сводки")
+			_press_key(KEY_ESCAPE)
+			await process_frame
+			_click(advance.get_global_rect().get_center())
+			await process_frame
+			if chapter.facts.get("vardan_compensation_result") != "claims_registered" or not await _expand_period_details(report):
+				failures.append("Следующий ход должен показать последствия передачи жалоб судьям")
+			else:
+				var notes: Array[String] = []
+				_collect_visible_label_text(report, notes)
+				if not "\n".join(notes).contains("Судьи приняли три заявления о старых грузах"):
+					failures.append("В сводке должно быть понятно, что заявления приняли, а выплаты пока не назначили")
+	app.call("_close_location_scene")
+	app.call("_close_period_report")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _open_latest_report_contact(report: Control, caption: String) -> bool:
+	var followup := report.get("map_followup_button") as Button
+	if not followup.is_visible_in_tree() or followup.text != caption:
+		failures.append("В текущей сводке нужна кнопка «%s»" % caption)
+		return false
+	var previous := report.get("previous_button") as Button
+	var next := report.get("next_button") as Button
+	_click(previous.get_global_rect().get_center())
+	await process_frame
+	if followup.is_visible_in_tree():
+		failures.append("В архивной сводке не должно быть действия «%s»" % caption)
+	_click(next.get_global_rect().get_center())
+	await process_frame
+	if not followup.is_visible_in_tree() or followup.text != caption:
+		failures.append("Возврат к текущей сводке должен восстановить кнопку «%s»" % caption)
+		return false
+	_click(followup.get_global_rect().get_center())
+	await process_frame
+	return true
 
 func _check_hearing_and_epilogue(app: Node, original: WorldState) -> void:
 	var chapter := WorldState.new()

@@ -42,6 +42,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var hearing_text := _vardan_hearing_text(facts)
 	if not hearing_text.is_empty():
 		result.append({"title": "Слушание о Вардане", "text": hearing_text})
+	if facts.get("vardan_stance") == "inside_council":
+		result.append({"title": "Убытки от прежних рейсов", "text": _vardan_compensation_text(facts)})
 	if bool(facts.get("court_order_exposed", false)):
 		var petition := "За дверью ждут родные погибшего. Их бумагу приняли в замке. Судьям она пока не передана."
 		if bool(facts.get("court_petition_referred", false)):
@@ -92,3 +94,12 @@ static func _vardan_hearing_text(facts: Dictionary) -> String:
 		"witnesses_first":
 			return "Марек ждёт от горожан копии ночных распоряжений. Судьи сверят их с показаниями до вызова Вардана."
 	return ""
+
+static func _vardan_compensation_text(facts: Dictionary) -> String:
+	match str(facts.get("vardan_compensation_result", "")):
+		"two_paid": return "Двое хозяев складов получили зерно и сняли свои требования. Третий получил расписку о приёме заявления и ждёт отдельного решения по своей пропавшей бочке масла."
+		"claims_registered": return "Судьи выдали расписки о приёме требований. По каждому ещё предстоит сверить бумаги об убытках и решить, сколько вернуть."
+	match str(facts.get("vardan_compensation", "")):
+		"settlement": return "Писарю предстоит сверить убытки и принять согласие тех, кто захочет рассчитаться с Варданом без суда. Для этих выплат он обещал шесть мер своего зерна."
+		"individual_claims": return "Судьи ждут расписки о потерях и разбирают требования отдельно. Порядок приёма жалоб утверждён, сумма возмещения по каждому делу ещё не решена."
+	return "Пострадавшие ещё не знают, к кому идти за возмещением убытков. Условия сделки с Варданом защищают лодочников от преследования за рейсы до сделки."

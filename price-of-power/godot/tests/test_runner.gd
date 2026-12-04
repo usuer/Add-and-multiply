@@ -79,6 +79,7 @@ func _initialize() -> void:
 	_test_authority_changes_cast_and_records_fallout()
 	_test_opening_promises_have_followthrough()
 	_test_exchange_resolves_before_the_crisis()
+	_test_vardan_compensation_reaches_hearing_and_epilogue()
 	_test_fighting_and_recall_have_distinct_endings()
 	_test_diplomacy_and_workshop_issue_actual_reports()
 	_test_case_file_only_contains_discovered_evidence()
@@ -93,7 +94,7 @@ func _initialize() -> void:
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 77 checks")
+		print("PASS Godot foundation: 78 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -1516,6 +1517,62 @@ func _test_council_hearing_separates_charges_and_records_inaction() -> void:
 	state.advance_period()
 	var verdict: Dictionary = state.facts.get("council_verdict", {})
 	_expect(verdict.get("choice") == "passed_over" and COUNCIL_VERDICT.terms(state).is_empty(), "Глава должна записать, если совет разошёлся без распоряжения")
+
+func _test_vardan_compensation_reaches_hearing_and_epilogue() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 15:
+		state.advance_period()
+	var refused := WorldState.from_data(state.to_data())
+	refused.story_timeline.choose(refused, "vardan_offer", "refuse")
+	refused.advance_period()
+	_expect(not refused.period_report.get("vardan_compensation", false), "Встреча по условиям сделки не открывается после отказа")
+	_expect(state.story_timeline.choose(state, "vardan_offer", "accept"), "Вардан должен передать печать по принятой сделке")
+	_expect(not _has_vardan_compensation(state), "Заявления о старом грузе не должны появляться в ту же минуту, что сделка")
+	state = WorldState.from_data(state.to_data())
+	state.advance_period()
+	_expect(_has_vardan_compensation(state) and state.period_report.get("vardan_compensation", false),
+		"На следующем ходу после сделки разговор и переход из сводки должны открыться даже после загрузки")
+	_expect(str(state.period_report.get("notes", [])).contains("Первый досмотр после сделки"), "Дарен должен доложить, что проверил новые рейсы")
+	var branches := [
+		["fund_quay_compensation", "two_paid", "Два хозяина приняли возмещение", "Двое купцов получили", "Двое хозяев складов получили"],
+		["hear_quay_claims", "claims_registered", "Судьи приняли три заявления", "Судьи приняли каждое требование отдельно", "Судьи записали отдельные требования"],
+		["", "", "", "распоряжения ещё нет", "Пострадавшие ещё ждут решения"]
+	]
+	for branch: Array in branches:
+		var played := WorldState.from_data(state.to_data())
+		if not str(branch[0]).is_empty():
+			var gold := played.state_treasury
+			var grain := int(played.resources["grain"])
+			_expect(not played.conversations.choose(played, "vardan", branch[0]).is_empty() and not _has_vardan_compensation(played),
+				"Принятое распоряжение должно закрыть все варианты данного разговора")
+			_expect(gold == played.state_treasury and grain == int(played.resources["grain"]), "Частное возмещение не расходует казну и княжеское зерно")
+			_expect(not played.facts.has("vardan_compensation_result"), "Распоряжение и выдача возмещения должны быть разными событиями")
+		played = WorldState.from_data(played.to_data())
+		played.advance_period()
+		_expect(played.facts.get("vardan_compensation_result", "") == branch[1], "Результат распоряжения должен исполниться на следующем ходу после загрузки")
+		if not str(branch[2]).is_empty():
+			_expect(str(played.period_report.get("notes", [])).contains(branch[2]), "Сводка должна назвать точный исход по пропавшим грузам")
+		played.story_timeline.choose(played, "night_of_second_seal", "capital")
+		_expect(not _has_vardan_compensation(played), "Ночная тревога закрывает частный разговор по прежним рейсам")
+		played.advance_period()
+		_expect(not str(played.period_report.get("notes", [])).contains("Первый досмотр после сделки"), "Досмотр должен подтверждаться одним отчётом")
+		if not str(branch[2]).is_empty():
+			_expect(not str(played.period_report.get("notes", [])).contains(branch[2]), "Отчёт по потерям не должен появляться повторно")
+		played.story_timeline.choose(played, "new_rule", "law")
+		var hearing := COUNCIL_VERDICT.terms(played)
+		var context := str(hearing.get("context", ""))
+		_expect(context.contains(branch[3]) and context.contains("На ночные приказы гарантия не распространяется"),
+			"Судьи должны отличать выплаты за прежние рейсы от расследования ночных приказов")
+		_expect(not COUNCIL_VERDICT.choose(played, "handle_vardan").is_empty(), "После сделки Вардан должен согласиться объяснить судьям происхождение оттиска")
+		played.advance_period()
+		_expect(str(played.campaign_outcome.summary_lines).contains(branch[4]) and played.facts.get("second_seal_custody") == "crown",
+			"Итог должен сохранить решение по убыткам и то, у кого осталась печать")
+
+func _has_vardan_compensation(state: WorldState) -> bool:
+	for entry: Dictionary in state.conversations.decision_cases("vardan", state):
+		if entry["id"] == CharacterConversations.VARDAN_COMPENSATION_CASE:
+			return true
+	return false
 
 func _test_late_audiences_reach_the_epilogue() -> void:
 	var state := WorldState.new()

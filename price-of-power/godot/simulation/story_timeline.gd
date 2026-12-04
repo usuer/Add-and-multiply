@@ -148,7 +148,7 @@ const DEFINITIONS: Dictionary = {
 	},
 	"vardan_offer": {
 		"cycle": 15, "title": "Предложение Вардана", "location": "Старый речной причал",
-		"summary": "Вардан, торговец с пристани, распоряжается своими лодками и грузчиками. Он предлагает вернуть дорожную печать вашего отца и прекратить тайный вывоз зерна и оружия. Взамен хочет место в совете и обещание, что за прежние рейсы его людей не будут преследовать. «Думаете, зачем ваш отец посылал ко мне за мукой? Когда мост разобрали, мои лодки ещё ходили».\n\nДарен готов подготовить задержание. Он просит, чтобы к встрече у судей были показания или бумаги: без них Вардана будет сложно удержать.",
+		"summary": "Вардан торгует на пристани и нанимает лодочников. У него печать вашего отца, которой заверяли накладные на княжеские грузы. «Верну печать Мареку. Зерно и оружие мои лодки отныне повезут только с ведома вашей стражи. А мне нужно место в совете. И слово, что моих людей не посадят за те рейсы, что уже были».\n\nЕсли вы согласитесь, Дарен сможет досматривать новые рейсы. Обещание касается лодочников и прежних перевозок. Владельцам пропавшего товара ещё предстоит решить, требовать ли возмещения. Если хотите задержать Вардана при передаче печати, Дарен просит сперва дать судьям бумаги или привести свидетеля.",
 		"choices": {"accept": "Принять условия Вардана и дать ему место в совете", "counterfeit": "Согласиться для вида и поручить Дарену подготовить задержание", "refuse": "Отказаться от сделки и объявить Вардана врагом княжества"}
 	},
 	"divided_command": {
@@ -277,6 +277,7 @@ func update(state: WorldState) -> void:
 func _apply_delayed_results(state: WorldState) -> void:
 	_update_opening_dispatch(state)
 	_resolve_vardan_exchange(state)
+	_resolve_vardan_compensation(state)
 	_resolve_northern_reply(state)
 	_resolve_pump_workshop(state)
 	_resolve_grain_restitution(state)
@@ -344,14 +345,18 @@ func _update_opening_dispatch(state: WorldState) -> void:
 
 func _resolve_vardan_exchange(state: WorldState) -> void:
 	var offer: Dictionary = resolved.get("vardan_offer", {})
-	if offer.get("choice") == "accept" and _savva_can_testify(state) and not state.facts.has("ilya_reply"):
-		if state.calendar.cycle > int(offer["cycle"]):
+	if offer.is_empty() or state.calendar.cycle <= int(offer.get("cycle", 0)):
+		return
+	if offer.get("choice") == "accept":
+		if not offer.get("followup_applied", false):
+			offer["followup_applied"] = true
+			if not resolved.has("night_of_second_seal"):
+				_add_report(state.calendar.cycle, "Первый досмотр после сделки", "Дарен сверил груз двух лодок Вардана с накладными. Груз сошёлся, обе лодки отпустили. У судей тем временем ждут трое хозяев, потерявших товар на прежних рейсах. Вардан готов поговорить с вами о возмещении во дворе послов.")
+		if _savva_can_testify(state) and not state.facts.has("ilya_reply"):
 			state.facts["ilya_reply"] = "letter"
 			_add_report(state.calendar.cycle, "Письмо для Саввы", "Лада передала Савве письмо, которое прислал Вардан. Савва провёл пальцем по первой букве. «Илья так её пишет с детства». В письме две строки: «Я за рекой. Не посылай за мной. Узнаю, что могу вернуться, приду сам». Адреса нет. Савва сложил лист, потом развернул и прочёл ещё раз.")
 		return
 	if offer.get("choice") != "counterfeit" or offer.get("followup_applied", false):
-		return
-	if state.calendar.cycle <= int(offer["cycle"]):
 		return
 	offer["followup_applied"] = true
 	var warned: bool = state.facts.get("aglaia_evening") == "attended" or bool(state.facts.get("second_seal_order_proof", false))
@@ -374,6 +379,17 @@ func _resolve_vardan_exchange(state: WorldState) -> void:
 		if warned and not has_space:
 			result = "Дарен ждал у суда: в тюрьме не нашлось места, куда можно было бы отвести Вардана после задержания. Пока искали другое помещение, от Вардана пришёл возчик. «Хозяин больше не ждёт». Печать он не принёс."
 		_add_report(state.calendar.cycle, "Обмен сорвался", result)
+
+func _resolve_vardan_compensation(state: WorldState) -> void:
+	if state.facts.has("vardan_compensation_result"):
+		return
+	match state.facts.get("vardan_compensation", ""):
+		"settlement":
+			state.facts["vardan_compensation_result"] = "two_paid"
+			_add_report(state.calendar.cycle, "Два хозяина приняли возмещение", "Двое хозяев получили по три меры зерна из амбара Вардана и закрыли свои требования за старый груз. Третий отказался. «У меня пропала бочка масла. Пусть судья посчитает, сколько она стоила». Судебный писец принял его заявление и выдал расписку.")
+		"individual_claims":
+			state.facts["vardan_compensation_result"] = "claims_registered"
+			_add_report(state.calendar.cycle, "Судьи приняли три заявления о старых грузах", "Хозяевам выдали расписки и попросили привести тех, кто видел погрузку. Пока никому не назначили выплаты. Вардан прислал мальчишку узнать, сможет ли его писец посмотреть заявления перед слушанием.")
 
 func _resolve_northern_reply(state: WorldState) -> void:
 	for event_id: String in NORTHERN_NEGOTIATION_ROUTES:
@@ -892,7 +908,6 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 				event["summary"] += "\n\nВардан держит при себе грамоту на разгрузку зерна. «Весной вы дали моим лодкам место у причала. Гаврила теперь сам шлёт за ними. Мне нужно своё место и в совете, чтобы о каждом рейсе не просить у дверей»."
 		if _savva_can_testify(state):
 			event["summary"] += "\n\nСавва передал через Марека: «Я могу рассказать, когда и у кого была печать. Сначала скажите, что будет с Ильёй, если он ещё жив». Вардан говорит, что может доставить ответ от Ильи."
-			event["choices"]["accept"] = "Дать Вардану место в совете за печать и обещание передать весть об Илье"
 		if str(state.facts.get("fathers_ledger", "")) == "published":
 			event["summary"] += " После публикации книги двое его поручителей перестали отвечать на письма."
 		if bool(state.facts.get("second_seal_order_proof", false)):
@@ -1473,9 +1488,9 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 			state.facts["vardan_stance"] = "inside_council"
 			state.facts["second_seal_custody"] = "crown"
 			state.facts.erase("second_seal_holder")
-			(state.characters["vardan"] as CharacterState).remember(state.calendar.cycle, "council_bargain", "Вы признали его силу и дали место у власти вместо суда.", {"respect": 8, "trust": 3})
+			(state.characters["vardan"] as CharacterState).remember(state.calendar.cycle, "council_bargain", "Вы дали ему место в совете и обещали не преследовать лодочников за прежние перевозки.", {"respect": 8, "trust": 3})
 			(state.characters["spouse"] as CharacterState).remember(state.calendar.cycle, "vardan_accepted", "Вы дали Вардану место в совете. Я всё ещё хочу знать, как к нему попала печать.", {"trust": -7, "resentment": 5})
-			var handover := "Вардан передал печать Мареку при свидетелях и получил место в совете. Марек записал ваше обещание не преследовать лодочников за прежние рейсы. "
+			var handover := "Вардан передал печать Мареку при свидетелях и получил место в совете. Марек записал ваше обещание не преследовать лодочников за прежние рейсы. Дарен отправил на причал смену проверять новые накладные. "
 			if state.facts.has("vardan_relief_leverage"):
 				return handover + "Гаврила принёс новому советнику просьбу о следующем грузе. «Я с ним уже возил, — объяснил он вашему писцу. — Мне к нему проще»."
 			return handover + "У пристани лодочники оставили телеги пустыми. К вечеру у нового советника уже ждали трое просителей. Один весь день стоял у вашей двери и теперь говорит, что здесь ему ответят быстрее."
