@@ -265,8 +265,29 @@ func _power_summary(state: WorldState) -> String:
 	match str(state.facts.get("daren_watch_repair", "")):
 		"paired_posts": result += " Ключи у ворот теперь передают при свидетелях обеих служб."
 		"retained_shifts": result += " Прежние смены остались на постах до сверки книг."
+		_:
+			match str(state.facts.get("command_structure", "")):
+				"military": result += " Перед тревогой вы подчинили дружину и стражу Радомиру."
+				"split": result += " Перед тревогой Дарену оставили городскую стражу, а Радомиру — войско на границе."
+				"joint": result += " Перед тревогой вы требовали две подписи под общими приказами, Дарена и Радомира."
+	if state.facts.get("second_seal_crisis") == "false_orders_rejected" and state.facts.get("miron_public_witnesses", false):
+		result += " Двое цеховых старшин, которых привёл Мирон, могут объяснить судьям, почему караул остался у складов."
+	result += _market_pledge_coda(state)
 	result += _witness_household_coda(state)
 	return result
+
+func _market_pledge_coda(state: WorldState) -> String:
+	if not state.facts.get("miron_hearing_promised", false):
+		return ""
+	match str(state.facts.get("miron_pledge_repair", "")):
+		"heard_at_court": return "\nСудья выслушал троих просителей о зерне. У дворца вывесили суть жалоб и дату проверки."
+		"filed_separately": return "\nПисец принял жалобы по отдельности. Всем троим выдали расписки о приёме."
+	var market: Dictionary = state.story_timeline.resolved.get("market_speech", {})
+	match str(market.get("choice", "")):
+		"answer": return "\nВы ответили на площади, когда Мирон привёл людей с жалобами на выдачу зерна."
+		"listen": return "\nНа площади вы выслушали Мирона из толпы. Люди ждут обещанного разговора с князем."
+		"disperse": return "\nКараул разогнал собрание. Люди так и не смогли передать князю жалобы о выдаче зерна."
+	return "\nМирон не дождался обещанного разговора о выдаче зерна."
 
 func _witness_household_coda(state: WorldState) -> String:
 	var household: Dictionary = state.facts.get("witness_household", {})

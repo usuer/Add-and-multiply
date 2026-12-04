@@ -10,6 +10,7 @@ const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
+const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 
 var failures: Array[String] = []
 
@@ -87,11 +88,12 @@ func _initialize() -> void:
 	_test_council_hearing_requires_evidence_to_keep_vardan_in_custody()
 	_test_council_hearing_separates_charges_and_records_inaction()
 	_test_political_directions_record_actual_reactions()
+	_test_miron_hearing_promise_can_be_kept_or_repaired()
 	_test_late_audiences_reach_the_epilogue()
 	_test_epilogue_preserves_pending_obligations()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 76 checks")
+		print("PASS Godot foundation: 77 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -101,6 +103,79 @@ func _initialize() -> void:
 func _expect(condition: bool, message: String) -> void:
 	if not condition:
 		failures.append(message)
+
+func _test_miron_hearing_promise_can_be_kept_or_repaired() -> void:
+	var state := WorldState.new()
+	while state.calendar.cycle < 7:
+		state.advance_period()
+	var unpromised := WorldState.from_data(state.to_data())
+	_expect(not state.conversations.choose(state, "miron", "hear_in_public").is_empty(),
+		"Игрок может пообещать Мирону лично выслушать тех, кто пожаловался")
+	var rural := state.factions["rural"] as FactionState
+	var before := rural.disposition
+	var fulfilled := WorldState.from_data(state.to_data())
+	fulfilled.story_timeline.choose(fulfilled, "market_speech", "answer")
+	_expect((fulfilled.factions["rural"] as FactionState).disposition == before + 2,
+		"Когда просители выступили при князе, старосты должны запомнить, что обещание исполнено")
+	var repairs := {"miron_hear_at_court": "heard_at_court", "miron_file_separately": "filed_separately"}
+	for market_choice: String in ["listen", "disperse", "neglected"]:
+		var branch := WorldState.from_data(state.to_data())
+		if market_choice != "neglected":
+			branch.story_timeline.choose(branch, "market_speech", market_choice)
+		if market_choice == "listen":
+			_expect((branch.factions["rural"] as FactionState).disposition == before - 1,
+				"После тайного визита старосты всё ещё ждут обещанного открытого ответа")
+		_expect(not POLITICAL_BRIEF.miron_pledge_open(branch), "Мирон даст сторонам время после площади")
+		while branch.calendar.cycle < 9:
+			branch.advance_period()
+		_expect(POLITICAL_BRIEF.miron_pledge_open(branch) and branch.period_report.get("miron_pledge", false),
+			"Если обещанный разговор не состоялся, Мирон должен вернуться к нему в девятом периоде")
+		for option_id: String in repairs:
+			var played := WorldState.from_data(branch.to_data())
+			var reply: String = played.conversations.choose(played, "miron", option_id)
+			_expect(not reply.is_empty() and played.facts.get("miron_pledge_repair") == repairs[option_id] and not POLITICAL_BRIEF.miron_pledge_open(played),
+				"Выбранный способ принять жалобы должен дать реплику и закрыть повторный выбор")
+			played = WorldState.from_data(played.to_data())
+			_expect(not POLITICAL_BRIEF.miron_pledge_open(played) and not played.facts.get("miron_public_witnesses", false),
+				"Загрузка сохраняет решение, приглашать старшин нужно отдельно")
+			if market_choice != "listen":
+				_expect(("public_witnesses" in played.conversations.available_options("miron", played)) == (option_id == "miron_hear_at_court"),
+					"После разгона или пропуска новая встреча со старшинами возможна, если просителей выслушали вместе")
+			if market_choice == "disperse":
+				_test_miron_hearing_payoff(played, option_id == "miron_hear_at_court")
+		while branch.advance_period():
+			pass
+		_expect(str(branch.campaign_outcome.obligations).contains("Жалобы, которые Мирон обещал передать"),
+			"Просьба должна остаться открытой в эпилоге, когда её так и не приняли")
+	unpromised.story_timeline.choose(unpromised, "market_speech", "disperse")
+	while unpromised.calendar.cycle < 9:
+		unpromised.advance_period()
+	while fulfilled.calendar.cycle < 9:
+		fulfilled.advance_period()
+	_expect(not POLITICAL_BRIEF.miron_pledge_open(unpromised) and not POLITICAL_BRIEF.miron_pledge_open(fulfilled),
+		"Мирон не должен заново предъявлять обещание, которого не было или которое уже сдержали")
+
+func _test_miron_hearing_payoff(state: WorldState, heard_together: bool) -> void:
+	if heard_together:
+		_expect(not state.conversations.choose(state, "miron", "public_witnesses").is_empty(),
+			"После разговора можно отдельно договориться о сверке ночных приказов при свидетелях")
+	while state.calendar.cycle < 16:
+		state.advance_period()
+	state.story_timeline.choose(state, "divided_command", "joint")
+	state.advance_period()
+	state.story_timeline.choose(state, "night_of_second_seal", "expose")
+	var night := state.story_timeline.outcome("night_of_second_seal")
+	_expect(night.contains("Мирон привёл на площадь двух цеховых старшин") == heard_together,
+		"Подготовленные старшины должны появляться при оглашении ночных приказов")
+	while state.advance_period():
+		pass
+	var ending := str(state.campaign_outcome.summary_lines)
+	var cue := "Судья выслушал троих просителей" if heard_together else "Писец принял жалобы по отдельности"
+	_expect(ending.contains(cue) and ending.contains("требовали две подписи")
+		and ending.contains("Двое цеховых старшин") == heard_together,
+		"Эпилог должен показывать, как приняли жалобы, кто проверял приказы и как действовал штаб")
+	_expect(not str(state.campaign_outcome.obligations).contains("Жалобы, которые Мирон обещал передать"),
+		"Принятые жалобы уже не должны числиться среди невыполненных обещаний")
 
 func _test_political_directions_record_actual_reactions() -> void:
 	var state := WorldState.new()

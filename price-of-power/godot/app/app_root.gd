@@ -21,6 +21,7 @@ const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 const PERIOD_CASE_CAPTIONS := {"granary_roof": "К делу о протечке", "grain_debt_hearing": "К суду о зерне", "rural_repair": "К просьбе Гаврилы"}
+const PERIOD_MAP_CAPTIONS := {"relief": "К Марте в амбары", "witness": "К Руте на карте", "miron": "К Мирону на рынок"}
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
 var state: WorldState = WorldState.new()
@@ -2736,7 +2737,7 @@ func _step_period_report(step: int) -> void:
 	var latest_index := state.period_archive.size()
 	period_report_index = clampi(period_report_index + step, 0, latest_index)
 	var report: Dictionary = state.period_report if period_report_index == latest_index else state.period_archive[period_report_index]
-	var map_caption := str({"relief": "К Марте в амбары", "witness": "К Руте на карте"}.get(_period_report_map_case(), ""))
+	var map_caption := str(PERIOD_MAP_CAPTIONS.get(_period_report_map_case(), ""))
 	var case_caption := str(PERIOD_CASE_CAPTIONS.get(_period_report_case(), ""))
 	period_report_panel.show_report(report, period_report_index + 1, latest_index + 1, state.campaign_outcome.generated, map_caption, case_caption)
 
@@ -2747,6 +2748,8 @@ func _period_report_map_case() -> String:
 		return "relief"
 	if state.period_report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		return "witness"
+	if state.period_report.get("miron_pledge", false) and POLITICAL_BRIEF.miron_pledge_open(state):
+		return "miron"
 	return ""
 
 func _open_report_map_followup() -> void:
@@ -2757,6 +2760,9 @@ func _open_report_map_followup() -> void:
 			_visit_story_contact("granary", "granary_keeper", LOWLAND_RELIEF.CASE_ID)
 		"witness":
 			_show_task_on_map("witness")
+		"miron":
+			_close_period_report()
+			_visit_story_contact("market", "miron", POLITICAL_BRIEF.MIRON_PLEDGE_CASE)
 
 func _period_report_case() -> String:
 	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():

@@ -102,11 +102,16 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			elif event_id != WINTER_CONVOY.WITNESS_EVENT or winter.get("stage") != "audience":
 				new_cases.append(new_case)
 	var topics: Array[Dictionary] = state.conversations.pending_story_topics(state)
+	var miron_pledge := false
 	for topic: Dictionary in topics:
 		if topic not in before["topics"]:
 			var new_topic := "Новый разговор. %s." % topic["label"]
 			notes.append(new_topic)
-			new_topics.append(new_topic)
+			if topic.get("case_id") == POLITICAL_BRIEF.MIRON_PLEDGE_CASE:
+				miron_pledge = true
+				priorities.append("Мирон ждёт на рынке. Он хочет договориться, когда и как примут жалобы трёх дворов.")
+			else:
+				new_topics.append(new_topic)
 	if state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY and int(before["grain_stage"]) != GrainCrisis.Stage.FINDINGS_READY:
 		notes.append("Расследование недостачи завершено. Итоги доступны в управлении княжескими амбарами.")
 		priorities.append("Расследование завершено. Отчёт ждёт в управлении амбарами.")
@@ -135,6 +140,7 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"notes": notes,
 		"highlights": highlights,
 		"ruta_reply": household_changed and household.get("stage") == "reply",
+		"miron_pledge": miron_pledge,
 		"has_secretary_items": not cases.is_empty() or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}

@@ -28,6 +28,13 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		if facts.get("rural_repair") == "missed":
 			request = "Гаврила дождался отъезда последней телеги. Лада оставила в канцелярии его список дворов, которые всё ещё ждут решения о выдаче зерна."
 		result.append({"title": "Просьба старост о зерне", "text": request})
+	if state.calendar.is_demo_complete() and facts.get("miron_hearing_promised", false):
+		var market: Dictionary = state.story_timeline.resolved.get("market_speech", {})
+		if market.get("choice") != "answer" and facts.get("miron_pledge_repair", "") not in ["heard_at_court", "filed_separately"]:
+			result.append({
+				"title": "Жалобы, которые Мирон обещал передать",
+				"text": "Люди принесли жалобы на выдачу зерна и ждут, чтобы двор их принял. Вы обещали выслушать их при Мироне."
+			})
 
 	var gate_text := _north_gate_text(facts)
 	if not gate_text.is_empty():

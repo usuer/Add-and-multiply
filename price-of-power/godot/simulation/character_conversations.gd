@@ -9,6 +9,20 @@ const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const MAP_CASE_PREFIXES := ["relief", "winter", "witness"]
 const GRAIN_REPAYMENT_QUESTIONS := ["ask_grain_debt_creditor", "ask_grain_debt_receipts"]
+const MIRON_PLEDGE_APPROACH := {
+	"listen": {
+		"lead": "Мирон ждёт ответа для троих, которых двор не принял",
+		"brief": "«От дворца на площади никто не ответил. Одну женщину я выслушал у весов, но все трое ждали княжеского слова. Вы обещали дать им самим сказать, что случилось»."
+	},
+	"disperse": {
+		"lead": "Мирон просит принять троих после разгона площади",
+		"brief": "«Я привёл троих, как обещал. Когда пришла стража, двое ушли, третий оставил жалобу на скамье. Теперь они готовы прийти к судьям, если вы сами скажете, что их там примут»."
+	},
+	"neglected": {
+		"lead": "Мирон снова просит выслушать троих жителей",
+		"brief": "«Дважды я приводил людей к рыночным весам. Дважды от дворца никто не пришёл. Им снова откладывать работу и ждать у ворот? Скажите, кто и где их примет»."
+	}
+}
 
 const FIRST_VISITS := {
 	"spouse": "«У тебя есть минутка? Дети в своей комнате. Я хотела сначала поговорить с тобой».",
@@ -87,6 +101,7 @@ const STORY_REQUESTS: Dictionary = {
 	"keep_copy": {"title": "Сохранить копию записи о переводе Ильи", "brief": "В журнале караула записано, кому отдали ключ, когда Илью забрали из тюрьмы. Марек просит переписать строку при дежурном. Тогда он сможет сверить её с рассказом Саввы, даже если подлинник исчезнет."},
 	"handover": {"title": "Проверить, как гонцы передают приказы", "brief": "«Моего связного остановили у ворот. Лица не знают, пропуск читают, приказ лежит у него в сумке. Дайте нам с Дареном один раз провести гонца от казарм до ворот при обеих сменах»."},
 	"public_witnesses": {"title": "Позвать старшин на проверку спорных приказов", "brief": "Мирон предлагает позвать двух цеховых старшин, которых знают и лавочники, и караульные. «Если найдём поддельную грамоту, они сами увидят, с каким подлинником её сверяли. Людям потом будет кого спросить»."},
+	"miron_pledge_repair": {"title": "Как принять жалобы, которые вы обещали выслушать", "brief": "В зале городских судей трое могут сами рассказать, какая выдача записана и сколько зерна они получили. Или пусть судья примет их по одному. Имена тех, кому грозят, оставят в закрытой части протокола."},
 	"prepare_trial": {"title": "Разрешить лекарям проверить воду из насоса", "brief": "Тихон хочет поднять к нижним дворам воду с места выше городских стоков. Пока он проверил только, сколько вёдер насос поднимает. Он просит позвать лекарей сравнить пробы и разрешить им перекрыть подачу, если надо."},
 	"forge_witness": {"title": "Кому Левко расскажет о пропавшей накладной", "brief": "Левко видел, как кладовщик забрал бумагу на кузнечный заказ, хотя железо осталось на телеге. «Его невестка моей матери воду носит. Если узнает, что я сказал, больше не придёт». Ярина предлагает записать показание у Марека наедине или дать мастерам выслушать Левко при свидетелях."},
 	"apologize_to_elina": {"title": "Кто объяснит Всеволоду, зачем ему дали печать", "brief": "Всеволод решил, что подвёл взрослых, когда его оставили ждать незнакомца с поддельной печатью. Адела просит тебя сказать ему, кто принял это решение. Она может зайти к нему одна, если ты сейчас занят."},
@@ -377,14 +392,34 @@ const OPTIONS: Dictionary = {
 			"lead": "Мирон знает, что стало с просителями после разгона",
 			"requires_facts": {"miron_hearing_promised": true},
 			"requires_event": "market_speech", "requires_choices": ["disperse"],
+			"expires_after_cycle": 8,
 			"response": "«Двое ушли, когда увидели стражу. Третий оставил жалобу на скамье, писец не принял. Теперь хозяин его двора спрашивает, кто вынес такое на площадь. Ищу бумагу, пока она не нашлась у него»."
+		},
+		"miron_hear_at_court": {
+			"title": "Дать троим выступить в зале городских судей",
+			"lead": "Мирон просит принять троих, которым обещали слово",
+			"story_case": "miron_pledge_repair",
+			"response": "Судья выслушал всех троих. Первый запнулся, и Мирон подвинул к нему воду, пока тот не дочитал сам. Из дворца вывесили только суть жалоб и день следующей проверки. «Теперь хоть есть куда вернуться за ответом», — сказала женщина у дверей.",
+			"requires_facts": {"miron_hearing_promised": true}, "opens_at_cycle": 9,
+			"requires_event": "market_speech", "requires_choices": ["listen", "disperse", "neglected"],
+			"closes_after": "night_of_second_seal", "closes_on_facts": ["miron_pledge_repair"],
+			"sets_facts": {"miron_pledge_repair": "heard_at_court"}, "changes": {"trust": 2}, "order_change": 1
+		},
+		"miron_file_separately": {
+			"title": "Попросить судью принять жалобы по отдельности",
+			"story_case": "miron_pledge_repair",
+			"response": "Писец впустил каждого отдельно и выдал по расписке, что жалоба принята. Один ушёл через боковую дверь. «Так ему спокойнее, — сказал Мирон. — Только проследите, чтобы им всем ответили, а не просто подшили листы».",
+			"requires_facts": {"miron_hearing_promised": true}, "opens_at_cycle": 9,
+			"requires_event": "market_speech", "requires_choices": ["listen", "disperse", "neglected"],
+			"closes_after": "night_of_second_seal", "closes_on_facts": ["miron_pledge_repair"],
+			"sets_facts": {"miron_pledge_repair": "filed_separately"}, "changes": {"respect": 1}
 		},
 		"public_witnesses": {
 			"title": "Попросить Мирона найти свидетелей для проверки спорных приказов",
 			"lead": "Мирон может найти свидетелей среди старшин",
-			"response": "«На площади кожевник и мельник слышали, откуда бралась запись. Я дам обоим посмотреть городскую книгу, пусть потом отвечают своими словами». К вечеру оба старшины согласились прийти, если понадобится сверка.",
+			"response": "«Кожевник и мельник видели, как у ворот принимали приказы. Я дам обоим посмотреть городскую книгу, пусть потом отвечают своими словами». К вечеру оба старшины согласились прийти, если понадобится сверка.",
 			"requires_event": "market_speech",
-			"requires_choices": ["listen", "answer"],
+			"requires_choices": ["listen", "answer", "disperse", "neglected"],
 			"closes_after": "night_of_second_seal",
 			"sets_facts": {"miron_public_witnesses": true},
 			"changes": {"respect": 2}
@@ -815,6 +850,8 @@ func pending_story_topics(state: WorldState) -> Array[Dictionary]:
 				var label := str(option(person_id, option_id).get("lead", ""))
 				if not label.is_empty() and not bool(discussed.get(_key(person_id, option_id), false)):
 					var case := _decision_case(person_id, option_id)
+					if case.get("id") == "miron_pledge_repair":
+						label = str(_miron_pledge_approach(state).get("lead", label))
 					leads.append({"location_id": location_id, "person_id": person_id, "option_id": option_id, "label": label, "case_id": case.get("id", "")})
 	return leads
 
@@ -849,6 +886,8 @@ func available_options(person_id: String, state: WorldState = null) -> Array[Str
 	var request: Dictionary = REQUESTS.get(person_id, {})
 	for option_id: String in ordinary:
 		if not _meets_story_conditions(ordinary[option_id], state):
+			continue
+		if option_id == "public_witnesses" and state != null and not _public_witnesses_ready(state):
 			continue
 		if state != null and option_id in request.get("options", []) and not _meets_story_conditions(request, state):
 			continue
@@ -902,6 +941,11 @@ func decision_cases(person_id: String, state: WorldState) -> Array[Dictionary]:
 
 func _case_callback(case_id: String, state: WorldState) -> String:
 	match case_id:
+		"miron_pledge_repair":
+			return str(_miron_pledge_approach(state).get("brief", ""))
+		"public_witnesses":
+			if state.facts.get("miron_pledge_repair") == "heard_at_court":
+				return "«После того как вы приняли троих у судей, старшины снова готовы прийти по моему слову», — говорит Мирон."
 		"forge_witness":
 			if state.facts.get("zlata_payroll_handling") == "copy_shared":
 				return "Левко принёс копию, которую вы разрешили выдать рабочим. Носит её в кармане с того дня, как нашёл в ней свою смену."
@@ -919,6 +963,10 @@ func _case_callback(case_id: String, state: WorldState) -> String:
 			var speech: Dictionary = state.story_timeline.resolved.get("market_speech", {})
 			if state.facts.get("miron_public_witnesses", false):
 				return "«Кожевник с мельником ночью ждали у площади, если понадобится сверить грамоты. Они оба готовы прийти и к весам», — говорит Мирон."
+			if state.facts.get("miron_pledge_repair") == "heard_at_court":
+				return "«У судьи те трое сами рассказали, чего не получили. Теперь покажем им, сколько выдаём», — говорит Мирон."
+			if state.facts.get("miron_pledge_repair") == "filed_separately":
+				return "«Судья принял три жалобы по одной. Давайте при выдаче дадим расписку каждому, чтобы и дома можно было сверить свой мешок», — говорит Мирон."
 			if speech.get("choice") == "disperse":
 				if state.facts.get("miron_hearing_promised", false):
 					return "Мирон пришёл один. «Я привёл троих, как обещал. Они увидели стражу и ушли. Сегодня я сперва сам выслушаю ваш ответ, потом уже пойду за людьми»."
@@ -940,6 +988,14 @@ func _case_callback(case_id: String, state: WorldState) -> String:
 			if state.facts.get("vardan_river_manifest") == "refused":
 				return "«В прошлый раз вы закрыли причал для моих лодок. Теперь у вас очередь до поворота. Могу снова прислать людей, если скажете, кому они будут сдавать груз»."
 	return ""
+
+func _miron_pledge_approach(state: WorldState) -> Dictionary:
+	var speech: Dictionary = state.story_timeline.resolved.get("market_speech", {})
+	return MIRON_PLEDGE_APPROACH.get(speech.get("choice"), {})
+
+func _public_witnesses_ready(state: WorldState) -> bool:
+	var speech: Dictionary = state.story_timeline.resolved.get("market_speech", {})
+	return speech.get("choice") in ["listen", "answer"] or state.facts.get("miron_pledge_repair") == "heard_at_court"
 
 func latest_decision(person_id: String) -> Dictionary:
 	var id := str(last_decision_cases.get(person_id, ""))

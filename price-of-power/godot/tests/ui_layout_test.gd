@@ -155,6 +155,7 @@ func _run() -> void:
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
+	await _check_miron_pledge_followup(app, state)
 	await _check_hearing_and_epilogue(app, state)
 	app.call("_open_secretary")
 	await _check_common_desktop_sizes(app)
@@ -1607,6 +1608,74 @@ func _check_northern_terms_and_gate(app: Node, original: WorldState) -> void:
 	_collect_label_text(report, labels)
 	if not report.visible or not str(labels).contains("Вторая смена у северных ворот") or not str(labels).contains("Ночлег для семей"):
 		failures.append("В финальной сводке нужны итоги проверки и расселения")
+	app.call("_close_period_report")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_miron_pledge_followup(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	while chapter.calendar.cycle < 5:
+		chapter.advance_period()
+	var pledge: String = chapter.conversations.choose(chapter, "miron", "hear_in_public")
+	while chapter.calendar.cycle < 7:
+		chapter.advance_period()
+	if pledge.is_empty() or not chapter.story_timeline.choose(chapter, "market_speech", "disperse"):
+		failures.append("Сначала князь должен дать Мирону слово, а потом выбрать разгон площади")
+		return
+	chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка обещания, данного Мирону")
+	await process_frame
+	var advance := app.get("advance_button") as Button
+	_click(advance.get_global_rect().get_center())
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var followup := report.get("map_followup_button") as Button
+	if chapter.calendar.cycle != 9 or not followup.is_visible_in_tree() or followup.text != "К Мирону на рынок":
+		failures.append("В сводке после разгона площади должен появляться переход к Мирону на рынок")
+	else:
+		var previous := report.get("previous_button") as Button
+		var next := report.get("next_button") as Button
+		_click(previous.get_global_rect().get_center())
+		await process_frame
+		if followup.is_visible_in_tree():
+			failures.append("Старая сводка не должна вести к разговору, открывшемуся только сейчас")
+		_click(next.get_global_rect().get_center())
+		await process_frame
+		_click(followup.get_global_rect().get_center())
+		await process_frame
+		var location := app.get("location_scene") as Control
+		if report.visible or not location.visible or not location.get("dialogue_layer").visible \
+			or location.get("location_id") != "market" or location.get("active_person") != "miron" \
+			or location.get("active_case_id") != "miron_pledge_repair" or chapter.facts.has("miron_pledge_repair"):
+			failures.append("Сводка должна открыть конкретный разговор с Мироном и ничего не решить за игрока")
+		else:
+			var choice := "Дать троим выступить в зале городских судей"
+			var options := location.get("dialogue_options") as Control
+			var scroll := location.get("dialogue_scroll") as ScrollContainer
+			var repair_captions: Array[String] = []
+			for case_data: Dictionary in chapter.conversations.decision_cases("miron", chapter):
+				if case_data["id"] == "miron_pledge_repair":
+					for option: Dictionary in case_data["options"].values():
+						repair_captions.append(str(option["title"]))
+			await _click_secretary_choice(options, scroll, choice)
+			if chapter.facts.get("miron_pledge_repair") != "heard_at_court" or chapter.facts.get("miron_public_witnesses", false):
+				failures.append("Приём у судей выполняет новое распоряжение, а пропущенное выступление не считается состоявшимся")
+			if repair_captions.size() < 2:
+				failures.append("В ответ на просьбу Мирона должно быть несколько решений")
+			for caption: String in repair_captions:
+				if _find_button(options, caption) != null:
+					failures.append("После распоряжения князя остальные варианты разговора с Мироном должны закрыться")
+			await _close_lowland_contact(location)
+			var reopen := app.get("period_report_button") as Button
+			_click(reopen.get_global_rect().get_center())
+			await process_frame
+			if not report.visible or followup.is_visible_in_tree():
+				failures.append("Переход к Мирону должен исчезнуть из повторно открытой сводки после решения")
+	app.call("_close_location_scene")
 	app.call("_close_period_report")
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")

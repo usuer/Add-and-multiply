@@ -692,7 +692,10 @@ func _neglect_consequence(state: WorldState, event_id: String) -> String:
 		"market_speech":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "ignored_speech", "Князь не ответил на публичный вопрос о пропавшем зерне.", {"respect": -2, "grievance": 3})
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, -2, "Вопрос Мирона о зерновых книгах остался без ответа двора.")
-			return "Мирон подождал неделю и опять встал у весов. На этот раз перед ним уже были люди из соседних кварталов. Он прочёл свои прежние вопросы и попросил поднять руку тех, кто получил ответ из дворца."
+			var missed := "Мирон подождал неделю и опять встал у весов. На этот раз перед ним уже были люди из соседних кварталов. Он прочёл свои прежние вопросы и попросил поднять руку тех, кто получил ответ из дворца."
+			if state.facts.get("miron_hearing_promised", false):
+				missed += "\n\nТрое просителей, которых Мирон привёл на обещанный разговор, так и не дождались князя. Они увезли свои бумаги обратно в деревни."
+			return missed
 		"savva_at_chapel":
 			state.facts["savva_fate"] = "vanished"
 			(state.characters["savva"] as CharacterState).remember(state.calendar.cycle, "abandoned_contact", "Князь не ответил на последнюю просьбу о разговоре.", {"trust": -8, "grievance": 5})
@@ -864,7 +867,7 @@ func contextual_definition(state: WorldState, event_id: String) -> Dictionary:
 		if state.facts.get("grain_report_read") in ["sister", "steward"]:
 			event["summary"] += " Марек держит при себе прочитанный вами отчёт по Долинной области. Его можно огласить при старостах."
 		if bool(state.facts.get("miron_hearing_promised", false)):
-			event["summary"] += " Мирон напоминает, что вы обещали выслушать старост при всех."
+			event["summary"] += " Трое просителей уже у весов. Вы обещали Мирону выслушать каждого при горожанах."
 	if event_id == "family_warning" and str(state.facts.get("second_seal_investigation", "")) == "public":
 		event["summary"] += " «В городе ищут эту печать, — говорит Адела. — А Всеволоду её оттиск принесли прямо под дверь»."
 	if event_id == "tikhon_pump":
@@ -1285,25 +1288,35 @@ func _apply_choice(state: WorldState, event_id: String, choice_id: String) -> St
 		"market_speech:listen":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "market_listener", "Неизвестный ему человек выслушал речь до конца и не попытался её сорвать.", {"respect": 2})
 			state.facts["miron_met_in_disguise"] = true
+			if state.facts.get("miron_hearing_promised", false):
+				(state.factions["rural"] as FactionState).react(state.calendar.cycle, -1, "Трое просителей выступили на площади, но так и не поговорили с князем, хотя им обещали встречу.")
+				return "Вы остались в толпе. Мирон дал слово всем троим, которых вы обещали выслушать. Одна женщина показала квитанцию за мешки, которых её двор так и не получил. Вы услышали каждую жалобу, но не назвали себя. Просители решили, что князь на площадь так и не пришёл."
 			return "Вы встали в толпе. У весов женщина попросила Мирона прочесть, сколько зерна выдали её двору по книге. «Я с утра ждала у дороги. Ни одного мешка не получила». Мирон записал её имя. Вас он не узнал, и от двора ответа пока никто не услышал."
 		"market_speech:answer":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "public_answer", "Вы пришли на площадь и ответили перед толпой, не приказывая ему замолчать.", {"respect": 5, "trust": 2})
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, 3, "Князь лично ответил на вопросы о пропавшем зерне.")
 			state.facts["miron_public_debate"] = true
+			var hearing := ""
+			if state.facts.get("miron_hearing_promised", false):
+				(state.factions["rural"] as FactionState).react(state.calendar.cycle, 2, "Князь сдержал слово и выслушал всех троих просителей от деревень при горожанах.")
+				hearing = "Вы дали слово всем троим. Каждый сам рассказал, сколько зерна ждал его двор и сколько привезли. Марек записал три показания, пока Мирон держал для него под рукой расписки.\n\n"
 			match str(state.facts.get("lowland_register", "")):
 				"open":
-					return "Мирон вслух прочёл обе цифры с листа Лады. Староста в толпе подтвердил, что выдача была меньше. Мирон попросил назвать свидетелей для сверки. Лада ответила, что их имена передаст судьям."
+					return hearing + "Мирон вслух прочёл обе цифры с листа Лады. Староста в толпе подтвердил, что выдача была меньше. Мирон попросил назвать свидетелей для сверки. Лада ответила, что их имена передаст судьям."
 				"sealed":
-					return "Вы огласили числа из сверки Лады. Мирон попросил показать подписи. Марек поднял итоговый лист, а книгу с именами оставил закрытой. «После суда попрошу её ещё раз», — сказал Мирон и отпустил людей."
+					return hearing + "Вы огласили числа из сверки Лады. Мирон попросил показать подписи. Марек поднял итоговый лист, а книгу с именами оставил закрытой. «После суда попрошу её ещё раз», — сказал Мирон и отпустил людей."
 			if state.facts.get("second_seal_investigation") == "public":
-				return "Вы рассказали о найденной грамоте и о том, что Марек проверяет книги. Мирон выслушал. «О границе гонец кричал через час. Почему о мешках людям приходится звать вас самим?»"
-			return "Вы назвали деревни, за которые в амбаре есть расписки. Мирон дождался, пока Марек закончит читать. «А теперь назовите день, когда старосты смогут проверить недостачу»."
+				return hearing + "Вы рассказали о найденной грамоте и о том, что Марек проверяет книги. Мирон выслушал. «О границе гонец кричал через час. Почему о мешках людям приходится звать вас самим?»"
+			return hearing + "Вы назвали деревни, за которые в амбаре есть расписки. Мирон дождался, пока Марек закончит читать. «А теперь назовите день, когда старосты смогут проверить недостачу»."
 		"market_speech:disperse":
 			(state.characters["miron"] as CharacterState).remember(state.calendar.cycle, "speech_dispersed", "Вы разогнали мирное собрание вместо ответа.", {"trust": -7, "resentment": 8, "grievance": 8})
 			(state.factions["guilds"] as FactionState).react(state.calendar.cycle, -7, "Стража разогнала людей, требовавших объяснить недостачу зерна.")
 			state.public_order = maxi(0, state.public_order - 3)
 			state.facts["miron_speech_dispersed"] = true
-			return "Стража освободила площадь. Мирон ушёл, так и не получив ответа о зерне. Вечером торговцы переписали его вопросы и разнесли по лавкам. «На площадь теперь нельзя, так будем читать здесь», — сказал один из них."
+			var dispersal := "Стража освободила площадь. Мирон ушёл, так и не получив ответа о зерне."
+			if state.facts.get("miron_hearing_promised", false):
+				dispersal += " Двое из тех, кого вы обещали выслушать, ушли при виде стражи. Третий оставил жалобу на скамье. Ни одному не дали слова."
+			return dispersal + " Вечером торговцы переписали его вопросы и разнесли по лавкам. «На площадь теперь нельзя, так будем читать здесь», — сказал один из них."
 		"border_courier:scouts":
 			state.facts["northern_scouts_sent"] = true
 			return "Капитан проводил дозор до заставы. Они должны вернуться через два периода и привезти карту. Пока он просит не объявлять тревогу по одному донесению."
