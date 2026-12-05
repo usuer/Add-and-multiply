@@ -56,15 +56,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			if facts.get("bridge_gate_log_copied", false) and not facts.get("bridge_gate_log_matched", false):
 				witness_note += "\n\nУ Марека есть выписка из книги ворот. Для сверки номера пропуска нужен список распоряжений, который мог сохранить Савва."
 			result.append(_entry("Объяснение возчика", "Публичное показание", witness_note, "public_witness_testimony"))
-	var household: Dictionary = facts.get("witness_household", {})
-	if household.get("choice") == "paid" and bool(household.get("settled", false)):
-		var repayment := "Кредитор расписался в получении пяти монет от казны. В расходной книге этот счёт заведён отдельно от показания о телеге."
-		var witness_cycle := int(state.story_timeline.resolved.get("east_gate_witness", {}).get("cycle", 0))
-		if witness_cycle > 0 and int(household.get("decision_cycle", 0)) > witness_cycle:
-			repayment += " Показание записали до оплаты. Сверка дат нужна при проверке самого расхода."
-		if facts.get("bridge_testimony") == "sealed":
-			repayment += " Имена остаются у писца под отдельной печатью."
-		result.append(_entry("Расписка о закрытии долга", "Отдельный расход", repayment))
+	var household := _ruta_debt_entry(state)
+	if not household.is_empty():
+		result.append(household)
 	if facts.get("missing_armory_payment", false):
 		var payment := "Ярина сверила платёж за кузнечный заказ с княжескими счетами. Строку о получателе дописали после сдачи ведомости. Возчиков с таким именем в списке дворов нет."
 		if facts.get("armory_order_mark_similarity", false):
@@ -73,34 +67,32 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var letter := _letter_entry(str(facts.get("aglaia_letter", "")), bool(facts.get("aglaia_witness_silent", false)))
 	if not letter.is_empty():
 		match str(facts.get("milena_account", "")):
-			"voluntary": letter["text"] += "\nПозднее Милена сама сказала судье, что получила сложенный лист от гостя. Она узнала его содержание у стражи. Имени гостя в показании нет."
-			"closed", "lapsed": letter["text"] += "\nВечерние явки отменили. Письмо и первая запись остались в канцелярии. Новых показаний Милена не давала."
+			"voluntary": letter["text"] += "\n\nМилена сказала судье, что гость передал ей уже сложенный лист у лестницы. Кто написал письмо, она не видела. Судья снял вечерние явки."
+			"closed": letter["text"] += "\n\nПо вашему распоряжению вечерние явки отменили. Письмо и запись караульного остались в деле."
+			"lapsed": letter["text"] += "\n\nСрок вечерних явок истёк. Письмо и запись караульного остались в деле. Судья с Миленой не говорил."
+		letter["id"] = "milena_letter"
 		result.append(letter)
 	if facts.get("aglaia_grey_guest", false):
 		var guest_alias := str(facts.get("aglaia_guest_alias", ""))
 		if not guest_alias.is_empty():
-			var account := "Постоялец назвался Аглае торговцем по имени %s. Он расспрашивал о писцах и платил северными монетами. Настоящее имя и наниматель пока неизвестны." % guest_alias
+			var account := "По записке Аглаи, постоялец назвался торговцем по имени %s. Он расспрашивал о дворцовых писцах и заплатил за комнату северными монетами. Названное имя ещё нужно проверить." % guest_alias
 			if facts.get("aglaia_alias_match", false):
-				account += "\nВ принесённом Саввой списке тем же именем расписались за воз. Савва человека не видел."
+				account += "\n\nТем же именем расписались за воз в списке Саввы. Сам Савва того человека не видел."
 			result.append(_entry("Приезжий из дома Аглаи", "Имя повторилось в списке" if facts.get("aglaia_alias_match", false) else "Со слов Аглаи", account))
 		elif facts.get("aglaia_letter") == "statements_compared":
-			result.append(_entry("Приезжий из дома Аглаи", "Два показания", "Источники: Милену и Аглаю выслушали по отдельности. Обе описали серый плащ, но по-разному рассказали о передаче письма. Писец сохранил обе версии; имени нет.\nПока неизвестно: ошиблась ли одна из женщин и кто написал письмо. Расхождение требует проверки; оно само по себе не делает ни одну из них сообщницей."))
+			result.append(_entry("Приезжий из дома Аглаи", "Два показания", "В записи Милены гость в сером плаще подал ей лист у лестницы. Аглая запомнила такой плащ, но видела лист на столе рядом с платой за комнату. Писец сохранил обе записи. Неясно, один ли это лист. Имени гостя никто не назвал."))
 		else:
-			result.append(_entry("Приезжий из дома Аглаи", "Зацепка", "Из рассказа о постояльце: он расспрашивал о писцах и расплачивался северными монетами.\nНе установлено: его имя, поручитель и автор письма. Связь между ним и ночными приказами пока только предстоит проверять."))
-	if facts.get("second_seal_order_proof", false):
-		var proof_note := "Марек подтвердил подмену одного из ранних распоряжений. Результат этой сверки не устанавливает, кто подписал ложную грамоту."
-		if facts.get("bridge_gate_log_matched", false):
-			proof_note = "Марек сопоставил три источника. Самуил узнал свою телегу. Книга ворот сохранила её обычный пропуск. В списке Саввы тот же номер стоит у распоряжения о выдаче зерна, которого канцелярия не выпускала. Подмена распоряжения подтверждена. Кто её устроил, пока неизвестно."
-		elif facts.get("marek_copy_saved", false):
-			proof_note = "Марек сверил номера, которые помнил Савва, с сохранённой копией реестра. Два номера в реестре стоят у обычных пропусков. По этим номерам можно подтвердить подлог, но нельзя назвать заказчика."
-		result.append(_entry("Подложные приказы до ночной тревоги", "Подтверждено сверкой", proof_note))
+			result.append(_entry("Приезжий из дома Аглаи", "Зацепка", "Аглая сообщила, что гость расспрашивал о писцах и платил северными монетами. Кто он и по чьей просьбе пришёл, пока неизвестно."))
+	var savva_proof := _savva_proof_entry(facts)
+	if not savva_proof.is_empty():
+		result.append(savva_proof)
+	var savva_account := _savva_statement_entry(facts)
+	if not savva_account.is_empty():
+		if savva_proof.is_empty():
+			savva_account["id"] = "savva_account"
+		result.append(savva_account)
 	var custody := str(facts.get("second_seal_custody", ""))
-	if custody not in ["crown", "judges", "unknown"] and (facts.get("second_seal_holder") == "vardan" or facts.get("savva_named_vardan", false)):
-		if facts.get("savva_fate") == "in_guard_custody":
-			result.append(_entry("Вторая печать", "Со слов задержанного Саввы", "На допросе Савва назвал Вардана Речного и повторил номера грамот. Из этого ответа нельзя узнать, где сейчас печать."))
-		else:
-			result.append(_entry("Вторая печать", "Со слов Саввы", "Савва назвал Вардана Речного и сказал, что печать перешла к нему после побега Ильи. Сам предмет тогда не предъявили."))
-	var grain_restitution := _grain_restitution_entry(facts)
+	var grain_restitution := _grain_restitution_entry(state)
 	if not grain_restitution.is_empty():
 		result.append(grain_restitution)
 	if facts.get("family_letter_reply") == "trust_through_lada":
@@ -134,6 +126,70 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 					"Мареку нужно проверить бумаги о сменах и складах, которые предъявили в ночь тревоги. Ранний подлог и прежние выплаты не устанавливают, кто отправил эти грамоты."))
 	return result
 
+static func _savva_proof_entry(facts: Dictionary) -> Dictionary:
+	if not facts.get("second_seal_order_proof", false):
+		return {}
+	var note := "Марек подтвердил подмену одного из ранних распоряжений. Кто составил ложную грамоту, пока неизвестно."
+	if facts.get("bridge_gate_log_matched", false):
+		note = "Самуил опознал свою телегу. Номер её проездного пропуска совпал с номером приказа о зерне в списке Саввы. Канцелярия такого приказа не выдавала. Подмена распоряжения подтверждена. Кто её устроил, пока неизвестно."
+	elif facts.get("marek_copy_saved", false):
+		note = "Марек проверил номера, которые передал Савва. В сохранённой копии реестра под ними стоят обычные проездные пропуска. Номера использовали для подложных приказов. Кто их заказал, по копии не узнать."
+	elif facts.get("bridge_testimony") == "sealed" and facts.get("savva_fate") in ["protected_witness", "voluntary_witness"]:
+		note = "Марек сопоставил закрытое показание возчика, накладную и список Саввы. Савва узнал груз у Восточных ворот и признал, что переписал строку о нём. Марек установил, какое распоряжение подменили. Кто велел принять зерно, ещё выясняют."
+	return _entry("Подложные приказы до ночной тревоги", "Подтверждено сверкой", note, "savva_account")
+
+static func _savva_statement_entry(facts: Dictionary) -> Dictionary:
+	var fate := str(facts.get("savva_fate", ""))
+	var named: bool = facts.get("second_seal_holder") == "vardan" or bool(facts.get("savva_named_vardan", false))
+	var custody_known: bool = facts.get("second_seal_custody") in ["crown", "judges", "unknown"]
+	var title := "Показание Саввы" if custody_known else "Вторая печать"
+	if custody_known and facts.get("second_seal_order_proof", false):
+		return {}
+	match fate:
+		"in_guard_custody":
+			var account := "На допросе Савва повторил номера грамот по памяти."
+			if named:
+				account = "На допросе Савва назвал Вардана Речного и повторил номера грамот по памяти."
+			return _entry(title, "Со слов задержанного Саввы", account + " Сумку с его бумагами унесли у часовни. Где тогда была печать, из показания неясно.")
+		"protected_witness":
+			if named:
+				return _entry(title, "Со слов Саввы", "Савва признался у часовни, что взял печать, чтобы вывести брата. По его словам, Вардан Речной заплатил за перевозку. После выстрела Савву увели люди Радомира. Саму печать у часовни не видели.")
+		"voluntary_witness":
+			if named:
+				return _entry(title, "Со слов Саввы", "Савва сам пришёл к Мареку и предъявил список грамот. Он сказал, что Вардан Речной потребовал две грамоты за помощь Илье и оставил печать у себя. На встрече печать не предъявили.")
+		"vanished":
+			return _entry("Встреча у часовни", "Встреча не состоялась", "Посыльный нашёл у часовни золу и кровь на ступени. Саввы там не было. Марек не получил его бумаг или показаний.")
+	if named:
+		return _entry(title, "Со слов Саввы", "Савва назвал Вардана Речного в рассказе о побеге Ильи. Саму печать при разговоре не предъявили.")
+	return {}
+
+static func _ruta_debt_entry(state: WorldState) -> Dictionary:
+	const TITLE := "Долг семьи Самуила"
+	const ID := "ruta_debt"
+	var household: Dictionary = state.facts.get("witness_household", {})
+	var choice := str(household.get("choice", ""))
+	if not household.get("heard", false) and choice not in ["paid", "mediation", "work"]:
+		return {}
+	if choice == "paid" and household.get("settled", false):
+		var repayment := "Мельник расписался в получении пяти монет от казны. В расходной книге этот счёт записан отдельно от показания о телеге."
+		var witness_cycle := int(state.story_timeline.resolved.get("east_gate_witness", {}).get("cycle", 0))
+		if witness_cycle > 0 and int(household.get("decision_cycle", 0)) > witness_cycle:
+			repayment += " Показание записали до оплаты."
+		if state.facts.get("bridge_testimony") == "sealed":
+			repayment += " Имена остаются у писца под отдельной печатью."
+		return _entry("Расписка о закрытии долга", "Отдельный расход", repayment, ID)
+	if household.get("read_reply", false):
+		match choice:
+			"mediation": return _entry(TITLE, "Договор о взносах", "Рута показала договор Луки с мельником. Мельник вернул её в смену и удерживает по монете из жалованья. Выплаты ещё идут.", ID)
+			"work": return _entry(TITLE, "Первый взнос уплачен", "Рута получила первую плату у Ярины и отнесла взнос мельнику. Мельник выписал расписку на её имя. Остаток долга ещё предстоит выплатить.", ID)
+			"missed": return _entry(TITLE, "Срок прошёл", "Рута устроилась у родных в соседнем приходе и отправляет мельнику по монете, когда может. Она сказала, что долг ещё остался.", ID)
+	match choice:
+		"mediation": return _entry(TITLE, "Поручено Луке", "Лука взял копию расписки, чтобы договориться с мельником о выплате по частям. Ответ Руты ещё не записан.", ID)
+		"paid": return _entry(TITLE, "Оплата назначена", "Писец взял из казны пять монет для мельника. Расписка о получении ещё не поступила.", ID)
+		"work": return _entry(TITLE, "Рута приняла работу", "Рута согласилась работать у Ярины. Первый взнос она собирается отнести мельнику из жалованья. Ответ Руты ещё не записан.", ID)
+		"missed": return _entry(TITLE, "Срок прошёл", "Срок по расписке прошёл. Двор не дал распоряжения о помощи. Подтверждения выплаты нет.", ID)
+	return _entry(TITLE, "Ждёт решения", "Рута показала расписку на пять монет. Мельник требует вернуть весь зимний долг сразу. Рута просит помочь договориться о выплатах или найти работу.", ID)
+
 static func _vardan_claims_entry(facts: Dictionary) -> Dictionary:
 	const TITLE := "Сделка с Варданом и прежние грузы"
 	const TERMS := "За возвращённую печать Вардан получил место в совете. Князь обещал не преследовать лодочников за саму перевозку прежних грузов. Требования о потерях и проверка ночных приказов остаются в силе."
@@ -151,37 +207,42 @@ static func _vardan_claims_entry(facts: Dictionary) -> Dictionary:
 
 static func _letter_entry(result: String, witness_silent: bool) -> Dictionary:
 	const TITLE := "Письмо из рукава Милены"
-	const NUMBERS := "Дареновы люди нашли у Милены лист с номерами зерновых накладных. Рядом приписано «принять второй рукой»."
+	const NUMBERS := "Караул нашёл у Милены лист с номерами зерновых накладных и припиской «принять второй рукой»."
 	match result:
 		"statements_compared":
-			return _entry(TITLE, "Показания записаны", NUMBERS + " Милену и Аглаю выслушали отдельно. Писец сохранил оба рассказа. Кто оставил лист и к какому обозу он относился, ещё проверяют.")
+			return _entry(TITLE, "Показания записаны", NUMBERS + " Писец отдельно записал слова Милены и Аглаи. По листу ещё предстоит проверить, о каком обозе шла речь.")
 		"aglaia_searching":
-			return _entry(TITLE, "Письмо осталось у стражи", NUMBERS + " Милена отдала лист при освобождении. Аглая взялась выяснить, под каким именем у неё остановился гость.")
+			return _entry(TITLE, "Письмо осталось у стражи", NUMBERS + " Дарен сохранил его, когда отпустил Милену. Аглая взялась выяснить, под каким именем гость снял комнату.")
 		"with_guard":
-			var note := NUMBERS + " Письмо по вашему приказу у Дарена."
+			var note := NUMBERS + " Письмо хранится у Дарена."
 			if witness_silent:
-				note += " Дарен говорит, что Милена признала, что брала лист. Кто его написал, она не назвала."
+				note += "\n\nКараульный записал, что Милена взяла лист у гостя. Имени в записи нет."
 			return _entry(TITLE, "Письмо у Дарена", note)
 		"lost":
-			return _entry(TITLE, "Оригинал пропал", "В тюремной описи отметили, что приняли письмо Милены. Самого листа нет. Номера накладных по этой записи больше не сверить.")
+			return _entry(TITLE, "Оригинал пропал", "Тюремная опись отмечает, что у Милены приняли письмо. Сам лист исчез, а номера накладных в опись не внесли.")
 	return {}
 
-static func _grain_restitution_entry(facts: Dictionary) -> Dictionary:
+static func _grain_restitution_entry(state: WorldState) -> Dictionary:
 	const TITLE := "Зерно со старого обоза"
-	const EVIDENCE := "Как нашли: Савва узнал помету речного склада в спасённой накладной; Марек проверил бирки на мешках и складские расписки. Нашлись шесть мер из старого обоза. Это часть прежнего груза, а не новая помощь деревням."
+	const ID := "grain_custody"
+	const EVIDENCE := "После рассказов Самуила и Саввы Марек сверил бирки на мешках у речного склада. Там нашли шесть мер зерна из зимнего обоза.\n\n"
+	var facts := state.facts
 	match str(facts.get("grain_restitution_result", "")):
-		"delivered": return _entry(TITLE, "Доставка подтверждена", EVIDENCE + "\nФактический итог: старосты расписались за все шесть мер в деревнях. Найденное зерно уже передано получателям.")
-		"in_reserve": return _entry(TITLE, "Принято в запас", EVIDENCE + "\nФактический итог: княжеский амбар принял его в общий запас. Это ещё не выдача деревням.")
+		"delivered": return _entry(TITLE, "Доставка подтверждена", EVIDENCE + "Старосты расписались за все шесть мер и записали, сколько получил каждый двор.", ID)
+		"in_reserve": return _entry(TITLE, "Принято в запас", EVIDENCE + "Амбарный писец принял все шесть мер в княжеский запас. Расписки о доставке в деревни нет.", ID)
 		"registered":
 			match str(facts.get("grain_debt_verdict", "")):
-				"split": return _entry(TITLE, "Разделено по решению суда", EVIDENCE + "\nФактический итог: по решению суда три меры выдали деревням, три — в счёт старого долга двора за помол.")
-				"villages": return _entry(TITLE, "Выдано деревням по решению суда", EVIDENCE + "\nФактический итог: деревни получили все шесть мер. Подтверждённую работу мельницы казна оплатила отдельно — четырьмя монетами.")
+				"split": return _entry(TITLE, "Разделено по решению суда", EVIDENCE + "По решению суда три меры выдали деревням, три мельнику в счёт старого долга за помол.", ID)
+				"villages": return _entry(TITLE, "Выдано деревням по решению суда", EVIDENCE + "Деревни получили все шесть мер. За помол казна отдельно заплатила мельнику четыре монеты.", ID)
 				"creditor":
-					var verdict := "\nПо решению суда мельник получил все шесть мер в счёт долга за помол."
-					return _entry(TITLE, "Выдано в счёт долга", EVIDENCE + verdict + "\n" + _rural_compensation_note(facts))
-				"unheard": return _entry(TITLE, "Слушание не состоялось", EVIDENCE + "\nФактический итог: судьи приняли документы, но распоряжения о выдаче не получили. Мешки остались под печатью — не у деревень и не у держателя долга.")
-			return _entry(TITLE, "Передано на рассмотрение", EVIDENCE + "\nСейчас: мешки под печатью судей. Хозяин склада предъявил расписку о долге за помол; старосты просят выдать зерно деревням. Ни одно требование ещё не стало решением суда.")
-		"missed": return _entry(TITLE, "Распоряжение не принято", EVIDENCE + "\nФактический итог: решения до отведённого срока не было; хозяин пустил мешки в помол. Вернуть именно это зерно уже нельзя. По оставшимся бумагам можно разбирать долг, но нельзя записать доставку деревням как состоявшуюся.")
+					var verdict := "По решению суда мельник получил все шесть мер в счёт долга за помол."
+					return _entry(TITLE, "Выдано в счёт долга", EVIDENCE + verdict + "\n\n" + _rural_compensation_note(facts), ID)
+				"unheard": return _entry(TITLE, "Слушание не состоялось", EVIDENCE + "Судьи приняли бумаги. Распоряжения о выдаче к концу лета не поступило. Мешки остались под печатью суда.", ID)
+			return _entry(TITLE, "Передано на рассмотрение", EVIDENCE + "Судьи опечатали мешки. Мельник требует их по расписке за помол, старосты просят выдать зерно деревням. Решения ещё нет.", ID)
+		"missed": return _entry(TITLE, "Распоряжение не принято", EVIDENCE + "Пока двор не распорядился зерном, мельник пустил мешки в помол. Старостам передали копию накладной. Само зерно уже не вернуть.", ID)
+	var order: Dictionary = state.story_timeline.resolved.get("grain_restitution", {})
+	if order.get("choice") in ["villages", "reserve", "court"]:
+		return _entry(TITLE, "Распоряжение подписано", EVIDENCE + str(order.get("outcome", "")), ID)
 	return {}
 
 static func _rural_compensation_note(facts: Dictionary) -> String:

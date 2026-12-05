@@ -21,14 +21,26 @@ const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const WINTER_EVIDENCE := {"public": "public_witness_testimony", "sealed": "witness_testimony"}
+const CASE_RECORD_LINKS := {
+	"dead_prince_order": {"id": "transfer_order", "caption": "Прочитать грамоту в деле"},
+	"aglaia_letter": {"id": "milena_letter", "caption": "Открыть запись о письме Милены"},
+	"milena_account": {"id": "milena_letter", "caption": "Открыть запись о письме Милены"},
+	"savva_at_chapel": {"id": "savva_account", "caption": "Открыть запись о встрече с Саввой"},
+	"witness_hearing": {"id": "savva_account", "caption": "Открыть запись о встрече с Саввой"},
+	"grain_restitution": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
+	"grain_debt_hearing": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
+	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
+}
 const AUTOSAVED_CITY_CASES := ["granary_roof", "dead_prince_order", "aglaia_letter", "milena_account",
-	WINTER_CONVOY.CASE_ID, WINTER_CONVOY.WITNESS_EVENT, LOWLAND_RELIEF.CASE_ID]
+	"market_speech", "savva_at_chapel", "witness_hearing", "grain_restitution", "grain_debt_hearing",
+	WINTER_CONVOY.CASE_ID, WINTER_CONVOY.WITNESS_EVENT, LOWLAND_RELIEF.CASE_ID, WITNESS_HOUSEHOLD.CASE_ID]
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
 const PERIOD_CASE_CAPTIONS := {
 	"granary_roof": "К делу о протечке", "dead_prince_order": "К грамоте о переводе",
 	"aglaia_letter": "К делу о письме", "milena_account": "К разговору о Милене",
+	"market_speech": "К старостам на площади",
 	"savva_at_chapel": "К записке Саввы", "grain_restitution": "К найденному зерну",
 	"family_warning": "К делу о детской", "grain_debt_hearing": "К суду о зерне",
 	"rural_repair": "К просьбе Гаврилы", "fathers_ledger": "К отцовской книге",
@@ -36,6 +48,7 @@ const PERIOD_CASE_CAPTIONS := {
 }
 const PERIOD_MAP_CAPTIONS := {
 	"relief": "Обсудить зерно для дальних деревень", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
+	"ruta_meeting": "К Руте в храм", "savva_hearing": "К Савве в храм",
 	"relief_routes": "К перевозчикам для Гаврилы",
 	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
 	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям"
@@ -943,6 +956,8 @@ func _refresh_secretary_case() -> void:
 				_add_secretary_button("К Самуилу в храм", _visit_samuil)
 			elif winter.get("stage") == "waiting":
 				_add_secretary_button("Проверить дату встречи", _show_winter_search)
+			if state.can_govern() and WITNESS_HOUSEHOLD.ruta_present(state):
+				_add_secretary_button("К Руте в храм", _visit_ruta)
 			_add_available_story_events()
 			if selected_story_record.get("event_id") != "night_of_second_seal":
 				_add_night_review_link()
@@ -1347,6 +1362,9 @@ func _add_selected_story_result() -> void:
 		if winter.get("stage") == "search":
 			if not (winter.get("stops", []) as Array).is_empty():
 				_add_secretary_button("Искать Самуила на карте", _show_task_on_map.bind("winter"))
+	var evidence := _available_record_link(event_id)
+	if not evidence.is_empty():
+		_add_secretary_button(evidence["caption"], _set_seal_dossier.bind(true, secretary_page, evidence["id"]))
 	if event_id == "new_rule" and not COUNCIL_VERDICT.terms(state).is_empty():
 		var return_page := closing_case_return if secretary_page == "closing_case" else "agenda"
 		var hearing := {"kind": "hearing", "title": COUNCIL_VERDICT.TITLE}
@@ -1683,10 +1701,13 @@ func _add_seal_dossier_next_step() -> void:
 	if winter.get("stage") == "waiting":
 		_add_secretary_button("Проверить дату встречи", _show_winter_search)
 		return
-	for event_id: String in state.story_timeline.available_events(state.calendar.cycle):
-		if event_id in ["dead_prince_order", "aglaia_letter", "milena_account", "savva_at_chapel", "night_of_second_seal"]:
+	var cases := state.story_timeline.available_events(state.calendar.cycle)
+	for event_id: String in ["night_of_second_seal", "grain_restitution", "grain_debt_hearing", "savva_at_chapel", "milena_account", "aglaia_letter", "dead_prince_order"]:
+		if event_id in cases:
 			_add_secretary_button(PERIOD_CASE_CAPTIONS[event_id], _open_case_route.bind(event_id))
 			return
+	if _savva_hearing_available():
+		_add_secretary_button("К Савве в храм", _visit_savva_hearing)
 
 func _visit_story_contact(location_id: String, person_id: String, requested_topic: String) -> void:
 	_close_secretary()
@@ -1709,10 +1730,18 @@ func _open_winter_evidence(evidence_id: String) -> void:
 	_show_winter_search()
 	_set_seal_dossier(true, "winter_search", evidence_id)
 
-func _open_transfer_evidence() -> void:
+func _open_case_evidence(evidence_id: String) -> void:
 	_close_location_scene()
 	_open_secretary()
-	_set_seal_dossier(true, "agenda", "transfer_order")
+	_set_seal_dossier(true, "agenda", evidence_id)
+
+func _available_record_link(case_id: String) -> Dictionary:
+	var link: Dictionary = CASE_RECORD_LINKS.get(case_id, {})
+	if not link.is_empty():
+		for entry: Dictionary in SEAL_CASE_FILE.entries(state):
+			if entry.get("id") == link["id"]:
+				return link
+	return {}
 
 func _add_winter_search() -> void:
 	secretary_title.text = "Пропавший зимний обоз"
@@ -1764,6 +1793,22 @@ func _visit_samuil() -> void:
 	_close_period_report()
 	tracked_task_id = "winter"
 	_visit_story_contact("temple", "samuil", WINTER_CONVOY.CASE_ID)
+
+func _visit_ruta() -> void:
+	if not state.can_govern() or not WITNESS_HOUSEHOLD.ruta_present(state):
+		return
+	_close_period_report()
+	tracked_task_id = "witness"
+	_visit_story_contact("temple", "ruta", WITNESS_HOUSEHOLD.CASE_ID)
+
+func _savva_hearing_available() -> bool:
+	return state.can_govern() and not _find_dialogue_case(state.conversations.decision_cases("savva", state), "witness_hearing").is_empty()
+
+func _visit_savva_hearing() -> void:
+	if not _savva_hearing_available():
+		return
+	_close_period_report()
+	_visit_story_contact("temple", "savva", "witness_hearing")
 
 func _open_active_battle() -> void:
 	_close_secretary()
@@ -2200,8 +2245,13 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 		var next_action := {}
 		if option_id == "relief_weigh" and (LOWLAND_RELIEF.tracking(state).get("stops", []) as Array).size() > 1:
 			next_action = {"caption": "Сравнить перевозчиков на карте", "callback": _show_task_on_map.bind("relief")}
+		elif option_id == "witness_read_reply":
+			next_action = _investigation_dialogue_followup(WITNESS_HOUSEHOLD.CASE_ID, option_id)
 		_show_character_dialogue(person_id, _find_dialogue_case(updated, location_scene.active_case_id), response, updated, "", next_contact, next_action)
-		_refresh_ui("Запись обновлена.")
+		if option_id.begins_with("witness_"):
+			_autosave_with_notice("Запись обновлена.")
+		else:
+			_refresh_ui("Запись обновлена.")
 		_play_ui_sound("click")
 		return
 	if chosen_case.is_empty():
@@ -2212,7 +2262,7 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var case_id := str(chosen_case["id"])
 	var next_action := _investigation_dialogue_followup(case_id, option_id)
 	var canonical := CharacterConversations.STORY_EVENT_CONTACTS.has(case_id)
-	var result_text := response if canonical or case_id == WINTER_CONVOY.CASE_ID else ""
+	var result_text := response if canonical or case_id in [WINTER_CONVOY.CASE_ID, WITNESS_HOUSEHOLD.CASE_ID, "witness_hearing"] else ""
 	_show_character_dialogue(person_id, {}, result_text, remaining, "", {}, next_action)
 	_play_ui_sound("decision")
 	_record_city_decision(case_id, "Решение записано в летописи.")
@@ -2221,8 +2271,9 @@ func _investigation_dialogue_followup(case_id: String, option_id: String) -> Dic
 	if case_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
 		tracked_task_id = "winter"
 		return {"caption": "Открыть дело о зимнем обозе", "callback": _show_winter_search}
-	if case_id == "dead_prince_order":
-		return {"caption": "Прочитать грамоту в деле", "callback": _open_transfer_evidence}
+	var record_link := _available_record_link(case_id)
+	if not record_link.is_empty():
+		return {"caption": record_link["caption"], "callback": _open_case_evidence.bind(record_link["id"])}
 	if case_id != WINTER_CONVOY.CASE_ID:
 		return {}
 	if option_id.begins_with(WINTER_CONVOY.TESTIMONY_PREFIX):
@@ -3211,6 +3262,11 @@ func _period_report_map_case() -> String:
 		return "night_review"
 	if state.period_report.get("ruta_reply", false) and WITNESS_HOUSEHOLD.tracking(state).get("stage") == "reply":
 		return "witness"
+	if state.can_govern() and WITNESS_HOUSEHOLD.tracking(state).get("stage") in ["meet", "choose"]:
+		return "ruta_meeting"
+	var savva: Dictionary = state.story_timeline.resolved.get("savva_at_chapel", {})
+	if not savva.is_empty() and state.calendar.cycle == int(savva.get("cycle", 0)) + 1 and _savva_hearing_available():
+		return "savva_hearing"
 	if state.period_report.get("miron_pledge", false) and POLITICAL_BRIEF.miron_pledge_open(state):
 		return "miron"
 	if state.period_report.get("vardan_compensation", false):
@@ -3229,6 +3285,10 @@ func _open_report_map_followup() -> void:
 			_show_task_on_map("relief")
 		"witness":
 			_show_task_on_map("witness")
+		"ruta_meeting":
+			_visit_ruta()
+		"savva_hearing":
+			_visit_savva_hearing()
 		"miron":
 			_close_period_report()
 			_visit_story_contact("market", "miron", POLITICAL_BRIEF.MIRON_PLEDGE_CASE)
@@ -3254,8 +3314,9 @@ func _period_report_case() -> String:
 		return "night_of_second_seal"
 	if "granary_roof" in available:
 		return "granary_roof"
-	if "dead_prince_order" in available and cycle == timeline.deadline_cycle("dead_prince_order"):
-		return "dead_prince_order"
+	for event_id: String in ["dead_prince_order", "milena_account", "savva_at_chapel"]:
+		if event_id in available and cycle == timeline.deadline_cycle(event_id):
+			return event_id
 	for event_id: String in PERIOD_CASE_CAPTIONS:
 		if event_id in available and timeline.opening_cycle(event_id) == cycle:
 			return event_id

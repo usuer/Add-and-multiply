@@ -161,6 +161,7 @@ func _run() -> void:
 	await _check_winter_convoy_from_map(app, state)
 	await _check_winter_convoy_from_map(app, state, true)
 	await _check_winter_convoy_secretary_fallback(app, state)
+	await _check_middle_story_report_routes(app, state)
 	await _check_witness_household_from_map(app, state)
 	await _check_grain_restitution_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
@@ -1616,7 +1617,7 @@ func _check_winter_convoy_secretary_fallback(app: Node, original: WorldState) ->
 	app.call("_refresh_ui", "Кампания продолжается")
 	app.get("illustrated_map").reset_overview()
 
-func _check_selected_winter_evidence(app: Node, chapter: WorldState, evidence_id: String) -> void:
+func _check_selected_winter_evidence(app: Node, chapter: WorldState, evidence_id: String, back_caption: String = "← К делу о зимнем обозе") -> void:
 	var body := app.get("secretary_case_body") as Control
 	var picker := body.get_node_or_null("SealDossierEvidence") as OptionButton
 	var entries := SEAL_CASE_FILE.entries(chapter)
@@ -1631,8 +1632,8 @@ func _check_selected_winter_evidence(app: Node, chapter: WorldState, evidence_id
 	var detail := body.get_node_or_null("SealEvidenceText") as Label
 	var status := body.get_node_or_null("SealEvidenceStatus") as Label
 	if detail == null or status == null or detail.text != entries[expected]["text"] or status.text != entries[expected]["status"] \
-		or _find_button(body, "← К делу о зимнем обозе") == null:
-		failures.append("Досье должно показывать текст и статус выбранной улики с возвратом в расследование зимнего обоза")
+		or _find_button(body, back_caption) == null:
+		failures.append("Досье должно показывать текст и статус записи %s с возвратом «%s»" % [evidence_id, back_caption])
 	var visible_text: Array[String] = []
 	_collect_visible_label_text(body, visible_text)
 	var visible_entries := 0
@@ -1641,7 +1642,7 @@ func _check_selected_winter_evidence(app: Node, chapter: WorldState, evidence_id
 			visible_entries += 1
 	if visible_entries != 1 or not root.get_visible_rect().encloses((app.get("secretary_panel") as Control).get_global_rect()) \
 		or (app.get("secretary_scroll") as ScrollContainer).get_h_scroll_bar().visible:
-		failures.append("При переходе к накладной или показанию должна быть открыта только одна читаемая запись без горизонтальной прокрутки")
+		failures.append("При переходе к записи %s должна быть открыта только одна читаемая запись без горизонтальной прокрутки" % evidence_id)
 
 func _click_winter_option(location: Control, state: WorldState, person_id: String, option_id: String) -> void:
 	var case_data: Dictionary = WINTER_CONVOY.case_for(state, person_id)
@@ -1650,6 +1651,106 @@ func _click_winter_option(location: Control, state: WorldState, person_id: Strin
 		failures.append("В расследовании должно быть доступно действие %s" % option_id)
 		return
 	await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), title)
+
+func _check_middle_story_report_routes(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "granary_roof", "inspect")
+	while chapter.calendar.cycle < 4:
+		chapter.advance_period()
+	chapter.story_timeline.choose(chapter, "east_gate_witness", "public")
+	while chapter.calendar.cycle < 8:
+		chapter.advance_period()
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка записки Саввы")
+	await process_frame
+	var advance := app.get("advance_button") as Button
+	var report := app.get("period_report_panel") as Control
+	var location := app.get("location_scene") as Control
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	_click(advance.get_global_rect().get_center())
+	await process_frame
+	var note := report.get("secretary_button") as Button
+	if chapter.calendar.cycle != 9 or not report.visible or not note.is_visible_in_tree() or note.text != "К записке Саввы":
+		failures.append("Настоящая девятая сводка должна предложить переход к записке Саввы")
+	else:
+		var fatigue_before := chapter.ruler_fatigue
+		var treasury_before := chapter.state_treasury
+		_click(note.get_global_rect().get_center())
+		await process_frame
+		if report.visible or not location.visible or location.get("location_id") != "temple" \
+			or location.get("active_person") != "chaplain" or location.get("active_case_id") != "savva_at_chapel" \
+			or not location.get("dialogue_layer").visible:
+			failures.append("Записку Саввы из сводки должен лично передавать Лука в храме")
+		if chapter.story_timeline.resolved.has("savva_at_chapel") or chapter.ruler_fatigue != fatigue_before \
+			or chapter.state_treasury != treasury_before:
+			failures.append("Открытие записки у Луки должно оставлять выбор и его последствия игроку")
+		var event := chapter.story_timeline.contextual_definition(chapter, "savva_at_chapel")
+		await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), str(event["choices"]["safe_passage"]))
+		var meeting: Dictionary = chapter.story_timeline.resolved.get("savva_at_chapel", {}).duplicate(true)
+		var meeting_save := CampaignSaveService.load_campaign(autosave_path)
+		if meeting.get("choice") != "safe_passage" or not location.get("dialogue_answer").visible \
+			or meeting_save == null or meeting_save.story_timeline.resolved.get("savva_at_chapel", {}).get("choice") != "safe_passage":
+			failures.append("Письменная гарантия Савве должна сразу показать результат и попасть в настоящее автосохранение")
+		var fatigue_after := chapter.ruler_fatigue
+		var resources_after := chapter.resources.duplicate(true)
+		await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Открыть запись о встрече с Саввой")
+		_check_selected_winter_evidence(app, chapter, "savva_account", "← К делам канцелярии")
+		await _click_secretary_choice(body, scroll, "← К делам канцелярии")
+		if app.get("secretary_page") != "agenda" or chapter.ruler_fatigue != fatigue_after or chapter.resources != resources_after \
+			or chapter.story_timeline.resolved.get("savva_at_chapel", {}) != meeting:
+			failures.append("Чтение записи о Савве и возврат должны сохранять единственный сделанный выбор без новых затрат")
+		app.call("_close_secretary")
+		await process_frame
+		_click(advance.get_global_rect().get_center())
+		await process_frame
+		var grain_link := report.get("secretary_button") as Button
+		if chapter.calendar.cycle != 10 or not report.visible or not grain_link.is_visible_in_tree() or grain_link.text != "К найденному зерну":
+			failures.append("После гарантии Савве десятая сводка должна вести к найденному зерну")
+		var household_before: Dictionary = chapter.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}).duplicate(true)
+		var ruta_fatigue_before := chapter.ruler_fatigue
+		var ruta_treasury_before := chapter.state_treasury
+		if await _open_latest_report_contact(report, "К Руте в храм"):
+			if report.visible or not location.visible or location.get("location_id") != "temple" \
+				or location.get("active_person") != "ruta" or location.get("active_case_id") != WITNESS_HOUSEHOLD.CASE_ID:
+				failures.append("Первый переход к Руте из десятой сводки должен сразу открывать её разговор в храме")
+			if chapter.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}) != household_before \
+				or chapter.ruler_fatigue != ruta_fatigue_before or chapter.state_treasury != ruta_treasury_before:
+				failures.append("Первый переход к Руте не должен заранее выслушивать её или выбирать помощь")
+			await _close_lowland_contact(location)
+		app.call("_open_period_report")
+		await process_frame
+		var grain_before := int(chapter.resources["grain"])
+		var grain_fatigue_before := chapter.ruler_fatigue
+		await _click_grain_report_case(app, report, "К найденному зерну", "grain_restitution", "Запечатать мешки у судей")
+		if chapter.story_timeline.resolved.has("grain_restitution") or chapter.resources["grain"] != grain_before \
+			or chapter.ruler_fatigue != grain_fatigue_before:
+			failures.append("Переход к найденному зерну должен открыть дело без автоматического распоряжения мешками")
+		await _click_secretary_choice(body, scroll, "Запечатать мешки у судей")
+		var custody: Dictionary = chapter.story_timeline.resolved.get("grain_restitution", {}).duplicate(true)
+		var custody_save := CampaignSaveService.load_campaign(autosave_path)
+		if custody.get("choice") != "court" or body.get_node_or_null("StoryResult") == null \
+			or custody_save == null or custody_save.story_timeline.resolved.get("grain_restitution", {}).get("choice") != "court":
+			failures.append("Законное хранение найденного зерна должно показать результат и сразу сохраниться")
+		var custody_fatigue := chapter.ruler_fatigue
+		var custody_resources := chapter.resources.duplicate(true)
+		await _click_secretary_choice(body, scroll, "Открыть запись о найденном зерне")
+		_check_selected_winter_evidence(app, chapter, "grain_custody", "← К распоряжению о деле")
+		await _click_secretary_choice(body, scroll, "← К распоряжению о деле")
+		if app.get("secretary_page") != "closing_case" or body.get_node_or_null("StoryResult") == null \
+			or chapter.ruler_fatigue != custody_fatigue or chapter.resources != custody_resources \
+			or chapter.story_timeline.resolved.get("grain_restitution", {}) != custody:
+			failures.append("Чтение записи о найденном зерне и возврат не должны повторно распоряжаться мешками")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.call("_close_location_scene")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+	app.get("illustrated_map").reset_overview()
 
 func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 	var chapter := WorldState.new()
@@ -1737,7 +1838,21 @@ func _check_witness_household_from_map(app: Node, original: WorldState) -> void:
 							failures.append("Последствие должно появиться сразу в разговоре с Рутой")
 						if (location.get("person_actors") as Dictionary).has("ruta"):
 							failures.append("После ответа Руты её ушедший персонаж не должен оставаться доступным в храме")
-						await _close_lowland_contact(location)
+						var reply_record: Dictionary = chapter.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}).duplicate(true)
+						var reply_save := CampaignSaveService.load_campaign(autosave_path)
+						if not reply_record.get("read_reply", false) or reply_save == null \
+							or not reply_save.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}).get("read_reply", false) \
+							or reply_save.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}).get("choice") != "work":
+							failures.append("Ответ Руты о первом взносе должен сразу попадать в настоящее автосохранение")
+						var reply_fatigue := chapter.ruler_fatigue
+						var reply_treasury := chapter.state_treasury
+						await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), "Открыть запись о долге Руты")
+						_check_selected_winter_evidence(app, chapter, "ruta_debt", "← К делам канцелярии")
+						await _click_secretary_choice(app.get("secretary_case_body"), app.get("secretary_scroll"), "← К делам канцелярии")
+						if app.get("secretary_page") != "agenda" or chapter.ruler_fatigue != reply_fatigue \
+							or chapter.state_treasury != reply_treasury or chapter.facts.get(WITNESS_HOUSEHOLD.CASE_ID, {}) != reply_record:
+							failures.append("Чтение долга Руты должно вернуть в канцелярию без повторного взноса или расхода действия")
+						app.call("_close_secretary")
 						var reopen := app.get("period_report_button") as Button
 						_click(reopen.get_global_rect().get_center())
 						await process_frame
