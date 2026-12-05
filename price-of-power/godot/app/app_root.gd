@@ -34,9 +34,25 @@ const CASE_RECORD_LINKS := {
 	"rural_repair": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	OCTOBER_CHAPTER.FIRST_CASE: {"id": "october_ford_witness", "caption": "Открыть копию накладной Марты"},
 	OCTOBER_CHAPTER.LAST_CASE: {"id": "october_ford_review", "caption": "Открыть запись о разборе"},
+	OCTOBER_CHAPTER.NEXT_CASE: {"id": "october_next_convoy", "caption": "Открыть запись о новом обозе"},
+	OCTOBER_CHAPTER.FINAL_CASE: {"id": "october_winter_stores", "caption": "Открыть запись о зимнем запасе"},
+	"october_flour_receipt": {"id": "october_flour_receipt", "caption": "Открыть расписку пекарей"},
 	"mill_account": {"id": "october_milling_invoice", "caption": "Открыть запись о расчёте"},
 	"gate_shelter": {"id": "october_gate_shelter", "caption": "Открыть запись о ночлеге"},
+	"market_debt": {"id": "october_market_debt", "caption": "Открыть расписку с торга"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
+}
+const OCTOBER_VISITS := {
+	OCTOBER_CHAPTER.FIRST_CASE: {
+		"location": "granary", "person": "granary_keeper", "title": "Накладная у Марты",
+		"caption": "К Марте в амбары", "action": "Сверить накладную с Мартой",
+		"brief": "Марта откладывает книгу выдачи. «У меня здесь копия описи того груза. Давайте сверим, пока она под рукой»."
+	},
+	OCTOBER_CHAPTER.NEXT_CASE: {
+		"location": "market", "person": "miron", "title": "Расписки у рыночных весов",
+		"caption": "К Мирону на рынок", "action": "Сверить вес у Мирона",
+		"brief": "Мирон машет вам у весов. «С брода принесли запись о грузе. Купец с пекарями здесь. Давайте сверим, кто за что заплатил»."
+	}
 }
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
@@ -1778,6 +1794,7 @@ func _add_seal_dossier() -> void:
 		"autumn_case":
 			back.text = "← К осеннему расчёту" if autumn_case_id == "miller_work" else "← К осеннему решению"
 		"october_case": back.text = "← К октябрьскому делу"
+		"october_chapter": back.text = "← К делам октября"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2176,7 +2193,10 @@ func _begin_october_chapter() -> void:
 
 func _add_october_chapter() -> void:
 	var complete := OCTOBER_CHAPTER.is_complete(state)
-	secretary_title.text = "Итог первых недель октября" if complete else OCTOBER_CHAPTER.TITLE
+	var current_week := OCTOBER_CHAPTER.week(state)
+	secretary_title.text = OCTOBER_CHAPTER.TITLE
+	if complete:
+		secretary_title.text = "Итог первых недель октября" if current_week == 2 else "Итог октября"
 	secretary_introduction.text = OCTOBER_CHAPTER.date_caption(state)
 	resolve_opening_button.hide()
 	var previous_cases: Array[Dictionary] = []
@@ -2184,23 +2204,33 @@ func _add_october_chapter() -> void:
 	for entry: Dictionary in OCTOBER_CHAPTER.entries(state):
 		var case_id: String = entry["id"]
 		if entry.has("record"):
-			previous_cases.push_front(entry)
+			previous_cases.append(entry)
 		else:
 			_add_secretary_button(str(entry["title"]), _open_october_case.bind(case_id))
-			optional_pending = optional_pending or case_id not in [OCTOBER_CHAPTER.FIRST_CASE, OCTOBER_CHAPTER.LAST_CASE]
+			optional_pending = optional_pending or case_id != OCTOBER_CHAPTER.current_case_id(state)
 	if complete:
 		_add_secretary_text(OCTOBER_CHAPTER.closing_scene(state)).name = "OctoberClosingScene"
+		if OCTOBER_CHAPTER.can_extend(state):
+			_add_secretary_button("Продолжить до конца октября", _extend_october_chapter)
+		else:
+			var receipt := _available_record_link("october_flour_receipt")
+			if not receipt.is_empty():
+				_add_secretary_button(receipt["caption"], _set_seal_dossier.bind(true, "october_chapter", receipt["id"]))
 	elif OCTOBER_CHAPTER.can_advance(state):
-		var final_week := OCTOBER_CHAPTER.week(state) == 2
 		if optional_pending:
-			var pending_text := "Просьба о ночлеге останется в открытых делах." if final_week else "Мельник уйдёт без расчёта. Долг останется в книге."
+			var pending_text: String = {
+				1: "Мельник уйдёт без расчёта. Долг останется в книге.",
+				2: "Просьба о ночлеге останется в открытых делах.",
+				3: "Мельник огласит расписку на торге, если двор оставит его без ответа."
+			}.get(current_week, "")
 			_add_secretary_text(pending_text, Color("d9bd72"))
-		var next := "Подвести итог октября" if final_week else "К следующей неделе октября"
+		var next := "Подвести итог октября" if current_week in [2, OCTOBER_CHAPTER.FINAL_WEEK] else "К следующей неделе октября"
 		_add_secretary_button(next, _advance_october_chapter)
 	for message: String in OCTOBER_CHAPTER.missed_requests(state):
 		_add_secretary_text(message, Color("d9bd72"))
 	if not previous_cases.is_empty():
 		_add_secretary_text("Принятые решения", Color("d9bd72"))
+		previous_cases.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["record"]["sequence"]) > int(b["record"]["sequence"]))
 		for entry: Dictionary in previous_cases:
 			_add_secretary_button(str(entry["title"]) + " · решение записано", _open_october_case.bind(entry["id"]))
 	var obligations := CHAPTER_OBLIGATIONS.entries(state)
@@ -2227,12 +2257,14 @@ func _add_october_case() -> void:
 		_add_case_result(record, "OctoberCaseResult")
 	else:
 		_add_secretary_text(str(entry["context"]))
-		if october_case_id == OCTOBER_CHAPTER.FIRST_CASE and OCTOBER_CHAPTER.can_visit_granary(state):
-			_add_secretary_button("К Марте в амбары", _visit_october_marta)
+		if _october_visit_available(october_case_id):
+			_add_secretary_button(OCTOBER_VISITS[october_case_id]["caption"], _visit_october_contact.bind(october_case_id))
 		_add_case_options(entry["options"], _choose_october_option)
 	var evidence := _available_record_link(october_case_id)
 	if not evidence.is_empty():
 		_add_secretary_button(evidence["caption"], _set_seal_dossier.bind(true, "october_case", evidence["id"]))
+	if october_case_id == OCTOBER_CHAPTER.NEXT_CASE and not OCTOBER_CHAPTER.market_note(state).is_empty():
+		_add_secretary_button("Открыть запись у рыночных весов", _set_seal_dossier.bind(true, "october_case", "october_market_note"))
 
 func _choose_october_option(choice_id: String) -> void:
 	if OCTOBER_CHAPTER.choose(state, october_case_id, choice_id).is_empty():
@@ -2245,39 +2277,53 @@ func _advance_october_chapter() -> void:
 	if not OCTOBER_CHAPTER.advance(state):
 		return
 	_play_ui_sound("period")
-	_autosave_with_notice("Запись о переправе внесена в летопись." if OCTOBER_CHAPTER.is_complete(state) else "Началась вторая неделя октября.")
+	_autosave_with_notice("Распоряжение внесено в летопись." if OCTOBER_CHAPTER.is_complete(state) else OCTOBER_CHAPTER.date_caption(state))
 	_set_secretary_page("october_chapter")
 
-func _visit_october_marta() -> void:
-	if not OCTOBER_CHAPTER.can_visit_granary(state):
+func _extend_october_chapter() -> void:
+	if not OCTOBER_CHAPTER.extend(state):
+		return
+	_play_ui_sound("period")
+	_autosave_with_notice("С переправы пришёл новый обоз.")
+	_set_secretary_page("october_chapter")
+
+func _october_visit_available(case_id: String) -> bool:
+	if case_id == OCTOBER_CHAPTER.FIRST_CASE:
+		return OCTOBER_CHAPTER.can_visit_granary(state)
+	return case_id == OCTOBER_CHAPTER.NEXT_CASE and OCTOBER_CHAPTER.can_visit_market(state)
+
+func _visit_october_contact(case_id: String) -> void:
+	if not _october_visit_available(case_id):
 		return
 	_close_secretary()
-	_open_location_scene("granary")
-	_show_october_marta()
+	_open_location_scene(OCTOBER_VISITS[case_id]["location"])
+	_show_october_contact(case_id)
 
-func _show_october_marta() -> void:
-	var person_id := "granary_keeper"
-	var marta: CharacterState = state.characters[person_id]
+func _show_october_contact(case_id: String) -> void:
+	var visit: Dictionary = OCTOBER_VISITS[case_id]
+	var person_id: String = visit["person"]
+	var character: CharacterState = state.characters[person_id]
 	var profile: Dictionary = state.conversations.profile(person_id, state)
-	var note := OCTOBER_CHAPTER.granary_note(state)
-	var next_action := {"caption": "Сверить накладную с Мартой", "callback": _inspect_october_shipment}
+	var note := OCTOBER_CHAPTER.granary_note(state) if case_id == OCTOBER_CHAPTER.FIRST_CASE else OCTOBER_CHAPTER.market_note(state)
+	var next_action := {"caption": visit["action"], "callback": _inspect_october_shipment.bind(case_id)}
 	if not note.is_empty():
-		next_action = {"caption": "Вернуться к делу о переправе", "callback": _return_from_october_marta}
-	location_scene.show_dialogue(person_id, marta, profile, {
-		"case": {"id": "october_granary", "title": "Накладная у Марты",
-			"brief": "Марта откладывает книгу выдачи. «У меня здесь копия описи того груза. Давайте сверим, пока она под рукой»." if note.is_empty() else ""},
+		next_action = {"caption": "Вернуться к делу о переправе", "callback": _return_from_october_contact.bind(case_id)}
+	location_scene.show_dialogue(person_id, character, profile, {
+		"case": {"id": case_id, "title": visit["title"], "brief": visit["brief"] if note.is_empty() else ""},
 		"answer": note, "next_action": next_action
 	})
 
-func _inspect_october_shipment() -> void:
-	if OCTOBER_CHAPTER.visit_granary(state).is_empty():
+func _inspect_october_shipment(case_id: String) -> void:
+	var first := case_id == OCTOBER_CHAPTER.FIRST_CASE
+	var note := OCTOBER_CHAPTER.visit_granary(state) if first else OCTOBER_CHAPTER.visit_market(state)
+	if note.is_empty():
 		return
-	_autosave_with_notice("Копия накладной приложена к делу.")
-	_show_october_marta()
+	_autosave_with_notice("Копия накладной приложена к делу." if first else "Запись у весов приложена к делу.")
+	_show_october_contact(case_id)
 
-func _return_from_october_marta() -> void:
+func _return_from_october_contact(case_id: String) -> void:
 	_close_location_scene()
-	_open_october_case(OCTOBER_CHAPTER.FIRST_CASE)
+	_open_october_case(case_id)
 
 func _autosave_with_notice(notice: String) -> void:
 	var error := _write_autosave()
@@ -2565,8 +2611,10 @@ func _close_location_scene() -> void:
 func _open_character_dialogue(person_id: String, requested_topic: String = "") -> void:
 	if not location_scene.visible or person_id not in state.conversations.people_at(selected_location_id, state):
 		return
-	if person_id == "granary_keeper" and requested_topic.is_empty() and OCTOBER_CHAPTER.can_visit_granary(state):
-		_show_october_marta()
+	var main_case := OCTOBER_CHAPTER.current_case_id(state)
+	var visit: Dictionary = OCTOBER_VISITS.get(main_case, {})
+	if requested_topic.is_empty() and visit.get("person") == person_id and _october_visit_available(main_case):
+		_show_october_contact(main_case)
 		return
 	var cases: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 	var case_data := _find_dialogue_case(cases, requested_topic)
@@ -3947,8 +3995,10 @@ func _refresh_map_guidance() -> void:
 			var stop := WITNESS_HOUSEHOLD.case_for(state, WITNESS_HOUSEHOLD.TRACKING_STOPS[location_id])
 			if not stop.is_empty():
 				topics.append({"location_id": location_id, "label": stop["title"]})
-	if OCTOBER_CHAPTER.can_visit_granary(state):
-		topics.append({"location_id": "granary", "label": "Накладная у Марты"})
+	var october_case := OCTOBER_CHAPTER.current_case_id(state)
+	if _october_visit_available(october_case):
+		var visit: Dictionary = OCTOBER_VISITS[october_case]
+		topics.append({"location_id": visit["location"], "label": visit["title"]})
 	illustrated_map.update_conversation_markers(topics)
 
 	tracked_task_locations.assign(task.get("stops", []))
@@ -3974,12 +4024,15 @@ func _refresh_map_guidance() -> void:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
 func _campaign_map_step() -> Dictionary:
+	if OCTOBER_CHAPTER.can_extend(state):
+		return {"text": "К броду подходит следующий обоз.", "caption": "К продолжению октября", "action": "october_chapter"}
 	if OCTOBER_CHAPTER.is_started(state) and not OCTOBER_CHAPTER.is_complete(state):
-		var main_case := OCTOBER_CHAPTER.FIRST_CASE if OCTOBER_CHAPTER.week(state) == 1 else OCTOBER_CHAPTER.LAST_CASE
+		var main_case := OCTOBER_CHAPTER.current_case_id(state)
 		var entry := OCTOBER_CHAPTER.case_for(state, main_case)
 		if entry.has("options"):
-			return {"text": entry["title"], "caption": "К делу о переправе", "action": "october_case", "case": main_case}
-		return {"text": "Распоряжение о переправе записано.", "caption": "К делам недели", "action": "october_chapter"}
+			var caption := "К зимнему запасу" if main_case == OCTOBER_CHAPTER.FINAL_CASE else "К делу о переправе"
+			return {"text": entry["title"], "caption": caption, "action": "october_case", "case": main_case}
+		return {"text": "Распоряжение записано.", "caption": "К делам недели", "action": "october_chapter"}
 	if AUTUMN_COUNCIL.has_pending_business(state):
 		var guidance := "В совете ждут ответа по осенним делам."
 		if AUTUMN_COUNCIL.pending_count(state) == 0:

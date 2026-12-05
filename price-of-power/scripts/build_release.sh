@@ -18,8 +18,15 @@ release_dir="$(mktemp -d "$build_dir/.release.XXXXXX")"
 trap 'rm -rf -- "$release_dir"' EXIT
 
 godot --headless --path "$project_dir" --import
-godot --headless --path "$project_dir" --script res://tests/test_runner.gd
-godot --headless --path "$project_dir" --script res://tests/ui_layout_test.gd
+for suite in test_runner ui_layout_test; do
+  suite_log="$release_dir/$suite.log"
+  if ! godot --headless --path "$project_dir" --script "res://tests/$suite.gd" > "$suite_log" 2>&1 ||
+     grep -Eq '^SCRIPT ERROR:|Parse Error:' "$suite_log"; then
+    cat "$suite_log" >&2
+    exit 1
+  fi
+  cat "$suite_log"
+done
 
 check_launch() {
   local log="$release_dir/launch.log"

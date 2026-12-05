@@ -2,7 +2,9 @@ extends RefCounted
 
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
+const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
+const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -145,7 +147,8 @@ static func _add_october_records(result: Array[Dictionary], state: WorldState) -
 	var witness := str(chapter.get("granary_note", ""))
 	if not witness.is_empty():
 		result.append(_entry("Весовая записка Марты", "Найдена при осмотре груза", witness, "october_ford_witness"))
-	var review: Dictionary = chapter.get("records", {}).get("ford_review", {})
+	var records: Dictionary = chapter.get("records", {})
+	var review: Dictionary = records.get("ford_review", {})
 	if not review.is_empty():
 		var title := str(review.get("title", "Октябрьская переправа"))
 		result.append(_entry(title, "Октябрьское решение", str(review["outcome"]), "october_ford_review"))
@@ -155,6 +158,24 @@ static func _add_october_records(result: Array[Dictionary], state: WorldState) -
 	var shelter := _october_shelter_entry(state.facts)
 	if not shelter.is_empty():
 		result.append(shelter)
+	var market_note := str(chapter.get("market_note", ""))
+	if not market_note.is_empty():
+		result.append(_entry("Записка с рынка о новом обозе", "Записано на рынке", market_note, "october_market_note"))
+	var convoy: Dictionary = records.get("next_ford_convoy", {})
+	if not convoy.is_empty():
+		result.append(_entry(str(convoy["title"]), "Распоряжение об обозе", str(convoy["outcome"]), "october_next_convoy"))
+	var fair := _october_market_debt_entry(state.facts)
+	if not fair.is_empty():
+		result.append(fair)
+	var winter: Dictionary = records.get("winter_stores", {})
+	if not winter.is_empty():
+		result.append(_entry(str(winter["title"]), "Распоряжение о зимних запасах", str(winter["outcome"]), "october_winter_stores"))
+	var intake: Dictionary = state.facts.get(OCTOBER_WINTER_STORE.FACT, {})
+	var received := int(intake.get("merchant_flour_received", 0))
+	if received > 0:
+		var amount := RESOURCE_PRICE.caption({"grain": received}).replace("зерна", "муки")
+		var receipt := "К концу четвёртой недели купец довёз остаток из обоза. Покупатели сверили вес. В расписке — %s." % amount
+		result.append(_entry("Расписка о последней партии муки", "Доставлено покупателям", receipt, "october_flour_receipt"))
 
 static func _october_milling_entry(state: WorldState) -> Dictionary:
 	const TITLE := "Октябрьский расчёт за зимний помол"
@@ -168,8 +189,25 @@ static func _october_milling_entry(state: WorldState) -> Dictionary:
 			var amount := RESOURCE_PRICE.caption({"grain": int(payment["grain"])})
 			return _entry(TITLE, "Счёт закрыт зерном", "Мельник принял зерно из княжеского амбара в счёт остатка по сентябрьской расписке. В расходной книге — %s." % amount, ID)
 		"acknowledged":
-			var remaining := _milling_coins(OCTOBER_MILL.outstanding_balance(state))
+			var remaining := _milling_coins(int(payment.get("remaining", OCTOBER_MILL.outstanding_balance(state))))
 			return _entry(TITLE, "Просрочка признана", "Марек выдал работникам копию записи о долге. Остаток к выплате — %s. Нового срока в записи нет." % remaining, ID)
+	return {}
+
+static func _october_market_debt_entry(facts: Dictionary) -> Dictionary:
+	const TITLE := "Зимний помол. Запись октябрьского торга"
+	const ID := "october_market_debt"
+	var payment: Dictionary = facts.get(OCTOBER_MARKET_DEBT.FACT, {})
+	match str(payment.get("status", "")):
+		"treasury_paid":
+			var amount := _milling_coins(int(payment["treasury_paid"]))
+			return _entry(TITLE, "Казна закрыла счёт", "Мельник получил деньги на торге и вернул расписку. По старому счёту расход казны — %s." % amount, ID)
+		"guild_settled":
+			var amount := _milling_coins(int(payment["guild_paid"]))
+			var fairs := int(payment["stall_market_days"])
+			return _entry(TITLE, "Цех закрыл счёт", "Мельник расписался в получении. Хлебный цех внёс %s и получил княжескую лавку без платы на %d ближайших торга." % [amount, fairs], ID)
+		"unpaid":
+			var remaining := _milling_coins(int(payment["remaining"]))
+			return _entry(TITLE, "Счёт остаётся открытым", "Марек подтвердил сумму при старшинах на торге. Мельник не получил платы. Остаток — %s." % remaining, ID)
 	return {}
 
 static func _october_shelter_entry(facts: Dictionary) -> Dictionary:

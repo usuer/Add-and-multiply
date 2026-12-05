@@ -18,6 +18,7 @@ const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const OCTOBER := preload("res://simulation/october_chapter.gd")
 const OCTOBER_CONVOY := preload("res://simulation/october_convoy.gd")
 const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
+const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 
 var failures: Array[String] = []
 
@@ -122,9 +123,13 @@ func _initialize() -> void:
 	_test_october_shipment_and_review_resolve_once()
 	_test_october_milling_pays_the_actual_balance()
 	_test_october_shelter_follows_september_permits()
+	_test_october_extension_resumes_legacy_endings()
+	_test_next_ford_convoy_uses_the_previous_inspection()
+	_test_winter_stores_keep_the_deliveries_separate()
+	_test_market_debt_follows_actual_unpaid_accounts()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 101 checks")
+		print("PASS Godot foundation: 105 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -400,6 +405,285 @@ func _test_october_shelter_follows_september_permits() -> void:
 			"Семьи замечают пропущенное распоряжение о ночлеге, и казна не платит за невыданное жильё")
 	_expect(not contexts[0].is_empty() and not contexts[1].is_empty() and contexts[0] != contexts[1],
 		"В разговоре должно быть понятно, где семьи ночевали и на каких условиях входили в город")
+
+func _october_second_week_fixture(review: String = "double_sign") -> WorldState:
+	var state := WorldState.new()
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("partial")
+	state.opening_decision.resolve(state)
+	while state.advance_period():
+		pass
+	_expect(not AUTUMN_COUNCIL.choose(state, "court", "copy_shift_orders").is_empty()
+		and OCTOBER.begin(state), "Первые недели октября наследуют сыгранную летнюю главу и сентябрьское решение")
+	_play_october_first_half(state, review)
+	return state
+
+func _play_october_first_half(state: WorldState, review: String) -> void:
+	if review == "compare_receipts":
+		_expect(not OCTOBER.visit_granary(state).is_empty(), "Сверка записей опирается на личное наблюдение Марты")
+	_expect(not OCTOBER.choose(state, "ford_shipment", "hold").is_empty() and OCTOBER.advance(state)
+		and not OCTOBER.choose(state, "ford_review", review).is_empty() and OCTOBER.advance(state),
+		"Старое окончание второй недели достижимо через действительные октябрьские решения")
+
+func _test_october_extension_resumes_legacy_endings() -> void:
+	var fresh := WorldState.new()
+	var before := fresh.to_data()
+	_expect(not OCTOBER.can_extend(fresh) and not OCTOBER.extend(fresh) and fresh.to_data() == before,
+		"Нельзя пропустить сентябрь и первые две недели октября")
+	var legacy := _october_second_week_fixture()
+	var closure := OCTOBER.closing_scene(legacy)
+	var path := "user://test_october_legacy_%d.json" % OS.get_process_id()
+	_expect(CampaignSaveService.save_campaign(legacy, path) == OK,
+		"Завершённые первые две недели можно загрузить со старой даты")
+	legacy = CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if legacy == null:
+		_expect(false, "Старое сохранение октября должно открыться")
+		return
+	_expect(OCTOBER.week(legacy) == 2 and OCTOBER.is_complete(legacy) and OCTOBER.closing_scene(legacy) == closure
+		and OCTOBER.can_extend(legacy) and not OCTOBER.can_visit_market(legacy)
+		and OCTOBER.case_for(legacy, "next_ford_convoy").is_empty(),
+		"Старое окончание остаётся доступным до явного перехода к третьей неделе")
+	var summer := legacy.campaign_outcome.to_data()
+	var timeline := legacy.story_timeline.to_data()
+	var september: Dictionary = legacy.facts.get("autumn_council", {}).duplicate(true)
+	var previous: Dictionary = legacy.facts["october_chapter"]["records"].duplicate(true)
+	var calendar := legacy.calendar.to_data()
+	var treasury := legacy.state_treasury
+	var resources := legacy.resources.duplicate(true)
+	_expect(OCTOBER.extend(legacy) and OCTOBER.week(legacy) == 3 and not OCTOBER.is_complete(legacy)
+		and OCTOBER.current_case_id(legacy) == "next_ford_convoy" and not OCTOBER.can_advance(legacy)
+		and OCTOBER.case_for(legacy, "winter_stores").is_empty(),
+		"Продолжение открывает только текущий обоз, а зимнее снабжение ждёт следующей недели")
+	_expect(legacy.calendar.to_data() == calendar and legacy.campaign_outcome.to_data() == summer
+		and legacy.story_timeline.to_data() == timeline
+		and legacy.facts.get("autumn_council", {}) == september
+		and legacy.facts["october_chapter"]["records"] == previous
+		and legacy.state_treasury == treasury and legacy.resources == resources,
+		"Продолжение не начисляет запас и ничего не меняет в принятых ранее решениях")
+	before = legacy.to_data()
+	_expect(not OCTOBER.can_extend(legacy) and not OCTOBER.extend(legacy) and not OCTOBER.advance(legacy)
+		and OCTOBER.choose(legacy, "ford_review", "guild_bond").is_empty()
+		and OCTOBER.choose(legacy, "winter_stores", "").is_empty() and legacy.to_data() == before,
+		"Закрытый разбор нельзя переиграть, а третью неделю нельзя пропустить до распоряжения")
+
+func _test_next_ford_convoy_uses_the_previous_inspection() -> void:
+	var contexts: Array[String] = []
+	for rule: Array in [["public_hearing", "public"], ["double_sign", "joint"], ["guild_bond", "guild"], ["compare_receipts", "weight_receipt"]]:
+		var legacy := _october_second_week_fixture(rule[0])
+		var review: Dictionary = legacy.facts.get(OCTOBER_CONVOY.REVIEW_FACT, {}).duplicate(true)
+		_expect(review.get("register") == rule[1] and OCTOBER.extend(legacy),
+			"Новый обоз следует после действительно установленного правила на переправе")
+		var context := str(OCTOBER.case_for(legacy, "next_ford_convoy").get("context", ""))
+		if not context.is_empty() and context not in contexts:
+			contexts.append(context)
+		var initial := legacy.to_data()
+		_expect(not OCTOBER.case_for(legacy, "next_ford_convoy").get("options", {}).has("square_weights")
+			and _dossier_entry(legacy, "october_market_note").is_empty()
+			and _dossier_entry(legacy, "october_next_convoy").is_empty()
+			and OCTOBER.choose(legacy, "next_ford_convoy", "square_weights").is_empty() and legacy.to_data() == initial,
+			"Рыночную сверку нельзя использовать до встречи с Мироном")
+		_expect(OCTOBER.can_visit_market(legacy) and not OCTOBER.visit_market(legacy).is_empty()
+			and not OCTOBER.market_note(legacy).is_empty() and legacy.state_treasury == initial["state_treasury"]
+			and legacy.resources == initial["resources"] and legacy.ruler_fatigue == initial["ruler_fatigue"]
+			and not OCTOBER.case_for(legacy, "next_ford_convoy").has("record"),
+			"Осмотр на рынке добавляет зацепку и оставляет решение игроку без расходов")
+		var inspected := WorldState.from_data(legacy.to_data())
+		var after_visit := inspected.to_data()
+		_expect(not OCTOBER.can_visit_market(inspected) and OCTOBER.visit_market(inspected).is_empty()
+			and inspected.to_data() == after_visit and OCTOBER.market_note(inspected) == OCTOBER.market_note(legacy)
+			and _dossier_entry(inspected, "october_market_note").get("text") == OCTOBER.market_note(legacy),
+			"После загрузки рыночное наблюдение уже известно и повторно не засчитывается")
+		if rule[1] == "weight_receipt":
+			inspected.state_treasury = 3
+			inspected.resources["wood"] = 4
+			_expect(not OCTOBER.choose(inspected, "next_ford_convoy", "repair_ramp").is_empty()
+				and int(inspected.facts.get("october_next_convoy", {}).get("delivered", -1)) == 6,
+				"Подписанная на рынке отметка снимает задержку последнего мешка перед платным ремонтом")
+		for route: Array in [["repair_ramp", 3, 4], ["ferry", 2, 0], ["rotation", 0, 0], ["square_weights", 0, 0]]:
+			var visited: bool = route[0] == "square_weights"
+			var branch := WorldState.from_data(after_visit if visited else initial)
+			var gold := int(route[1])
+			var wood := int(route[2])
+			if gold > 0:
+				branch.state_treasury = gold - 1
+				branch.resources["wood"] = wood
+				var before := branch.to_data()
+				_expect(OCTOBER.choose(branch, "next_ford_convoy", route[0]).is_empty() and branch.to_data() == before,
+					"Недостаток монет не списывает древесину и не пропускает груз")
+			if wood > 0:
+				branch.state_treasury = gold
+				branch.resources["wood"] = wood - 1
+				var before := branch.to_data()
+				_expect(OCTOBER.choose(branch, "next_ford_convoy", route[0]).is_empty() and branch.to_data() == before,
+					"Недостаток древесины не списывает монеты")
+			branch.state_treasury = gold
+			branch.resources["wood"] = wood
+			branch.resources["grain"] = 5
+			var result := OCTOBER.choose(branch, "next_ford_convoy", route[0])
+			var transport: Dictionary = branch.facts.get("october_next_convoy", {})
+			var delivered := {"repair_ramp": 5 if rule[1] == "weight_receipt" else 6, "ferry": 4, "rotation": 3, "square_weights": 4}
+			_expect(not result.is_empty() and branch.state_treasury == 0 and int(branch.resources["wood"]) == 0
+				and int(branch.resources["grain"]) == 5 and transport.get("register") == rule[1]
+				and int(transport.get("delivered", -1)) == int(delivered[route[0]])
+				and int(transport.get("pending", -1)) == 6 - int(delivered[route[0]]),
+				"Решение точно списывает расходы, различает доставленную и задержанную муку и не тратит княжеское зерно")
+			var receipt: Dictionary = OCTOBER.case_for(branch, "next_ford_convoy").get("record", {})
+			var snapshot := branch.to_data()
+			_expect(receipt.get("outcome") == result and receipt.get("choice") == route[0] and int(receipt.get("week", 0)) == 3
+				and branch.facts.get(OCTOBER_CONVOY.REVIEW_FACT) == review
+				and _dossier_entry(branch, "october_next_convoy").get("text") == result
+				and OCTOBER.choose(branch, "next_ford_convoy", "rotation").is_empty() and branch.to_data() == snapshot,
+				"Принятое распоряжение защищено от повтора, а прежнее правило сохранено в протоколе")
+	_expect(contexts.size() == 4, "Очередь у брода объясняется каждым из четырёх сыгранных правил")
+
+func _test_winter_stores_keep_the_deliveries_separate() -> void:
+	var legacy := _october_second_week_fixture()
+	_expect(OCTOBER.extend(legacy), "Зимний запас открывается после продолжения октября")
+	var initial := legacy.to_data()
+	for route: String in ["rotation", "repair_ramp"]:
+		var state := WorldState.from_data(initial)
+		state.state_treasury = 3
+		state.resources["wood"] = 4
+		_expect(not OCTOBER.choose(state, "next_ford_convoy", route).is_empty() and OCTOBER.can_advance(state),
+			"Четвёртая неделя ждёт действительного приказа по обозу")
+		var shipment: Dictionary = state.facts.get("october_next_convoy", {}).duplicate(true)
+		var pending := int(shipment.get("pending", -1))
+		var treasury := state.state_treasury
+		var resources := state.resources.duplicate(true)
+		_expect(OCTOBER.advance(state) and OCTOBER.week(state) == 4 and not OCTOBER.is_complete(state)
+			and OCTOBER.current_case_id(state) == "winter_stores" and not OCTOBER.can_advance(state)
+			and not OCTOBER.can_visit_market(state) and state.state_treasury == treasury and state.resources == resources
+			and _dossier_entry(state, "october_winter_stores").is_empty(),
+			"Простой переход недели не списывает ресурсы и не заменяет приказ об устройстве запаса")
+		var week_four := state.to_data()
+		var coda: Array[String] = []
+		for order: Array in [["protect_reserve", 3, 0, "shelves"], ["bread_now", 0, 3, "granary"], ["guard_reserve", 0, 0, "guardroom"]]:
+			var branch := WorldState.from_data(week_four)
+			var wood := int(order[1])
+			var grain := int(order[2])
+			branch.state_treasury = 0
+			branch.resources["wood"] = maxi(0, wood - 1)
+			branch.resources["grain"] = maxi(0, grain - 1)
+			if wood > 0 or grain > 0:
+				var before := branch.to_data()
+				_expect(OCTOBER.choose(branch, "winter_stores", order[0]).is_empty() and branch.to_data() == before,
+					"Недостача ресурсов не вызывает частичной выдачи или повторной доставки")
+			branch.resources["wood"] = wood
+			branch.resources["grain"] = grain
+			var outcome := OCTOBER.choose(branch, "winter_stores", order[0])
+			var winter: Dictionary = branch.facts.get("october_winter_stores", {})
+			_expect(not outcome.is_empty() and int(branch.resources["wood"]) == 0 and int(branch.resources["grain"]) == 0
+				and branch.state_treasury == 0 and winter.get("storage") == order[3]
+				and int(winter.get("crown_grain_issued", -1)) == grain
+				and int(winter.get("merchant_flour_received", -1)) == 0
+				and int(winter.get("merchant_flour_final", -1)) == int(shipment.get("delivered", -1))
+				and branch.facts.get("october_next_convoy") == shipment
+				and _dossier_entry(branch, "october_winter_stores").get("text") == outcome
+				and _dossier_entry(branch, "october_flour_receipt").is_empty()
+				and str(CHAPTER_OBLIGATIONS.entries(branch)).contains("Мука с нового обоза") == (pending > 0),
+				"Зимнее распоряжение списывает княжеское зерно, а ожидаемая мука остаётся отдельной поставкой")
+			_expect(OCTOBER.advance(branch) and OCTOBER.is_complete(branch) and OCTOBER.week(branch) == 4
+				and not OCTOBER.can_extend(branch) and not OCTOBER.can_advance(branch),
+				"После снабжения есть самостоятельный финал октября без повторного хода")
+			winter = branch.facts.get("october_winter_stores", {})
+			_expect(int(winter.get("merchant_flour_received", -1)) == pending
+				and int(winter.get("merchant_flour_final", -1)) == int(shipment.get("total", -1))
+				and branch.facts.get("october_next_convoy") == shipment
+				and branch.state_treasury == 0 and int(branch.resources["grain"]) == 0 and int(branch.resources["wood"]) == 0
+				and _dossier_entry(branch, "october_flour_receipt").is_empty() == (pending == 0)
+				and not str(CHAPTER_OBLIGATIONS.entries(branch)).contains("Мука с нового обоза"),
+				"Остаток купеческой муки подтверждается в конце недели без расходов или удвоения складского остатка")
+			var closing := OCTOBER.closing_scene(branch)
+			if not closing.is_empty() and closing not in coda:
+				coda.append(closing)
+			if route == "rotation" and order[0] == "guard_reserve":
+				var path := "user://test_october_month_%d.json" % OS.get_process_id()
+				_expect(CampaignSaveService.save_campaign(branch, path) == OK,
+					"Финал октября сохраняется вместе с обеими поставками")
+				var restored := CampaignSaveService.load_campaign(path)
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+				if restored == null:
+					_expect(false, "Сохранённый финал октября должен открываться")
+					continue
+				var snapshot := restored.to_data()
+				var receipt: Dictionary = OCTOBER.case_for(restored, "winter_stores").get("record", {})
+				_expect(OCTOBER.closing_scene(restored) == closing and receipt.get("choice") == order[0]
+					and int(receipt.get("week", 0)) == 4 and OCTOBER.choose(restored, "winter_stores", "guard_reserve").is_empty()
+					and not OCTOBER.advance(restored) and not OCTOBER.extend(restored) and restored.to_data() == snapshot,
+					"Загрузка открывает записанный исход без возможности снова выдать запасы или начать закрытую неделю")
+		_expect(coda.size() == 3, "Заключительная сцена различает все три распоряжения о зимнем запасе")
+
+func _test_market_debt_follows_actual_unpaid_accounts() -> void:
+	var summer := _milling_restitution_fixture()
+	_expect(summer.story_timeline.choose(summer, "grain_restitution", "villages"),
+		"Счёт за зимний помол начинается с реального возврата мешков деревням")
+	while summer.advance_period():
+		pass
+	_expect(not AUTUMN_COUNCIL.choose(summer, "court", "copy_shift_orders").is_empty(),
+		"Поздний торг сохраняет установленный порядок после сентябрьского суда")
+	var september_start := summer.to_data()
+	for terms: Array in [["installments", 2], ["extend", 4]]:
+		var chapter := WorldState.from_data(september_start)
+		var due := int(terms[1])
+		chapter.state_treasury = 4
+		_expect(not AUTUMN_COUNCIL.choose(chapter, "miller_work", terms[0]).is_empty() and OCTOBER.begin(chapter),
+			"Расчёт на торге сохраняет остаток долга после сентябрьской отсрочки или частичной оплаты")
+		var week_one := chapter.to_data()
+		for prior_choice: String in ["pay_now", "acknowledge", ""]:
+			var state := WorldState.from_data(week_one)
+			state.state_treasury = due
+			if not prior_choice.is_empty():
+				_expect(not OCTOBER.choose(state, "mill_account", prior_choice).is_empty(),
+					"Первая встреча у мельницы действительно завершается выбранным способом")
+			_play_october_first_half(state, "double_sign")
+			_expect(OCTOBER.extend(state), "Мельник может прийти на торг в продолжении октября")
+			var available := OCTOBER.case_for(state, "market_debt")
+			if prior_choice == "pay_now":
+				_expect(available.is_empty() and OCTOBER_MARKET_DEBT.outstanding_balance(state) == 0,
+					"Оплаченная работа не предъявляется снова на торге")
+				continue
+			var historical: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {}).duplicate(true)
+			var early_receipt: Dictionary = state.facts.get(OCTOBER_MILL.FACT, {}).duplicate(true)
+			state.state_treasury = due - 1
+			var initial := state.to_data()
+			_expect(not available.is_empty() and OCTOBER_MARKET_DEBT.outstanding_balance(state) == due
+				and _dossier_entry(state, "october_market_debt").is_empty()
+				and OCTOBER.choose(state, "market_debt", "pay_now").is_empty() and state.to_data() == initial,
+				"Поздний торг показывает именно непогашенный остаток и отклоняет неполную оплату")
+			for option: Array in [["pay_now", due, 0, 0, 0], ["lease_stall", 0, due, 0, due], ["leave_open", 0, 0, due, 0]]:
+				var branch := WorldState.from_data(initial)
+				branch.state_treasury = int(option[1])
+				var resources := branch.resources.duplicate(true)
+				_expect(not OCTOBER.choose(branch, "market_debt", option[0]).is_empty(),
+					"У просроченного требования три действительных исхода, в том числе при пустой казне")
+				var payment: Dictionary = branch.facts.get(OCTOBER_MARKET_DEBT.FACT, {})
+				_expect(branch.state_treasury == 0 and branch.resources == resources
+					and int(payment.get("treasury_paid", -1)) == int(option[1]) and int(payment.get("guild_paid", -1)) == int(option[2])
+					and OCTOBER_MARKET_DEBT.outstanding_balance(branch) == int(option[3])
+					and int(payment.get("stall_market_days", -1)) == int(option[4])
+					and branch.facts.get(MILLERS_CLAIM.CASE_ID) == historical
+					and branch.facts.get(OCTOBER_MILL.FACT, {}) == early_receipt
+					and not _dossier_entry(branch, "october_market_debt").is_empty()
+					and str(CHAPTER_OBLIGATIONS.entries(branch)).contains("Старый счёт мельника за помол") == (int(option[3]) > 0),
+					"Расчёт разграничивает казну и деньги торговцев, сохраняет срок займа места и прежние расписки")
+				branch = WorldState.from_data(branch.to_data())
+				var saved := branch.to_data()
+				_expect(OCTOBER.case_for(branch, "market_debt").has("record")
+					and OCTOBER.choose(branch, "market_debt", "lease_stall").is_empty() and branch.to_data() == saved,
+					"Сохранённый договор не отдаёт рыночное место второй раз")
+			_expect(not OCTOBER.choose(state, "next_ford_convoy", "rotation").is_empty(),
+				"Разбор долга остаётся отдельным от решения по обозу")
+			var guilds := state.factions["guilds"] as FactionState
+			var disposition := guilds.disposition
+			var before_notes := OCTOBER.missed_requests(state).size()
+			var treasury := state.state_treasury
+			var resources := state.resources.duplicate(true)
+			_expect(OCTOBER.advance(state) and OCTOBER.case_for(state, "market_debt").is_empty()
+				and guilds.disposition == maxi(-100, disposition - 2)
+				and OCTOBER_MARKET_DEBT.outstanding_balance(state) == due and state.state_treasury == treasury
+				and state.resources == resources and OCTOBER.missed_requests(state).size() == before_notes + 1,
+				"Молчание на торге оставляет остаток долга, ухудшает доверие цехов и не создаёт платежа")
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()

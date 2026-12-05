@@ -3,7 +3,9 @@ extends RefCounted
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const SEALED_GRAIN := preload("res://simulation/autumn_sealed_grain.gd")
 const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
+const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
+const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -114,6 +116,15 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			"title": "Зерно под печатью судей",
 			"text": "Шесть мер с речного склада заперты. Мельник предъявил расписку о помоле, старосты просят выдать зерно деревням. Распоряжения судей пока нет."
 		})
+	var convoy: Dictionary = facts.get(OCTOBER_WINTER_STORE.CONVOY_FACT, {})
+	var winter: Dictionary = facts.get(OCTOBER_WINTER_STORE.FACT, {})
+	var pending_flour := int(convoy.get("pending", 0)) - int(winter.get("merchant_flour_received", 0))
+	if pending_flour > 0:
+		var unit := "мера" if pending_flour == 1 else ("меры" if pending_flour < 5 else "мер")
+		result.append({
+			"title": "Мука с нового обоза",
+			"text": "Под крышей у купца ещё %d %s муки. Покупатели ждут свою долю." % [pending_flour, unit]
+		})
 	return result
 
 static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:
@@ -124,7 +135,13 @@ static func _winter_milling_text(state: WorldState) -> String:
 	var claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
 	var receipt: Dictionary = claim.get("autumn_payment", {})
 	var october: Dictionary = state.facts.get(OCTOBER_MILL.FACT, {})
-	var outstanding := OCTOBER_MILL.outstanding_balance(state)
+	var outstanding := OCTOBER_MARKET_DEBT.outstanding_balance(state)
+	var fair: Dictionary = state.facts.get(OCTOBER_MARKET_DEBT.FACT, {})
+	if not fair.is_empty():
+		return "Старшины услышали сумму на торге. Казна ещё должна мельнику %s. Срок выплаты не назначили." % _coin_amount(outstanding) if outstanding > 0 else ""
+	var chapter: Dictionary = state.facts.get("october_chapter", {})
+	if outstanding > 0 and chapter.get("market_debt_missed", false):
+		return "Мельник не получил ответа и на октябрьском торге. Казна всё ещё должна ему %s за зимний помол." % _coin_amount(outstanding)
 	if not october.is_empty():
 		if outstanding == 0:
 			return ""
