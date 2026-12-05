@@ -11,6 +11,9 @@ const NOVEMBER_HOUSEHOLDS := preload("res://simulation/november_households.gd")
 const NOVEMBER_NIGHT_PATH := preload("res://simulation/november_gate_path.gd")
 const NOVEMBER_WINTER_ROAD := preload("res://simulation/november_winter_road.gd")
 const NOVEMBER_LODGING := preload("res://simulation/november_lodging_register.gd")
+const DECEMBER_GATE := preload("res://simulation/december_gate.gd")
+const DECEMBER_HEARING := preload("res://simulation/december_hearing.gd")
+const DECEMBER_HOUSEHOLDS := preload("res://simulation/december_households.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -132,6 +135,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			"text": "Под крышей у купца ещё %d %s муки. Покупатели ждут свою долю." % [pending_flour, unit]
 		})
 	_add_november_obligations(result, state)
+	_add_december_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -150,7 +154,8 @@ static func _add_november_obligations(result: Array[Dictionary], state: WorldSta
 		elif served < total:
 			var text := "Припасы получили %d из %d дворов. Остальные пока без этой помощи." % [served, total]
 			result.append({"title": title, "text": text})
-	if NOVEMBER_HOUSEHOLDS.pending(state) and not state.facts.has(NOVEMBER_LODGING.FACT):
+	if NOVEMBER_HOUSEHOLDS.pending(state) and not state.facts.has(NOVEMBER_LODGING.FACT) \
+			and not state.facts.has(DECEMBER_HOUSEHOLDS.FACT):
 		var title := "Ночлег семей с севера"
 		var text := "Октябрьские пропуска истекли. Семьи ждут решения о зимнем ночлеге и новом допуске к лекарю."
 		var lodging: Dictionary = state.facts.get(OCTOBER_SHELTER.FACT, {})
@@ -162,6 +167,11 @@ static func _add_november_obligations(result: Array[Dictionary], state: WorldSta
 			text = "На ноябрьское прошение о ночлеге двор не ответил. Семьям всё ещё не определили, где жить зимой."
 		if chapter.get("lodging_missed", false):
 			text = "Двор снова отложил решение. У семей по-прежнему нет утверждённого зимнего адреса."
+			var december: Dictionary = state.facts.get("december_chapter", {})
+			if not december.is_empty():
+				text = "Семьи по очереди ночуют у городских печей и всё ещё ждут решения о зимнем жилье."
+			if december.get("guarantors_missed", false):
+				text = "Поручители ушли с декабрьского совета без ответа. Зимний адрес семей пока не утверждён."
 		result.append({"title": title, "text": text})
 	_add_november_path_obligations(result, state.facts)
 
@@ -171,7 +181,8 @@ static func _add_november_path_obligations(result: Array[Dictionary], facts: Dic
 		return
 	var road: Dictionary = facts.get(NOVEMBER_WINTER_ROAD.FACT, {})
 	if not road.is_empty():
-		if road.get("through") == "first_december_week":
+		var round_order: Dictionary = facts.get(DECEMBER_GATE.FACT, {})
+		if road.get("through") == "first_december_week" and not round_order.get("finished", false):
 			var duty: String = {
 				"paid_workers": "Двое дорожников отвечают за утренний и вечерний обходы.",
 				"district_rota": "Старосты с обоих берегов делят расчистку до вечернего звона.",
@@ -189,6 +200,31 @@ static func _add_november_path_obligations(result: Array[Dictionary], facts: Dic
 	if reached < total:
 		var text := "До тепла добрались %d из %d человек. Остальным нужен надёжный проход." % [reached, total]
 		result.append({"title": title, "text": text})
+
+static func _add_december_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var round_order: Dictionary = facts.get(DECEMBER_GATE.FACT, {})
+	if round_order.is_empty():
+		return
+	var title := "Помощь за речными воротами"
+	if not round_order.get("finished", false):
+		var text := "Распоряжение об обходе подписали. Староста ещё не принёс отметки о помощи."
+		result.append({"title": title, "text": text})
+		return
+	var completed := int(round_order.get("visits_completed", 0))
+	var total := int(round_order.get("visits_total", 0))
+	if completed < total:
+		var text := "Помощь получили %d из %d дворов. Остальные ждут следующего обхода." % [completed, total]
+		result.append({"title": title, "text": text})
+	var toll: Dictionary = facts.get(DECEMBER_HEARING.FACT, {})
+	if not round_order.get("toll_reported", false) or not toll.get("claim_open", true):
+		return
+	var amount := int(toll.get("claim_amount", round_order.get("toll_amount", 0)))
+	if amount <= 0:
+		return
+	var text := "Записана жалоба на сбор за ночной проход. Заявитель просит вернуть плату. Сумма — %s." % _coin_amount(amount)
+	if not toll.is_empty():
+		text = "Жалоба на прежний сбор осталась в книге. Заявитель ещё ждёт возврата, сумма — %s. Пока неизвестно, кто взял деньги." % _coin_amount(amount)
+	result.append({"title": "Жалоба на ночной сбор", "text": text})
 
 static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:
 	return autumn_grain_verdict.get("choice") == "creditor" \
