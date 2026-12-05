@@ -12,6 +12,7 @@ var details_button: Button
 var panel: PanelContainer
 var date_label: Label
 var pager: HBoxContainer
+var followup_actions: HBoxContainer
 var page_label: Label
 var previous_button: Button
 var next_button: Button
@@ -75,13 +76,17 @@ func _ready() -> void:
 	content.add_theme_constant_override("separation", 8)
 	scroll.add_child(content)
 
+	followup_actions = HBoxContainer.new()
+	followup_actions.add_theme_constant_override("separation", 8)
+	followup_actions.hide()
+	column.add_child(followup_actions)
+	map_followup_button = _action("PeriodReportMapFollowup", "", func(): map_followup_requested.emit())
+	followup_actions.add_child(map_followup_button)
+	secretary_button = _action("PeriodReportSecretary", "К делам секретаря", func(): secretary_requested.emit())
+	followup_actions.add_child(secretary_button)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	column.add_child(actions)
-	map_followup_button = _action("PeriodReportMapFollowup", "", func(): map_followup_requested.emit())
-	actions.add_child(map_followup_button)
-	secretary_button = _action("PeriodReportSecretary", "К делам секретаря", func(): secretary_requested.emit())
-	actions.add_child(secretary_button)
 	details_button = _action("PeriodReportDetails", "Подробнее", _toggle_details)
 	actions.add_child(details_button)
 	close_button = _action("PeriodReportClose", "Продолжить", func(): dismiss_requested.emit())
@@ -105,6 +110,7 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 	secretary_button.text = "К делам секретаря" if case_caption.is_empty() else case_caption
 	if campaign_finished:
 		secretary_button.text = "Читать эпилог"
+	followup_actions.visible = map_followup_button.visible or secretary_button.visible
 	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty() \
 		or not (report.get("faction_reactions", []) as Array).is_empty()
 	visible = true
@@ -145,7 +151,7 @@ func _render_content() -> void:
 		else:
 			for value in highlights:
 				_add_note("•  " + str(value))
-		preferred_height = 230.0 + pager_height + highlights.size() * 39.0
+		preferred_height = 252.0 + pager_height + highlights.size() * 43.0
 	_layout_panel()
 	scroll.set_deferred("scroll_vertical", 0)
 
@@ -230,7 +236,8 @@ func _update_focus() -> void:
 		button.focus_neighbor_bottom = next
 
 func _layout_panel() -> void:
-	var target := Vector2(minf(580.0, maxf(0.0, size.x - 32.0)), minf(preferred_height, maxf(0.0, size.y - 32.0)))
+	var followup_height := followup_actions.get_combined_minimum_size().y + 10.0 if followup_actions.visible else 0.0
+	var target := Vector2(minf(640.0, maxf(0.0, size.x - 32.0)), minf(preferred_height + followup_height, maxf(0.0, size.y - 32.0)))
 	panel.size = target
 	panel.position = (size - target) * 0.5
 

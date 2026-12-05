@@ -33,9 +33,6 @@ const CASE_RECORD_LINKS := {
 	"rural_repair": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
-const AUTOSAVED_CITY_CASES := ["granary_roof", "dead_prince_order", "aglaia_letter", "milena_account",
-	"market_speech", "savva_at_chapel", "witness_hearing", "grain_restitution", "grain_debt_hearing", "rural_repair",
-	WINTER_CONVOY.CASE_ID, WINTER_CONVOY.WITNESS_EVENT, LOWLAND_RELIEF.CASE_ID, WITNESS_HOUSEHOLD.CASE_ID]
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
 const SETTINGS_PATH: String = "user://settings.cfg"
@@ -46,7 +43,14 @@ const PERIOD_CASE_CAPTIONS := {
 	"savva_at_chapel": "К записке Саввы", "grain_restitution": "К найденному зерну",
 	"family_warning": "К делу о детской", "grain_debt_hearing": "К суду о зерне",
 	"rural_repair": "К просьбе Гаврилы", "fathers_ledger": "К отцовской книге",
-	"night_of_second_seal": "К ночной тревоге", "new_rule": "К решению о суде"
+	"night_of_second_seal": "К ночной тревоге", "new_rule": "К решению о суде",
+	"smiths_dispute": "К Ярине на рынок", "border_courier": "К северному гонцу",
+	"scout_report": "К докладу дозора", "border_consequence": "К донесению с севера",
+	"northern_terms": "К переговорам о переправе", "fever_outbreak": "К делу о горячке",
+	"fever_recovery": "К жителям речного квартала", "tikhon_pump": "К насосу Тихона",
+	"pump_charter": "К чертежу Тихона", "aglaia_invitation": "К приглашению Аглаи",
+	"vardan_offer": "К предложению Вардана", "divided_command": "К военному совету",
+	"north_gate_relief": "К северным воротам", "north_shelter": "К семьям у храма"
 }
 const PERIOD_MAP_CAPTIONS := {
 	"relief": "Обсудить зерно для дальних деревень", "witness": "К Руте на карте", "miron": "К Мирону на рынок",
@@ -54,7 +58,7 @@ const PERIOD_MAP_CAPTIONS := {
 	"relief_routes": "К перевозчикам для Гаврилы",
 	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
 	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям",
-	"miller_claim": "К расчёту с мельником"
+	"miller_claim": "К расчёту с мельником", "battle": "К полю боя"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
@@ -102,8 +106,17 @@ var pause_overlay: Control
 var pause_panel: PanelContainer
 var pause_exit_button: Button
 var pause_resume_button: Button
+var pause_save_button: Button
+var pause_new_button: Button
+var pause_main: VBoxContainer
+var pause_slots: VBoxContainer
+var pause_title: Label
+var pause_hint: Label
+var pause_status: Label
 var pause_previous_focus: Control
 var pause_fullscreen_button: Button
+var startup_menu := false
+var unplayed_branch_snapshot: Dictionary = {}
 var sound_button: Button
 var ui_audio: AudioStreamPlayer
 var sound_streams: Dictionary = {}
@@ -114,12 +127,14 @@ var people_list_open: bool = false
 var intro_overlay: Control
 var objectives_label: Label
 var guide_button: Button
+var map_guide: Dictionary = {}
 var tracked_task_button: Button
 var task_switch_button: Button
 var tracked_task_id := "relief"
 var next_tracked_task_id := ""
 var tracked_task_locations: Array[String] = []
 var tracking_locations_shown := false
+var miller_claim_return_page := "agenda"
 var illustrated_map: IllustratedCapitalMap
 var location_scene: Control
 var selected_location_id: String = ""
@@ -172,13 +187,19 @@ func _ready() -> void:
 	_create_camera()
 	_create_ui()
 	_refresh_ui("Выберите место на карте Ардена.")
-	if not state.guide.prologue_seen or not state.guide.intro_seen:
+	startup_menu = not CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty()
+	if startup_menu:
+		_show_pause_menu()
+	elif not state.guide.prologue_seen or not state.guide.intro_seen:
 		_show_intro()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		if pause_overlay.visible:
-			_hide_pause_menu()
+			if pause_slots.visible:
+				_show_pause_main()
+			elif not startup_menu:
+				_hide_pause_menu()
 		elif campaign_help.visible:
 			_close_campaign_help()
 		elif intro_overlay.visible:
@@ -386,7 +407,7 @@ func _create_ui() -> void:
 	for item: Dictionary in [
 		{"text": "Новая", "callable": _on_new_campaign},
 		{"text": "Сохр.", "callable": _on_save},
-		{"text": "Загр.", "callable": _on_load}
+		{"text": "Загр.", "callable": _show_load_slots}
 	]:
 		var button := Button.new()
 		button.text = item["text"]
@@ -586,47 +607,51 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	marker.modulate = Color("d9bd72")
 	column.add_child(marker)
-	var title := Label.new()
-	title.text = "Игровое меню"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 30)
-	column.add_child(title)
-	var hint := Label.new()
-	hint.text = "Esc — вернуться в игру · Alt+Enter — полный экран"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.modulate = Color("b9c2b3")
-	column.add_child(hint)
-	column.add_child(HSeparator.new())
-	for item: Dictionary in [
-		{"text": "Продолжить", "callable": _hide_pause_menu},
-		{"text": "Сохранить кампанию", "callable": _pause_save},
-		{"text": "Загрузить сохранение", "callable": _pause_load}
-	]:
-		var button := Button.new()
-		button.text = item["text"]
-		button.custom_minimum_size = Vector2(0, 48)
-		button.pressed.connect(item["callable"])
-		column.add_child(button)
-	pause_fullscreen_button = Button.new()
-	pause_fullscreen_button.custom_minimum_size = Vector2(0, 48)
-	pause_fullscreen_button.pressed.connect(_toggle_fullscreen)
-	column.add_child(pause_fullscreen_button)
-	sound_button = Button.new()
-	sound_button.custom_minimum_size = Vector2(0, 48)
-	sound_button.pressed.connect(_toggle_sound)
-	column.add_child(sound_button)
+	pause_title = Label.new()
+	pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_title.add_theme_font_size_override("font_size", 30)
+	column.add_child(pause_title)
+	pause_main = VBoxContainer.new()
+	pause_main.add_theme_constant_override("separation", 10)
+	column.add_child(pause_main)
+	pause_hint = Label.new()
+	pause_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pause_hint.modulate = Color("b9c2b3")
+	pause_main.add_child(pause_hint)
+	pause_main.add_child(HSeparator.new())
+	pause_resume_button = _add_pause_button(pause_main, "Продолжить", _resume_from_menu)
+	pause_save_button = _add_pause_button(pause_main, "Сохранить кампанию", _on_save)
+	_add_pause_button(pause_main, "Загрузить сохранение", _show_load_slots)
+	pause_new_button = _add_pause_button(pause_main, "Новая кампания", _start_from_menu)
+	pause_fullscreen_button = _add_pause_button(pause_main, "", _toggle_fullscreen)
+	sound_button = _add_pause_button(pause_main, "", _toggle_sound)
 	_refresh_sound_caption()
-	pause_exit_button = Button.new()
-	pause_exit_button.text = "Сохранить и выйти"
-	pause_exit_button.custom_minimum_size = Vector2(0, 48)
-	pause_exit_button.pressed.connect(_on_exit_requested)
-	column.add_child(pause_exit_button)
+	pause_exit_button = _add_pause_button(pause_main, "Сохранить и выйти", _on_exit_requested)
+	pause_slots = VBoxContainer.new()
+	pause_slots.add_theme_constant_override("separation", 10)
+	pause_slots.hide()
+	column.add_child(pause_slots)
+	pause_status = Label.new()
+	pause_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pause_status.modulate = Color("d9bd72")
+	column.add_child(pause_status)
+
+func _add_pause_button(container: VBoxContainer, title: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.custom_minimum_size.y = 46
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.pressed.connect(action)
+	container.add_child(button)
+	return button
+
+func _set_pause_focus(container: VBoxContainer) -> void:
 	var focus_order: Array[Button] = []
-	for control: Node in column.get_children():
-		if control is Button:
+	for control: Node in container.get_children():
+		if control is Button and control.visible and not control.disabled:
 			focus_order.append(control)
-	pause_resume_button = focus_order[0]
 	for index in range(focus_order.size()):
 		var button := focus_order[index]
 		var previous := button.get_path_to(focus_order[posmod(index - 1, focus_order.size())])
@@ -635,6 +660,8 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 		button.focus_neighbor_top = previous
 		button.focus_next = next
 		button.focus_neighbor_bottom = next
+	if not focus_order.is_empty():
+		focus_order[0].grab_focus()
 
 func _toggle_pause_menu() -> void:
 	if pause_overlay.visible:
@@ -647,7 +674,18 @@ func _show_pause_menu() -> void:
 	_refresh_fullscreen_caption()
 	pause_previous_focus = get_viewport().gui_get_focus_owner()
 	pause_overlay.visible = true
-	pause_resume_button.grab_focus()
+	_show_pause_main()
+
+func _show_pause_main() -> void:
+	pause_slots.hide()
+	pause_main.show()
+	pause_title.text = "Арденская летопись" if startup_menu else "Игровое меню"
+	pause_hint.text = "Продолжите с последней записи или начните новую кампанию." if startup_menu else "Esc — вернуться в игру · Alt+Enter — полный экран"
+	pause_resume_button.text = "Продолжить кампанию" if startup_menu else "Продолжить"
+	pause_save_button.visible = not startup_menu
+	pause_new_button.visible = startup_menu
+	pause_status.text = ""
+	_set_pause_focus(pause_main)
 
 func _hide_pause_menu() -> void:
 	_cancel_exit_confirmation()
@@ -656,12 +694,52 @@ func _hide_pause_menu() -> void:
 		pause_previous_focus.grab_focus()
 	pause_previous_focus = null
 
-func _pause_save() -> void:
-	_on_save()
+func _resume_from_menu() -> void:
+	if startup_menu:
+		_pause_load()
+	else:
+		_hide_pause_menu()
 
-func _pause_load() -> void:
-	_on_load()
+func _start_from_menu() -> void:
+	startup_menu = false
 	_hide_pause_menu()
+	_keep_previous_autosave()
+	_show_intro()
+
+func _show_load_slots() -> void:
+	if not pause_overlay.visible:
+		_show_pause_menu()
+	pause_main.hide()
+	pause_slots.show()
+	pause_title.text = "Загрузить кампанию"
+	pause_status.text = ""
+	for child in pause_slots.get_children():
+		pause_slots.remove_child(child)
+		child.queue_free()
+	var latest := CampaignSaveService.latest_save_path(save_path, autosave_path)
+	for slot: Dictionary in [{"path": autosave_path, "title": "Автосохранение"}, {"path": save_path, "title": "Ручное сохранение"}]:
+		var saved := CampaignSaveService.load_campaign(slot["path"])
+		var caption: String = slot["title"]
+		if saved == null:
+			caption += "\nНет доступной записи"
+		else:
+			var date := saved.calendar.display_date()
+			if saved.campaign_outcome.generated:
+				date = "%s · %d" % [AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(saved)), saved.calendar.year]
+			caption += "\n" + date
+			if slot["path"] == latest:
+				caption += " · последнее"
+		var button := _add_pause_button(pause_slots, caption, _pause_load.bind(slot["path"]))
+		button.disabled = saved == null
+	if not latest.is_empty():
+		pause_status.text = "Если продолжить игру с ранней записи, автосохранение пойдёт по этой ветке."
+	_add_pause_button(pause_slots, "← В меню", _show_pause_main)
+	_set_pause_focus(pause_slots)
+
+func _pause_load(path: String = "") -> void:
+	if _on_load(path):
+		pause_previous_focus = null
+		_hide_pause_menu()
 
 func _show_campaign_help() -> void:
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
@@ -1068,6 +1146,7 @@ func _add_opening_payment(decision: OpeningDecision) -> void:
 
 func _add_opening_grain_request() -> void:
 	_add_secretary_text("Ваша сестра Лада привела Гаврилу, старосту из Долинной области. «Зимой нам обещали зерно, а телеги так и не пришли. В ближних деревнях ещё делятся мукой. В дальних уже нечего молоть. Мне завтра домой. Вы пришлёте зерно сейчас?»")
+	_add_secretary_text("Смотрительница амбаров Марта может отправить новое зерно. Пропавший зимний обоз — отдельное дело.")
 	const ASK := "Спросить Гаврилу о зимнем обозе"
 	var question := Button.new()
 	question.text = ASK
@@ -1173,7 +1252,7 @@ func _choose_opening_followup(response_id: String) -> void:
 			_set_secretary_page("opening_conversation")
 			return
 		_show_story_record({"title": state.opening_followup.title, "outcome": state.opening_followup.closing_text})
-		_refresh_ui("Разговор завершён.")
+		_autosave_with_notice("Разговор завершён.")
 
 func _secretary_story_events() -> Array[String]:
 	var available := state.story_timeline.available_events(state.calendar.cycle)
@@ -1429,7 +1508,7 @@ func _add_family_debt() -> void:
 func _settle_family_debt(choice_id: String) -> void:
 	var outcome := state.opening_followup.settle_family_debt(state, choice_id)
 	if not outcome.is_empty():
-		_refresh_ui(outcome)
+		_autosave_with_notice("Решение о семейном долге записано.")
 		_show_story_record({"title": "Семейное обещание", "outcome": outcome})
 
 func _add_family_letter() -> void:
@@ -1458,7 +1537,7 @@ func _reply_to_family_letter(choice_id: String) -> void:
 	var response := FAMILY_CORRESPONDENCE.choose(state, choice_id)
 	if response.is_empty():
 		return
-	_refresh_ui("Ответ Аделе передан через Ладу.")
+	_autosave_with_notice("Ответ Аделе передан через Ладу.")
 	_show_story_record({"title": str(letter.get("title", "Ответ Аделе")), "outcome": response})
 
 func _set_seal_dossier(open: bool, return_page: String = "agenda", evidence_id: String = "") -> void:
@@ -1533,7 +1612,7 @@ func _add_night_review() -> void:
 func _choose_night_review(choice_id: String) -> void:
 	if not NIGHT_ORDERS.choose(state, choice_id).is_empty():
 		_play_ui_sound("decision")
-		_refresh_ui("Сверка ночных приказов внесена в материалы дела.")
+		_autosave_with_notice("Сверка ночных приказов внесена в материалы дела.")
 		_set_secretary_page("night_review")
 
 func _add_council_hearing() -> void:
@@ -1591,7 +1670,7 @@ func _choose_council_verdict(choice_id: String) -> void:
 	var outcome := COUNCIL_VERDICT.choose(state, choice_id)
 	if not outcome.is_empty():
 		_play_ui_sound("decision")
-		_refresh_ui(outcome)
+		_autosave_with_notice("Распоряжение судей записано.")
 		_set_secretary_page(secretary_page)
 
 func _add_political_reactions(reactions: Array) -> void:
@@ -1673,12 +1752,13 @@ func _add_seal_dossier() -> void:
 		"hearing", "closing_case": back.text = "← К распоряжению о деле"
 		"winter_search": back.text = "← К делу о зимнем обозе"
 		"miller_claim": back.text = "← К счёту мельника"
-		"autumn_case": back.text = "← К осеннему расчёту"
+		"autumn_case":
+			back.text = "← К осеннему расчёту" if autumn_case_id == "miller_work" else "← К осеннему решению"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
 	back.grab_focus()
-	var is_grain_record := dossier_evidence_id in ["grain_custody", "milling_invoice"]
+	var is_grain_record := dossier_evidence_id in ["grain_custody", "milling_invoice", "autumn_grain_custody"]
 	if not is_grain_record and (dossier_return_page != "winter_search" or WINTER_CONVOY.tracking(state).is_empty()):
 		_add_seal_dossier_next_step()
 	var entries := SEAL_CASE_FILE.entries(state)
@@ -1713,16 +1793,17 @@ func _refresh_grain_dossier_followup(container: VBoxContainer, evidence_id: Stri
 	for child in container.get_children():
 		container.remove_child(child)
 		child.queue_free()
-	if evidence_id not in ["grain_custody", "milling_invoice"]:
+	if evidence_id not in ["grain_custody", "milling_invoice", "autumn_grain_custody"]:
 		return
 	var caption := ""
 	var action := Callable()
 	var timeline := state.story_timeline
 	if state.calendar.is_demo_complete():
-		var autumn_case := AUTUMN_COUNCIL.case_for(state, "miller_work")
-		if not autumn_case.is_empty() and not autumn_case.has("record"):
+		var case_id := "miller_work" if evidence_id == "milling_invoice" else "sealed_grain"
+		var autumn_case := AUTUMN_COUNCIL.case_for(state, case_id)
+		if not autumn_case.is_empty() and dossier_return_page != "autumn_case":
 			caption = str(autumn_case["title"])
-			action = _open_autumn_case.bind("miller_work")
+			action = _open_autumn_case.bind(case_id)
 	elif not MILLERS_CLAIM.terms(state).is_empty():
 		caption = MILLERS_CLAIM.TITLE
 		action = _open_millers_claim
@@ -1877,6 +1958,7 @@ func _visit_savva_hearing() -> void:
 	_visit_story_contact("temple", "savva", "witness_hearing")
 
 func _open_active_battle() -> void:
+	_close_period_report()
 	_close_secretary()
 	_on_illustrated_building_selected(&"barracks")
 
@@ -1892,26 +1974,22 @@ func _choose_story_event(event_id: String, choice_id: String) -> void:
 	if state.story_timeline.choose(state, event_id, choice_id):
 		_play_ui_sound("decision")
 		var record: Dictionary = state.story_timeline.resolved[event_id]
-		_record_city_decision(event_id, "Распоряжение записано в летописи.")
+		_autosave_with_notice("Распоряжение записано в летописи.")
 		_show_story_record({"title": record["title"], "outcome": record["outcome"], "event_id": event_id, "fresh": true, "reactions": record.get("reactions", [])})
 
-func _record_city_decision(case_id: String, notice: String) -> void:
-	if case_id in AUTOSAVED_CITY_CASES:
-		_autosave_with_notice(notice)
-	else:
-		_refresh_ui(notice)
-
-func _open_millers_claim() -> void:
+func _open_millers_claim(return_page: String = "agenda") -> void:
 	_close_period_report()
 	if not secretary_panel.visible:
 		_open_secretary()
+	miller_claim_return_page = return_page
 	_set_secretary_page("miller_claim")
 
 func _add_millers_claim() -> void:
 	secretary_title.text = MILLERS_CLAIM.TITLE
 	secretary_introduction.text = "Расчёт за зимний помол"
 	resolve_opening_button.hide()
-	_add_secretary_page_link("← К делам канцелярии", "agenda")
+	var back := "← К последним решениям" if miller_claim_return_page == "finish_review" else "← К делам канцелярии"
+	_add_secretary_page_link(back, miller_claim_return_page)
 	var receipt: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
 	if receipt.has("outcome"):
 		secretary_introduction.text = "Решение скреплено"
@@ -1939,10 +2017,18 @@ func _choose_millers_claim(choice_id: String) -> void:
 
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
-	secretary_title.text = "Итог первой главы"
+	var coda := AUTUMN_COUNCIL.coda(state)
+	secretary_title.text = "Демо завершено" if not coda.is_empty() else "Итог первой главы"
 	secretary_introduction.text = outcome.title
 	resolve_opening_button.visible = false
-	if not outcome.closing_scene.is_empty():
+	if not coda.is_empty():
+		_add_secretary_text(coda)
+		if not outcome.closing_scene.is_empty():
+			var summer := _add_secretary_text(outcome.closing_scene)
+			summer.hide()
+			var show_summer := _add_secretary_button("Как закончился август", func(): summer.visible = not summer.visible)
+			secretary_case_body.move_child(show_summer, summer.get_index())
+	elif not outcome.closing_scene.is_empty():
 		_add_secretary_text(outcome.closing_scene)
 	if not AUTUMN_COUNCIL.entries(state).is_empty():
 		var caption := "К осенним решениям" if AUTUMN_COUNCIL.has_pending_business(state) else "Итоги осенних решений"
@@ -1975,7 +2061,8 @@ func _add_autumn_council() -> void:
 	secretary_title.text = AUTUMN_COUNCIL.TITLE
 	secretary_introduction.text = AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(state))
 	resolve_opening_button.visible = false
-	_add_secretary_page_link("← К итогу главы", "epilogue")
+	var back := "← К итогу главы" if AUTUMN_COUNCIL.coda(state).is_empty() else "К финалу демо"
+	_add_secretary_page_link(back, "epilogue")
 	var records: Array[Dictionary] = []
 	for entry: Dictionary in AUTUMN_COUNCIL.entries(state):
 		if entry.has("record"):
@@ -2017,6 +2104,9 @@ func _add_autumn_case() -> void:
 		return
 	if autumn_case_id == "miller_work":
 		_add_secretary_button("Открыть запись о счёте мельника", _set_seal_dossier.bind(true, "autumn_case", "milling_invoice"))
+	if autumn_case_id == "sealed_grain":
+		var evidence_id := "grain_custody" if record.is_empty() else "autumn_grain_custody"
+		_add_secretary_button("Открыть запись о найденном зерне", _set_seal_dossier.bind(true, "autumn_case", evidence_id))
 	if not record.is_empty():
 		_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
 		_add_secretary_text(str(record["outcome"])).name = "AutumnCaseResult"
@@ -2026,6 +2116,8 @@ func _add_autumn_case() -> void:
 		if not changes.is_empty():
 			_add_secretary_text(" · ".join(changes), Color("d9bd72"))
 		_add_political_reactions(record.get("reactions", []))
+		if not AUTUMN_COUNCIL.coda(state).is_empty():
+			_add_secretary_page_link("К финалу демо", "epilogue")
 		return
 	_add_secretary_text(str(entry["context"]))
 	for choice_id: String in entry["options"]:
@@ -2044,10 +2136,16 @@ func _choose_autumn_option(choice_id: String) -> void:
 	_set_secretary_page("autumn_case")
 
 func _autosave_with_notice(notice: String) -> void:
-	var error := CampaignSaveService.save_campaign(state, autosave_path)
+	var error := _write_autosave()
 	if error != OK:
 		notice += " Автосохранение не записалось (%s)." % error_string(error)
 	_refresh_ui(notice)
+
+func _write_autosave() -> Error:
+	var error := CampaignSaveService.save_campaign(state, autosave_path)
+	if error == OK:
+		unplayed_branch_snapshot.clear()
+	return error
 
 func _open_chapter_obligations(return_page: String) -> void:
 	obligations_return_page = return_page
@@ -2084,6 +2182,9 @@ func _open_closing_case(entry: Dictionary, return_page: String = "finish_review"
 		return
 	if entry["kind"] == "autumn_reserve":
 		_open_granary_management()
+		return
+	if entry["kind"] == "miller_claim":
+		_open_millers_claim(return_page)
 		return
 	if entry["kind"] == "contact":
 		_visit_story_contact(str(entry["target"]), str(entry["person_id"]), str(entry["topic"]))
@@ -2178,7 +2279,7 @@ func _finish_burial() -> void:
 
 func _add_opening_receipt() -> void:
 	secretary_title.text = "Распоряжения подписаны"
-	secretary_introduction.text = "Похороны завершились. Марек оставил запись о ваших распоряжениях."
+	secretary_introduction.text = "Похороны завершились. Марек принёс запись о том, что вы подписали до службы."
 	resolve_opening_button.hide()
 	_add_secretary_text(state.opening_decision.observed_outcome).name = "StoryResult"
 	if state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
@@ -2367,9 +2468,13 @@ func _choose_character_dialogue(person_id: String, option_id: String) -> void:
 	var next_action := _investigation_dialogue_followup(case_id, option_id)
 	var canonical := CharacterConversations.STORY_EVENT_CONTACTS.has(case_id)
 	var result_text := response if canonical or case_id in [WINTER_CONVOY.CASE_ID, WITNESS_HOUSEHOLD.CASE_ID, "witness_hearing"] else ""
-	_show_character_dialogue(person_id, {}, result_text, remaining, "", {}, next_action)
+	var story_receipt := {}
+	if canonical:
+		var record: Dictionary = state.story_timeline.resolved[case_id]
+		story_receipt = {"title": record["choice_title"]}
+	_show_character_dialogue(person_id, {}, result_text, remaining, "", {}, next_action, story_receipt)
 	_play_ui_sound("decision")
-	_record_city_decision(case_id, "Решение записано в летописи.")
+	_autosave_with_notice("Решение записано в летописи.")
 
 func _investigation_dialogue_followup(case_id: String, option_id: String) -> Dictionary:
 	if case_id == "granary_roof" and not WINTER_CONVOY.tracking(state).is_empty():
@@ -2396,8 +2501,9 @@ func _find_dialogue_case(cases: Array[Dictionary], topic: String) -> Dictionary:
 				return case_data
 	return {}
 
-func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "", next_contact: Dictionary = {}, next_action: Dictionary = {}) -> void:
-	var receipt: Dictionary = state.conversations.latest_decision(person_id) if case_data.is_empty() and (answer.is_empty() or location_scene.active_case_id.is_empty()) else {}
+func _show_character_dialogue(person_id: String, case_data: Dictionary, answer: String, cases: Array[Dictionary], introduction: String = "", next_contact: Dictionary = {}, next_action: Dictionary = {}, receipt: Dictionary = {}) -> void:
+	if receipt.is_empty() and case_data.is_empty() and (answer.is_empty() or location_scene.active_case_id.is_empty()):
+		receipt = state.conversations.latest_decision(person_id)
 	var other_cases: Array[Dictionary] = []
 	for entry: Dictionary in cases:
 		if entry["id"] != case_data.get("id", ""):
@@ -3161,7 +3267,7 @@ func _deploy_unit(unit_id: String, depth: int) -> void:
 func _start_army_combat() -> void:
 	if state.army.start_combat():
 		_play_ui_sound("battle")
-		_refresh_ui("Бой начался. Выдайте отдельный приказ каждому боеспособному отряду.")
+		_autosave_with_notice("Бой начался. Выдайте отдельный приказ каждому боеспособному отряду.")
 		_refresh_building_actions()
 
 func _issue_army_order(unit_id: String, order_id: String) -> void:
@@ -3171,7 +3277,7 @@ func _issue_army_order(unit_id: String, order_id: String) -> void:
 func _resolve_army_turn() -> void:
 	if state.army.resolve_turn():
 		_play_ui_sound("battle")
-		_refresh_ui("Все приказы выполнены одновременно. Потери показаны в журнале боя.")
+		_autosave_with_notice("Все приказы выполнены одновременно. Потери показаны в журнале боя.")
 		_refresh_building_actions()
 		if not state.army.battle_log.is_empty():
 			battle_view.call("play_turn", state.army.battle_log.back())
@@ -3316,7 +3422,7 @@ func _on_advance_period(finish_confirmed: bool = false) -> void:
 	var advanced := state.advance_period()
 	var save_error := OK
 	if advanced:
-		save_error = CampaignSaveService.save_campaign(state, autosave_path)
+		save_error = _write_autosave()
 	var unread := state.story_timeline.unread_reports().size()
 	var advance_message := "Период завершён"
 	if unread > 0:
@@ -3353,6 +3459,8 @@ func _period_report_map_case() -> String:
 		return ""
 	if not AUTUMN_COUNCIL.entries(state).is_empty():
 		return "autumn"
+	if _battle_in_progress():
+		return "battle"
 	if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and state.can_govern():
 		if LOWLAND_RELIEF.first_stop_pending(state):
 			return "relief"
@@ -3409,11 +3517,18 @@ func _open_report_map_followup() -> void:
 			_open_night_review()
 		"miller_claim":
 			_open_millers_claim()
+		"battle":
+			_open_active_battle()
 		"autumn":
 			_open_autumn_council()
 
 func _period_report_case() -> String:
-	if period_report_index != state.period_archive.size() or state.calendar.is_demo_complete():
+	if period_report_index != state.period_archive.size():
+		return ""
+	return _recommended_story_case()
+
+func _recommended_story_case(show_older: bool = false) -> String:
+	if state.calendar.is_demo_complete() or not state.can_govern():
 		return ""
 	var timeline := state.story_timeline
 	var cycle := state.calendar.cycle
@@ -3428,7 +3543,18 @@ func _period_report_case() -> String:
 	for event_id: String in PERIOD_CASE_CAPTIONS:
 		if event_id in available and timeline.opening_cycle(event_id) == cycle:
 			return event_id
+	if show_older:
+		var closest := ""
+		for event_id: String in available:
+			if not PERIOD_CASE_CAPTIONS.has(event_id):
+				continue
+			if closest.is_empty() or timeline.deadline_cycle(event_id) < timeline.deadline_cycle(closest):
+				closest = event_id
+		return closest
 	return ""
+
+func _battle_in_progress() -> bool:
+	return state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]
 
 func _open_report_secretary() -> void:
 	_open_case_route(_period_report_case())
@@ -3454,23 +3580,42 @@ func _close_period_report() -> void:
 
 func _on_save() -> void:
 	var error := CampaignSaveService.save_campaign(state, save_path)
-	_refresh_ui("Сохранение создано" if error == OK else "Не удалось сохранить: %s" % error_string(error))
+	var message := "Ручное сохранение создано." if error == OK else "Не удалось сохранить: %s" % error_string(error)
+	_refresh_ui(message)
+	if pause_overlay.visible:
+		pause_status.text = message
 
-func _on_load() -> void:
-	var loaded := CampaignSaveService.load_latest(save_path, autosave_path)
+func _on_load(path: String = "") -> bool:
+	var latest := CampaignSaveService.latest_save_path(save_path, autosave_path)
+	var slot := latest if path.is_empty() else path
+	var loaded := CampaignSaveService.load_campaign(slot)
 	if loaded == null:
-		_refresh_ui("Сохранение ещё не создано")
-		return
+		const MESSAGE := "Нет доступного сохранения."
+		_refresh_ui(MESSAGE)
+		pause_status.text = MESSAGE
+		return false
 	_reset_city_view()
 	state = loaded
-	_refresh_ui("Сохранение загружено")
+	startup_menu = false
+	unplayed_branch_snapshot.clear()
+	if slot == save_path and latest == autosave_path:
+		_keep_previous_autosave()
+	_refresh_ui("Автосохранение загружено." if slot == autosave_path else "Ручное сохранение загружено.")
 	intro_overlay.visible = not state.guide.prologue_seen or not state.guide.intro_seen
 	if intro_overlay.visible:
 		_show_intro()
-	elif _resume_opening_burial():
-		return
-	elif not state.period_report.is_empty() and not state.period_report.get("dismissed", false):
+	elif not _resume_opening_burial() and not state.period_report.is_empty() and not state.period_report.get("dismissed", false):
 		_open_period_report()
+	return true
+
+func _keep_previous_autosave() -> void:
+	if FileAccess.file_exists(autosave_path):
+		unplayed_branch_snapshot = _progress_snapshot()
+
+func _progress_snapshot() -> Dictionary:
+	var snapshot := state.to_data()
+	(snapshot["period_report"] as Dictionary).erase("dismissed")
+	return snapshot
 
 func _on_new_campaign() -> void:
 	if not new_campaign_confirmation:
@@ -3480,6 +3625,8 @@ func _on_new_campaign() -> void:
 	new_campaign_confirmation = false
 	_reset_city_view()
 	state = WorldState.new()
+	unplayed_branch_snapshot.clear()
+	_keep_previous_autosave()
 	_show_intro()
 	_refresh_ui("Начата новая кампания. Предыдущее ручное сохранение не удалено.")
 
@@ -3498,27 +3645,39 @@ func _reset_city_view() -> void:
 	illustrated_map.reset_overview()
 
 func _on_exit_requested() -> void:
+	if startup_menu:
+		get_tree().quit()
+		return
+	var keep_autosave := not unplayed_branch_snapshot.is_empty() and unplayed_branch_snapshot == _progress_snapshot()
 	if not exit_confirmation:
 		exit_confirmation = true
 		exit_button.text = "Точно?"
 		if is_instance_valid(pause_exit_button):
-			pause_exit_button.text = "Точно сохранить и выйти?"
-		_refresh_ui("Нажмите «Точно?» ещё раз в течение четырёх секунд. Перед выходом игра создаст автосохранение.")
+			pause_exit_button.text = "Точно выйти?" if keep_autosave else "Точно сохранить и выйти?"
+		var message := "Повторите нажатие, чтобы выйти. Прежнее автосохранение сохранится." if keep_autosave else "Повторите нажатие, чтобы сохранить игру и выйти."
+		if pause_overlay.visible:
+			pause_status.text = message
+		_refresh_ui(message)
 		get_tree().create_timer(4.0).timeout.connect(_cancel_exit_confirmation)
 		return
-	var error := CampaignSaveService.save_campaign(state, autosave_path)
+	var error := OK if keep_autosave else _write_autosave()
 	if error != OK:
 		_cancel_exit_confirmation()
-		_refresh_ui("Не удалось создать автосохранение. Выход отменён: %s" % error_string(error))
+		var message := "Не удалось создать автосохранение. Выход отменён: %s" % error_string(error)
+		_refresh_ui(message)
+		if pause_overlay.visible:
+			pause_status.text = message
 		return
 	get_tree().quit()
 
 func _cancel_exit_confirmation() -> void:
+	if exit_confirmation and is_instance_valid(pause_status):
+		pause_status.text = ""
 	exit_confirmation = false
 	if is_instance_valid(exit_button):
 		exit_button.text = "Выход"
 	if is_instance_valid(pause_exit_button):
-		pause_exit_button.text = "Сохранить и выйти"
+		pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
@@ -3628,32 +3787,57 @@ func _refresh_map_guidance() -> void:
 
 	tracked_task_locations.assign(task.get("stops", []))
 	var has_task := not task.is_empty()
-	(tracked_task_button.get_parent() as Control).visible = has_task
-	tracked_task_button.visible = has_task
+	map_guide = {}
+	var task_is_waiting := tracked_task_locations.is_empty() and not tracking_locations_shown
+	if _battle_in_progress() or not has_task or (task_is_waiting and other.is_empty()):
+		map_guide = _campaign_map_step()
+	var show_task := has_task and map_guide.is_empty()
+	(tracked_task_button.get_parent() as Control).visible = show_task
+	tracked_task_button.visible = show_task
 	tracked_task_button.disabled = tracked_task_locations.is_empty() and tracked_task_id != "winter"
 	task_switch_button.visible = not other.is_empty()
 	task_switch_button.text = str(other.get("title", ""))
-	var step := state.guide.next_step(state) if not has_task else {}
-	if not has_task and AUTUMN_COUNCIL.has_pending_business(state):
-		var guidance := "В совете ждут ответа по осенним делам."
-		if AUTUMN_COUNCIL.pending_count(state) == 0:
-			guidance = "Следующие встречи назначены через неделю."
-		step = {"text": guidance, "caption": "К осенним решениям"}
 	var guide_row := objectives_label.get_parent() as Control
-	guide_row.visible = not step.is_empty()
-	objectives_label.text = str(step.get("text", ""))
-	guide_button.text = str(step.get("caption", ""))
-	if has_task:
+	guide_row.visible = not map_guide.is_empty()
+	objectives_label.text = str(map_guide.get("text", ""))
+	guide_button.text = str(map_guide.get("caption", ""))
+	if show_task:
 		tracked_task_button.text = "%s · %s" % [task["title"], task["status"]]
-	(guide_row.get_parent() as Control).visible = has_task or not step.is_empty()
+	(guide_row.get_parent() as Control).visible = show_task or not map_guide.is_empty()
 	if tracking_locations_shown:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
-func _follow_campaign_guide() -> void:
+func _campaign_map_step() -> Dictionary:
 	if AUTUMN_COUNCIL.has_pending_business(state):
-		_open_autumn_council()
-		return
-	match state.guide.next_step(state).get("action"):
+		var guidance := "В совете ждут ответа по осенним делам."
+		if AUTUMN_COUNCIL.pending_count(state) == 0:
+			guidance = "Следующие встречи назначены через неделю."
+		return {"text": guidance, "caption": "К осенним решениям", "action": "autumn"}
+	if _battle_in_progress() and not state.calendar.is_demo_complete():
+		return {"text": "На севере ждут вашего приказа.", "caption": "К полю боя", "action": "battle"}
+	var first_steps := state.guide.next_step(state)
+	if not first_steps.is_empty():
+		return first_steps
+	var event_id := _recommended_story_case(true)
+	if not event_id.is_empty():
+		var title: String = StoryTimeline.DEFINITIONS[event_id]["title"]
+		if state.calendar.cycle == state.story_timeline.deadline_cycle(event_id):
+			title = "До конца периода · " + title
+		return {"text": title, "caption": PERIOD_CASE_CAPTIONS[event_id], "action": "story", "event": event_id}
+	if state.can_govern() and not MILLERS_CLAIM.terms(state).is_empty():
+		return {"text": "Мельник ждёт расчёта за зимний помол.", "caption": "К расчёту с мельником", "action": "miller_claim"}
+	return {}
+
+func _follow_campaign_guide() -> void:
+	match map_guide.get("action"):
+		"autumn":
+			_open_autumn_council()
+		"battle":
+			_open_active_battle()
+		"story":
+			_open_case_route(str(map_guide["event"]))
+		"miller_claim":
+			_open_millers_claim()
 		"secretary":
 			if state.calendar.cycle == 1 and state.opening_followup.status == OpeningFollowup.Status.AVAILABLE:
 				_open_opening_conversation()

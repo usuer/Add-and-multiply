@@ -13,19 +13,27 @@ const MAP_CASE_PREFIXES := ["relief", "winter", "witness", "roof"]
 const STORY_EVENT_CONTACTS := {
 	"granary_roof": {"person_id": "granary_keeper", "location_id": "granary", "scope": "roof"},
 	"dead_prince_order": {"person_id": "daren", "location_id": "barracks", "scope": "decree"},
+	"smiths_dispute": {"person_id": "zlata", "location_id": "market", "scope": "forgewages"},
 	"aglaia_letter": {
 		"person_id": "aglaia", "location_id": "market", "scope": "house",
-		"introduction": "Аглая пришла на рынок из Дома семи фонарей: дело касается Милены, которая у неё работает."
+		"introduction": "Аглая нашла вас у рыночных весов. Милену ещё держат у ворот."
 	},
 	"milena_account": {
 		"person_id": "aglaia", "location_id": "market", "scope": "milena",
-		"introduction": "Аглая пришла поговорить о Милене после допроса у городской стражи."
+		"introduction": "Аглая догоняет вас у прилавка. Милена попросила её передать разговор, который был у них дома."
 	},
+	"border_courier": {"person_id": "radomir", "location_id": "barracks", "scope": "northcourier"},
+	"market_speech": {"person_id": "miron", "location_id": "market", "scope": "markethearing"},
+	"scout_report": {"person_id": "radomir", "location_id": "barracks", "scope": "scoutmap"},
+	"border_consequence": {"person_id": "radomir", "location_id": "barracks", "scope": "borderwatch"},
+	"northern_terms": {"person_id": "envoy", "location_id": "embassy", "scope": "crossing"},
 	"savva_at_chapel": {
 		"person_id": "chaplain", "location_id": "temple", "scope": "chapel",
-		"introduction": "Лука протягивает переданную ему записку Саввы. Решение о встрече ещё за вами."
+		"introduction": "Лука ведёт вас к боковой двери храма. «Прочтите здесь. Савва ждал, пока из двора уйдёт караул»."
 	},
-	"family_warning": {"person_id": "spouse", "location_id": "castle", "scope": "family"}
+	"family_warning": {"person_id": "spouse", "location_id": "castle", "scope": "family"},
+	"tikhon_pump": {"person_id": "tikhon", "location_id": "school", "scope": "pumptest"},
+	"fathers_ledger": {"person_id": "secretary", "location_id": "castle", "scope": "ledger"}
 }
 const GRAIN_REPAYMENT_QUESTIONS := ["ask_grain_debt_creditor", "ask_grain_debt_receipts"]
 const MIRON_PLEDGE_APPROACH := {
@@ -45,18 +53,18 @@ const MIRON_PLEDGE_APPROACH := {
 
 const FIRST_VISITS := {
 	"spouse": "«У тебя есть минутка? Дети в своей комнате. Я хотела сначала поговорить с тобой».",
-	"sister": "«Староста Гаврила привёз письма из деревень. Сидит на лестнице, даже плащ не расстегнул. Позову его внутрь?»",
+	"sister": "«Я разбираю письма из деревень. Если хочешь узнать, откуда опять пишут про хлеб, заходи. Я уже научилась узнавать руку Гаврилы, даже когда он забывает подписаться».",
 	"secretary": "«Я Марек, секретарь. Копии писем вашего отца теперь у меня. Для ваших распоряжений уже завёл книгу».",
 	"borin": "«Я Борин, казначей. Вот ключ от семейной кассы. Ключ от казны у меня. Ваш отец иногда брал деньги из обеих. Если можно, сперва скажите, из какой платить».",
 	"radomir": "«Радомир. Если нужно вывести людей за стены, зовите меня. По переулкам своих прошу водить Дарена. Один раз послал сам. Потом до утра ходил по чужим дворам и будил людей».",
 	"daren": "«Дарен, начальник городской стражи. В городе зовите меня, за стеной — Радомира. Если что-то пропадёт, сначала скажите мне. Прислугу сами расспросим».",
-	"zlata": "«Ярина Радич. Мастерские у оружейного двора мои. Я вам могу показать, сколько у нас людей. Только голову пригните. Эту балку муж ставил под свой рост, а я так и не велела переделать».",
+	"zlata": "«Ярина Радич. Мастерские у оружейного двора мои. Если пришлёте заказ, велите вписать, кому за него платят. Мои мастера расписываются по именам, а казна всё норовит написать „доставившему“».",
 	"miron": "«Мирон Светоч. Я сидел судьёй у рыночных ворот. Давно ушёл, а жалобы всё несут на ту же скамью. Теперь я хотя бы читаю их до конца».",
 	"aglaia": "«Аглая Лис. Дом семи фонарей мой. Кормлю постояльцев внизу, комнаты сдаю наверху. А за рыбой хожу сама. Повар как-то принёс такую, что пришлось вернуть деньги всему столу».",
 	"tikhon": "«Тихон, мастер. Осторожно, под крайней доской пружина. Пока не знаю, выдержит ли человека. Лучше проверьте это в другой раз».",
 	"savva": "«Савва Лунь, князь. Я переписывал дорожные приказы. Прежде чем продолжить, можно я попрошу воды? Вот так. Теперь спрашивайте».",
 	"vardan": "«До совета я обхожу лодки. Утром у меня люди спрашивают, где разгружать зерно. После обеда об этом же спрашивают в совете. Хотелось бы дать всем один ответ».",
-	"granary_keeper": "«Марта, я держу ключи от амбаров. Отойдите от створки, князь. Возчик едет задом и всегда смотрит не в ту сторону».",
+	"granary_keeper": "«Марта, смотрю за амбарами. Отойдите от створки, телега сдаёт назад».",
 	"forge_master": "«Глеб Коваль. Всё, что у нас готово, лежит вдоль стены с меткой хозяина. Ваш заказ я тоже туда кладу. У огня не стойте, у подмастерья сегодня первый день».",
 	"envoy": "«Илва. Послы сначала идут ко мне, потом к вам. Из грамоты я прочту, чего они просят. Если кто-то торопится уехать или боится остаться, скажу после».",
 	"chaplain": "«Отец Лука. Службу закончил, теперь у котла. Если вам сесть, сдвиньте миски. До полудня их разбирают не все»."
@@ -96,7 +104,7 @@ const REQUESTS: Dictionary = {
 	"zlata": {"id": "missing_pay", "title": "Кто проверит, почему не заплатили подмастерьям", "brief": "«Левко и его товарищ отработали ночные смены. Казна записала, что деньги выдала, а ребята ничего не получили. Дайте копию своего списка, я сверю её при них. Можно оставить бумаги у казначея, но тогда я проверю только наши смены».", "options": ["open_paylist", "threat"], "opens_at_cycle": 3, "closes_after": "smiths_dispute"},
 	"miron": {"id": "hear_complaints", "title": "Выслушать ли жалобы на выдачу зерна при горожанах", "brief": "Мирон просит вас прийти на площадь. «Я приведу троих, у кого по расписке зерна больше, чем привёз возчик. Они покажут листы. Вы сами их выслушаете и скажете, кому сверять выдачу?»", "options": ["hear_in_public", "silence"], "opens_at_cycle": 5, "closes_after": "market_speech"},
 	"aglaia": {"id": "meeting_terms", "title": "Как расспросить работниц Аглаи о постояльце", "brief": "Пока караул выясняет, по какой грамоте вывели Илью, к вам приходит Аглая из Дома семи фонарей. «Постоялец спросил Милену, где в Ардене заверить копию накладной. Лида записала его имя, когда брала деньги за комнату. Могу попросить их поговорить с Мареком при мне. Или сначала расспросите меня одну. Только караул к ним не присылайте».", "options": ["flirt", "meet_with_witness"], "requires_event": "dead_prince_order", "requires_choices": ["quiet", "public", "guard"], "expires_after_cycle": 4, "closes_after": "aglaia_letter"},
-	"tikhon": {"id": "first_pump", "title": "Дать ли Тихону время починить насос", "brief": "Тихон показывает, откуда вода уходит обратно в реку. «Клапан из кожи. Сухой держит, мокрый загибается. Зря я на сухом проверял. Дайте мне подогнать другой, а потом зовите совет».", "options": ["offer_support", "mock"], "opens_at_cycle": 4, "closes_after": "tikhon_pump"},
+	"tikhon": {"id": "first_pump", "title": "Дать ли Тихону время починить насос", "brief": "Тихон хочет поднять воду из реки к верхним дворам. На пробе вода уходит обратно. «Сухая кожа щель закрывает, а мокрая загибается. Сам виноват, на сухой проверял. Дайте другой клапан подогнать, потом зовите совет».", "options": ["offer_support", "mock"], "opens_at_cycle": 4, "closes_after": "tikhon_pump"},
 	"savva": {"id": "witness_hearing", "title": "Как принять показания Саввы", "brief": "Савва просит Марека записать, кто унёс сумку с печатью. «Одного человека я видел, второе имя только прочёл. И ещё скажите: за то, что я сам переписал грамоту об Илье, меня могут вызвать в суд?»", "options": ["hear_witness", "punish"], "closes_after": "new_rule"},
 	"vardan": {"id": "river_manifest", "title": "На каких условиях принимать лодки Вардана", "brief": "Вардан хочет продавать зерно в Ардене. Для этого его лодкам нужно место у княжеского причала. «Готов дать писцу имена хозяев лодок и грузчиков. Тогда у караула будет с чем сверять накладные. Если не пустите, я скажу людям искать покупателей ниже по реке». Место в совете он уже получил. Сейчас решается, как допускать его лодки.", "options": ["ask_public_register", "threat"], "closes_after": "night_of_second_seal"}
 }
@@ -241,6 +249,11 @@ const OPTIONS: Dictionary = {
 			"requires_event": "fever_outbreak", "requires_choices": ["conceal"],
 			"response": "«Прачку перестали звать в два дома. Люди решили, что если у соседа жар, вся улица больна. Она пришла спросить, кто видел соседа сам. Я отвела её к Луке. Тот по крайней мере знал, кто отнёс семье еду»."
 		},
+		"ask_fever_home_visits": {
+			"title": "Кого лекарь не успевает навещать?",
+			"requires_event": "fever_outbreak", "requires_choices": ["home_visits"],
+			"response": "«Дойдёт за день до тех, кто у причала. Дальше дома стоят порознь, а у двоих и соседа нет. Я попросила старост отметить эти двери первыми. Чтобы лекарь, если опять задержится, хотя бы знал, кого оставить некому»."
+		},
 		"seal_witness_memory": {
 			"title": "Почему Марек записал показание отдельно от накладной?",
 			"lead": "Лада объяснит, почему имя возчика оставили закрытым",
@@ -320,6 +333,16 @@ const OPTIONS: Dictionary = {
 	"daren": {
 		"evidence": {"title": "Почему Дарен расспрашивает свидетелей порознь?", "response": "«Мне важно, кто стоял у двери. Один видел, другой услышал, а к вечеру оба рассказывают одинаково. Я дам им поговорить при судье, когда по отдельности запишу, что видел каждый»."},
 		"streets": {"title": "Почему Дарен не всегда называет своих осведомителей?", "response": "«Булочник знает, кто выходит до рассвета. Банщица видит, кто возвращается ночью. Если я назову их хозяину двора, завтра они мне ничего не скажут. Судье поговорить с ними дам. Рассказывать всем у лавок не стану»."},
+		"ask_nursery_laundress": {
+			"title": "Кто послал прачку за воском?",
+			"requires_event": "family_warning", "requires_choices": ["bait"],
+			"response": "«Она видела того, кто платит за лодки у пристани. Сказала, он держит деньги в кожаном свёртке. Таких у меня шесть. Сына её нашли на лодке, с ним всё в порядке. Пока я могу подтвердить, что она пришла за воском. Что Вардан её послал, из её рассказа не следует»."
+		},
+		"ask_nursery_guard_silver": {
+			"title": "Откуда серебро у отстранённого караульного?",
+			"requires_event": "family_warning", "requires_choices": ["double_guard"],
+			"response": "«Денщик подтвердил, что была игра. За сами монеты я его под стражей держать не стал. Но к детским покоям пока не верну. В журнале только время открытия двери. Кто именно прошёл, там не записали»."
+		},
 		"ask_closed_inquiry": {
 			"title": "Почему Дарен хочет закрытой проверки?",
 			"response": "«Писец, которого ещё ищут, сбежит, если прочесть его имя на площади. Дайте мне сверить списки с караулом до огласки. Только сразу решите, кому я объясню каждое задержание. Если спросите через месяц, человек этот месяц уже просидит».",
@@ -387,7 +410,7 @@ const OPTIONS: Dictionary = {
 			"title": "Выслушать Левко при Мареке и оставить имя у писца",
 			"lead": "Подмастерье Ярины узнал человека, забравшего накладную за железо",
 			"story_case": "forge_witness",
-			"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "conceal", "neglected"],
+			"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "home_visits", "conceal", "neglected"],
 			"requires_facts": {"missing_armory_payment": true}, "closes_after": "vardan_offer",
 			"response": "Левко показал, в какой строке видел номер на листе. Марек записал, кто принял бумагу и кто тогда остался у телеги. Ярина подождала, пока закроют запись. «Ты матери скажи, что имя у писца. Больше ей сегодня не надо знать».",
 			"sets_facts": {"forge_witness": "sealed"}, "changes": {"trust": 4}
@@ -395,7 +418,7 @@ const OPTIONS: Dictionary = {
 		"forge_witness_open": {
 			"title": "Сверить рассказ Левко с книгой при мастерах",
 			"story_case": "forge_witness",
-			"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "conceal", "neglected"],
+			"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "home_visits", "conceal", "neglected"],
 			"requires_facts": {"missing_armory_payment": true}, "closes_after": "vardan_offer",
 			"response": "Левко при мастерах показал день выдачи. Старший мастер подтвердил, что железо вернулось на двор, и подписался рядом. Когда люди разошлись, Ярина протянула Левко своё ведро. «Если к матери не придут, пойдём за водой вдвоём».",
 			"sets_facts": {"forge_witness": "open"}, "changes": {"respect": 4, "trust": 1}
@@ -544,7 +567,7 @@ const OPTIONS: Dictionary = {
 			"lead": "Тихон готов показать пробное испытание насоса",
 			"response": "Тихон помечает два ведра углём. «Это снизу, это с пробного забора. Насос умеет поднять и ту, и другую. Какая годится дворам, пусть скажут лекари». Вы договариваетесь, что они смогут остановить подачу, пока не закончат осмотр.",
 			"requires_event": "fever_outbreak",
-			"requires_choices": ["clinics", "quarantine", "conceal", "neglected"],
+			"requires_choices": ["clinics", "quarantine", "home_visits", "conceal", "neglected"],
 			"closes_after": "tikhon_pump",
 			"sets_facts": {"tikhon_trial_prepared": true},
 			"changes": {"trust": 3, "respect": 1}
@@ -663,7 +686,7 @@ const GRAIN_COMPENSATION_REPLIES := {
 const CITY_CASES: Dictionary = {
 	"chaplain": {
 		"fact": "fever_family_messages", "start_cycle": 10, "end_cycle": 12,
-		"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "conceal"],
+		"requires_event": "fever_outbreak", "requires_choices": ["quarantine", "clinics", "home_visits", "conceal"],
 		"lead": "Передать семьям вести о близких",
 		"setup": "«У этой женщины муж остался в больном квартале. Она принесла ему письмо. Другие боятся даже встать в очередь у храма: соседи увидят, что у них кто-то болен». Лука просит решить, выдавать ли ответы у храма или поручить посыльным развезти их по домам.",
 		"questions": {
@@ -1253,7 +1276,7 @@ func case_for_story_event(person_id: String, state: WorldState, event_id: String
 	var introduction := str(contact.get("introduction", ""))
 	if not introduction.is_empty():
 		brief = introduction + "\n\n" + brief
-	return {"id": event_id, "title": event["title"], "brief": brief, "options": options}
+	return {"id": event_id, "title": event["title"], "brief": brief, "options": options, "fatigue": StoryTimeline.DECISION_FATIGUE}
 
 func _choose_map_case(state: WorldState, person_id: String, option_id: String, scope: String) -> String:
 	if not _person_available(person_id, state):

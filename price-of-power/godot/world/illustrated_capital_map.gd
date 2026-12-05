@@ -53,6 +53,7 @@ func _ready() -> void:
 		_style_marker(button, building_id in _tracked_locations)
 		button.tooltip_text = "Открыть: %s" % hotspot["title"]
 		button.pressed.connect(_select_building.bind(StringName(building_id)))
+		button.focus_entered.connect(_reveal_focused_marker.bind(button))
 		button.mouse_entered.connect(_animate_marker.bind(button, 1.045))
 		button.mouse_exited.connect(_animate_marker.bind(button, 1.0))
 		map_root.add_child(button)
@@ -150,7 +151,7 @@ func _gui_input(event: InputEvent) -> void:
 			var new_scale := _current_scale()
 			var local_anchor := (mouse.position - map_root.position) / old_scale
 			map_root.position = mouse.position - local_anchor * new_scale
-			_apply_transform()
+			_apply_transform(true)
 			accept_event()
 		elif mouse.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
 			hold_view()
@@ -173,15 +174,41 @@ func _fit_map() -> void:
 	_view_size = size
 	_base_scale = maxf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y)
 	map_root.position = size * 0.5 - center * _current_scale()
-	_apply_transform()
+	_apply_transform(true)
 
 func _current_scale() -> float:
 	return _base_scale * _zoom_factor
 
-func _apply_transform() -> void:
+func _apply_transform(fit_overview_markers: bool = false) -> void:
 	var scale_value := _current_scale()
+	var position_to_apply := map_root.position
+	if fit_overview_markers and is_equal_approx(_zoom_factor, 1.0):
+		var bounds := Rect2()
+		for marker: Button in _markers.values():
+			var marker_rect := Rect2(marker.position, marker.size)
+			bounds = marker_rect if not bounds.has_area() else bounds.merge(marker_rect)
+		if bounds.has_area():
+			position_to_apply = _keep_bounds_visible(bounds, position_to_apply, scale_value)
 	map_root.scale = Vector2.ONE * scale_value
-	map_root.position = _clamped_position(map_root.position, scale_value)
+	map_root.position = _clamped_position(position_to_apply, scale_value)
+
+func _keep_bounds_visible(bounds: Rect2, position_to_apply: Vector2, scale_value: float) -> Vector2:
+	var padding := Vector2(6.0, 6.0)
+	var minimum := padding - bounds.position * scale_value
+	var maximum := size - padding - bounds.end * scale_value
+	if minimum.x <= maximum.x:
+		position_to_apply.x = clampf(position_to_apply.x, minimum.x, maximum.x)
+	if minimum.y <= maximum.y:
+		position_to_apply.y = clampf(position_to_apply.y, minimum.y, maximum.y)
+	return position_to_apply
+
+func _reveal_focused_marker(marker: Button) -> void:
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or get_global_rect().encloses(marker.get_global_rect()):
+		return
+	hold_view()
+	var bounds := Rect2(marker.position, marker.size)
+	map_root.position = _keep_bounds_visible(bounds, map_root.position, _current_scale())
+	_apply_transform()
 
 func hold_view() -> void:
 	if _focus_tween != null:
@@ -207,7 +234,7 @@ func reset_overview() -> void:
 	hold_view()
 	_zoom_factor = 1.0
 	map_root.position = (size - MAP_SIZE * _current_scale()) * 0.5
-	_apply_transform()
+	_apply_transform(true)
 
 func _animate_view(target_position: Vector2, target_scale: float) -> void:
 	hold_view()

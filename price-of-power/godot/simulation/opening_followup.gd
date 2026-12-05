@@ -25,11 +25,11 @@ func prepare(decision: OpeningDecision) -> void:
 	else:
 		actor_id = "sister"
 		if decision.grain_response == "defer":
-			title = "Что сказать старостам после отсрочки"
+			title = "Ответ Гавриле после отсрочки"
 			spoken_text = _after_delay_speech("", false)
 			response_ids.assign(["verify_first", "reserve_fear", "admit_delay"])
 		else:
-			title = "Новое зерно и пропавший зимний обоз"
+			title = "Что Ладе передать старостам"
 			spoken_text = _after_aid_speech(decision.grain_response)
 			response_ids.assign(["investigate", "relief_first", "delegate"])
 	status = Status.AVAILABLE
@@ -47,30 +47,50 @@ func _family_account_speech(decision: OpeningDecision, away: bool) -> String:
 		"full": bill += " Из того же сундука ушли ещё %s на возчиков и охрану для Долинной области." % _coin_amount(grain_cost)
 		"purchase": bill += " Ещё %s из наших денег получили сарнские купцы за зерно для Долинной области." % _coin_amount(grain_cost)
 	if away:
-		return "Лада передаёт записку от Аделы, вашей жены. «%s Из этих же денег плачу учителю Всеволода. Мне нужно знать, оставлять расход за домом или записать долг казны. Ответ передай через Ладу»." % bill
-	return "Адела, ваша жена, кладёт на стол две расписки. «%s А это счёт за уроки Всеволода. Мне нужно свести книгу. Оставить первый расход за нами или записать его за казной? Я бы хотела узнать об этом от тебя, пока не позвали казначея»." % bill
+		return "Лада передаёт записку от Аделы, вашей жены. «%s Из того же сундука я плачу учителю Всеволода. Оставить эти расходы на нас или записать, что казна вернёт деньги? Ответ передай через Ладу»." % bill
+	return "Адела кладёт перед вами расходную запись. «%s Из того же сундука мне платить учителю Всеволода. Я бы хотела знать о таких тратах до подписи. Теперь скажи, оставить это за нами или казна вернёт деньги?»" % bill
 
-func _after_aid_speech(grain_response: String, received: String = "", elapsed: int = 0) -> String:
+func _after_aid_speech(grain_response: String, received: String = "", elapsed: int = 0, state: WorldState = null) -> String:
 	var current := received
 	if current.is_empty():
 		match grain_response:
-			"partial": current = "Сейчас ты отправляешь зерно ближайшим деревням. Гаврила пишет, где встретит обоз. Дальние деревни на этот раз ничего не получат."
-			"full": current = "Подводы с охраной повезут зерно и в ближние, и в дальние деревни. Гаврила уже знает, где принять мешки."
+			"partial": current = "Ты отправляешь зерно ближайшим деревням. Гаврила уже знает, где встретит обоз. Спрашивает, что сказать дальним. Им в этот раз ничего не повезут."
+			"full": current = "Гаврила уже знает, где примет подводы. Он останется с ними до последней остановки, чтобы мешки дошли и до дальних деревень."
 			"purchase":
-				current = "Сарнским купцам заплатили. Их обоз ждут примерно через двадцать дней."
+				current = "Купцы взяли плату. Гаврила отвёз старостам копию договора, обоз ждут примерно через двадцать дней."
 				if elapsed == 1:
-					current = "Сарнским купцам заплатили. От них ещё нет расписки о доставке. По уговору обоз ждут примерно через десять дней."
+					current = "Купцам уже заплатили. По уговору обоз ждут примерно через десять дней."
 				elif elapsed > 1:
-					current = "Сарнским купцам заплатили. Расписку от старост пока не принесли."
-	return "Ваша сестра Лада раскрывает письмо старосты Гаврилы. «%s» Она вынимает второй лист. «А это про прошлую зиму. В зимней книге стоит „выдано“. Гаврила пишет, что тех мешков не видел. С чего начнём: с нового зерна или со старых бумаг?»" % current
+					current = "Купцам заплатили давно. Я жду от Гаврилы расписку, что обоз дошёл."
+	return "Ваша сестра Лада приносит вести от Гаврилы. «%s\n\nПро зимний обоз он спрашивает отдельно. %s Что ему передать?»" % [current, _winter_reference(state)]
 
-func _after_delay_speech(received: String, late: bool) -> String:
+func _after_delay_speech(received: String, late: bool, state: WorldState = null) -> String:
 	var current := "Старосты уехали без зерна. Гаврила оставил список дворов, где почти не осталось муки."
 	if late:
-		current = "С первого приёма старосты уехали без зерна. Гаврила опять написал. Спрашивает, нанимать ли подводы или ждать."
+		current = "Помнишь, старосты с первого приёма уехали без зерна? Я от тебя ещё не передала им ответа."
 	if not received.is_empty():
-		current = "С первого приёма старосты уехали без зерна. Потом пришёл новый отчёт: %s" % received
-	return "Ваша сестра Лада кладёт перед вами письмо Гаврилы. «%s Про зимний обоз он спрашивает отдельно. В книге его отметили выданным. Гаврила говорит, что тот груз до деревни не дошёл. Что написать ему сейчас?»" % current
+		current = "С первого приёма старосты уехали без зерна. С тех пор многое изменилось. %s" % received
+	return "Ваша сестра Лада раскрывает письмо старосты Гаврилы. «%s\n\nПро зимний обоз он спрашивает отдельно. %s Что написать ему сейчас?»" % [current, _winter_reference(state)]
+
+func _winter_reference(state: WorldState) -> String:
+	if state != null:
+		match str(state.facts.get("grain_debt_verdict", "")):
+			"villages": return "Суд велел выдать деревням все шесть найденных мер. Гаврила уже расписался за них."
+			"split": return "Суд разделил найденное зерно. Три меры забрал Гаврила, три получил мельник за помол."
+			"creditor": return "Все шесть найденных мер суд отдал мельнику в счёт старого долга."
+		match str(state.facts.get("grain_restitution_result", "")):
+			"delivered": return "Гаврила уже прислал расписки за шесть мер, которые нашли на речном складе."
+			"in_reserve": return "Шесть найденных мер приняли в княжеский амбар. Гаврила ещё не знает, назначат ли выдачу."
+			"registered": return "Судьи велели держать шесть найденных мер под печатью."
+			"missed": return "Мельник уже смолол те мешки. У Гаврилы осталась копия накладной."
+		var order: Dictionary = state.story_timeline.resolved.get("grain_restitution", {})
+		if order.get("choice") in ["villages", "reserve", "court"]:
+			return "Ты уже распорядился шестью найденными мерами. Ждём, пока писец подтвердит, куда их отвезли."
+		if "grain_restitution" in state.story_timeline.available_events(state.calendar.cycle):
+			return "На речном складе нашли шесть мер. Гаврила просит сказать, кому велишь их выдать."
+		if state.facts.get("bridge_receipt_found", false):
+			return "В старой накладной указаны Восточные ворота. Гаврила хочет знать, кто забрал мешки оттуда."
+	return "В зимней книге стоит „выдано“, а Гаврила тех мешков не видел."
 
 func contextual_spoken_text(state: WorldState) -> String:
 	if status != Status.AVAILABLE:
@@ -79,42 +99,46 @@ func contextual_spoken_text(state: WorldState) -> String:
 	if actor_id == "spouse" and "apologize" in response_ids and decision.required_gold() > 0:
 		return _family_account_speech(decision, _family_away(state))
 	if actor_id == "sister":
-		var received := _received_relief(state)
+		var received := _relief_news(state, true)
 		if "verify_first" in response_ids:
-			return _after_delay_speech(received, _opening_period_passed(state))
+			return _after_delay_speech(received, _opening_period_passed(state), state)
 		if "investigate" in response_ids and decision.grain_response in ["partial", "full", "purchase"]:
 			var elapsed := state.calendar.cycle - decision.resolved_cycle
-			return _after_aid_speech(decision.grain_response, received, elapsed)
+			return _after_aid_speech(decision.grain_response, received, elapsed, state)
 	return spoken_text
 
-func _received_relief(state: WorldState) -> String:
-	var received: Array[String] = []
+func _relief_news(state: WorldState, include_pending: bool = false) -> String:
+	var lines: Array[String] = []
 	if state.facts.get("opening_grain_dispatch") == "delivered":
 		match state.opening_decision.grain_response:
-			"partial": received.append("Ближние деревни подтвердили получение первой партии.")
-			"full": received.append("Старосты ближних и дальних деревень подтвердили получение зерна из обоза под охраной.")
-			"purchase": received.append("Сарнские купцы привезли зерно, и старосты расписались за него.")
+			"partial": lines.append("Ближние деревни уже расписались за первую партию.")
+			"full": lines.append("Подводы с охраной дошли. Расписались и ближние старосты, и дальние.")
+			"purchase": lines.append("Сарнские купцы довезли зерно. Старосты расписались за мешки.")
 	var extra_order: Dictionary = state.facts.get(LOWLAND_RELIEF.CASE_ID, {})
 	if bool(extra_order.get("delivered", false)):
-		received.append("Староста Гаврила отдельно подтвердил, что получил шесть мер для дальних деревень.")
+		lines.append("Гаврила подтвердил, что получил ещё шесть мер для дальних деревень.")
+	elif include_pending and extra_order.has("route"):
+		lines.append("Шесть мер для дальних деревень уже отправили. Гаврила пока не прислал расписку.")
+	elif include_pending and extra_order.get("missed", false):
+		lines.append("Гаврила перестал ждать, когда двор соберёт отдельный обоз.")
 	if state.facts.get("rural_repair") == "public_receipts":
-		received.append("Гаврила вывесил ведомость о трёх мерах из княжеского амбара у мельницы.")
-	return " ".join(received)
+		lines.append("В списке у мельницы есть ещё три меры, которые Гаврила получил из княжеского амбара.")
+	return " ".join(lines)
 
 func response_title(response_id: String) -> String:
 	return {
-		"apologize": "Оставить расход за семьёй и признать, что стоило спросить Аделу",
-		"duty": "Оставить расход за семьёй и отстоять своё решение",
+		"apologize": "Оставить расход за семьёй. Впредь советоваться с Аделой",
+		"duty": "Оставить расход за семьёй. Объяснить, почему вы так решили",
 		"promise": "Записать долг казны перед семьёй",
 		"people": "Старостам нужно ответить сегодня",
 		"order": "Я хочу увидеть саму расписку о пропавшем зерне",
 		"family": "Сегодня я думал прежде всего об отце",
-		"verify_first": "Написать, что начнём с проверки зимних накладных",
-		"reserve_fear": "Не называть срок выдачи без подсчёта запасов",
-		"admit_delay": "Извиниться перед старостами за ожидание",
-		"investigate": "Обещать проверить, кто принял зимний груз",
-		"relief_first": "Сначала обсудить новую выдачу со старостами",
-		"delegate": "Попросить судебного писца сверить зимние записи"
+		"verify_first": "Пообещать Гавриле ответ по зимним бумагам",
+		"reserve_fear": "Узнать остаток в амбарах, прежде чем обещать обоз",
+		"admit_delay": "Извиниться за то, что старосты уехали без помощи",
+		"investigate": "Вместе с Ладой разобраться, кто принял зимний груз",
+		"relief_first": "Попросить Ладу сначала сверить новую выдачу",
+		"delegate": "Поручить проверку зимних накладных судебному писцу"
 	}.get(response_id, "")
 
 func choose(state: WorldState, response_id: String) -> bool:
@@ -130,11 +154,11 @@ func choose(state: WorldState, response_id: String) -> bool:
 			else:
 				closing_text = "Адела вносит сумму. «Этот расход оставлю за нами. В следующий раз спроси до подписи. Я не обязательно скажу „нет“. Мне нужно знать, из чего платить за уроки»."
 		"duty":
-			actor.remember(state.calendar.cycle, "private_conversation", "Вы дали Аделе понять, что можете брать семейные деньги без её согласия.", {"respect": 2, "trust": -3, "resentment": 2})
+			actor.remember(state.calendar.cycle, "private_conversation", "Вы объяснили Аделе, почему оставляете расход за семьёй, хотя деньги взяли без её согласия.", {"respect": 2, "trust": -3, "resentment": 2})
 			if _family_away(state):
-				closing_text = "Лада забирает ответ. Расход остаётся за вашим домом. Вы объясняете, что и в следующий раз оставляете решение за собой."
+				closing_text = "Лада берёт письмо. Вы пишете Аделе, что хотели сохранить казну для срочных выплат. Этот расход остаётся за вашим домом."
 			else:
-				closing_text = "Адела забирает книгу. «Я поняла. Тогда хотя бы скажи, сколько осталось. Не хочу в день урока узнавать, что платить нечем»."
+				closing_text = "Вы объясняете, что берегли казну для срочных выплат. Адела забирает запись. «Хорошо, запишу за домом. Только не надо мне в день урока выяснять, сколько осталось»."
 		"promise":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы пообещали возместить семейные средства.", {"trust": 2})
 			state.facts["debt_to_family"] = state.opening_decision.required_gold()
@@ -155,23 +179,23 @@ func choose(state: WorldState, response_id: String) -> bool:
 		"verify_first":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы объяснили задержку опасением новой кражи зерна.", {"respect": 2})
 			state.facts["grain_investigation_promised"] = true
-			closing_text = "Лада ждёт, пока вы подпишете письмо. «Гавриле передам, что сперва берёмся за зимние бумаги. Про новый обоз пока ничего не пишу. %s»" % _grain_ledger_contact(state)
+			closing_text = "Лада ждёт, пока вы подпишете письмо. «Гавриле отвечу по тому, что в зимних бумагах. Про сроки новой выдачи от себя писать не стану. %s»" % _grain_ledger_contact(state)
 		"reserve_fear":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы сказали Ладе, что не назначите выдачу, пока не сверите остаток зерна.", {"trust": 1})
-			closing_text = "Лада убирает чистый лист с датой. «Гавриле скажу, что пока не знаем, сколько можем выдать. Пусть не платит возчикам заранее»."
+			closing_text = "Лада убирает черновик с датой. «Сперва узнаем, сколько у нас в амбарах. Гавриле напишу, чтобы пока не платил возчикам за ещё один обоз»."
 		"admit_delay":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы признали, что сомнения могли оставить людей без помощи.", {"trust": 3, "resentment": -1})
 			if _opening_period_passed(state):
 				closing_text = "Вы просите прощения за ожидание. Лада берёт письмо. «Передам с ближайшей подводой. Когда решишь про зерно, позови меня ещё раз»."
 			else:
-				closing_text = "Вы пишете старостам, что им не следовало уезжать без ответа. Лада складывает письмо. «Пошлю с гонцом. Подписывать дату за тебя не буду»."
+				closing_text = "Вы пишете старостам, что должны были объясниться ещё на приёме. Лада складывает письмо. «Гонец их догонит. Когда сможешь назвать день выдачи, скажи мне»."
 		"investigate":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы пообещали проверить, кто принял груз зимнего обоза.", {"trust": 3, "respect": 1})
 			state.facts["grain_investigation_promised"] = true
-			closing_text = "Лада оставляет зимнее письмо у вас. «Меня интересует, кто принимал мешки. Узнаешь имя, пришли за мной. %s»" % _grain_ledger_contact(state)
+			closing_text = "Лада оставляет письмо у вас. «Мне надо ответить Гавриле. Скажи, что мы можем подтвердить по зимнему обозу. %s»" % _grain_ledger_contact(state)
 		"relief_first":
 			actor.remember(state.calendar.cycle, "private_conversation", "Вы поставили доставку помощи выше немедленного поиска виновных.", {"affection": 2})
-			if not _received_relief(state).is_empty():
+			if not _relief_news(state).is_empty():
 				closing_text = "Лада раскрывает расписки. «Вот что приняли старосты. Если нужна ещё выдача, по этим листам хоть видно, с кем говорить. Зимнее письмо я заберу»."
 			else:
 				closing_text = "«Тогда пока ждём расписок», — говорит Лада. Письмо о зимнем обозе она кладёт отдельно. «Как придут вести о новом зерне, сможем говорить о том, сколько ещё нужно»."
@@ -205,12 +229,14 @@ func register_winter_grain_check(state: WorldState) -> String:
 	return ""
 
 func _grain_ledger_contact(state: WorldState) -> String:
+	if state.facts.has("grain_restitution_result"):
+		return "У Марека уже есть запись о том, куда попали найденные мешки. Попроси копию для Гаврилы."
+	if state.facts.get("bridge_receipt_found", false):
+		return "Накладная из кладовки уже у Марека. Начни с неё."
 	if state.grain_crisis.stage in [GrainCrisis.Stage.FINDINGS_READY, GrainCrisis.Stage.RESOLVED]:
 		return "Из амбаров уже вернули доклад. Начни с него."
 	if state.grain_crisis.stage == GrainCrisis.Stage.INVESTIGATING:
 		return "У амбаров уже идёт проверка. Попроси сохранить копии с подписями."
-	if state.facts.get("bridge_receipt_found", false):
-		return "Накладная из кладовки уже у Марека. Начни с неё."
 	if COURT_AUTHORITY.is_present(state, "granary_keeper"):
 		return "Начни с Марты. Она помнит, у кого были ключи зимой."
 	return "У амбаров дежурит писец. Попроси у него зимнюю книгу и список дежурных."

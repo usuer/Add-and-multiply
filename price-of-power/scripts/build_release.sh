@@ -2,46 +2,116 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project_dir="$repo_root/godot"
 build_dir="$repo_root/build"
+
+case "${1:-}" in
+  ""|--demo|--windows|--project-zip|--macos|--macos-pack) ;;
+  *)
+    printf 'Usage: %s [--demo|--windows|--project-zip|--macos|--macos-pack]\n' "$0" >&2
+    exit 2
+    ;;
+esac
+
 mkdir -p "$build_dir"
+release_dir="$(mktemp -d "$build_dir/.release.XXXXXX")"
+trap 'rm -rf -- "$release_dir"' EXIT
 
-godot --headless --path "$repo_root/godot" --import
-godot --headless --path "$repo_root/godot" --script res://tests/test_runner.gd
-godot --headless --path "$repo_root/godot" --script res://tests/ui_layout_test.gd
+godot --headless --path "$project_dir" --import
+godot --headless --path "$project_dir" --script res://tests/test_runner.gd
+godot --headless --path "$project_dir" --script res://tests/ui_layout_test.gd
 
-if [[ "${1:-}" == "--macos-pack" ]]; then
-  macos_pack="$build_dir/Price-of-Power-Mac.pck"
-  godot --headless --path "$repo_root/godot" --export-pack "macOS" "$macos_pack"
-  printf 'Built %s\n' "$macos_pack"
-  exit 0
-fi
+check_launch() {
+  local log="$release_dir/launch.log"
+  if ! (cd "$release_dir" && godot --headless --verbose --quit-after 10 "$@") > "$log" 2>&1 ||
+     ! grep -Eq 'Loading resource: res://app/app_root\.(gdc?|tscn)$' "$log" ||
+     grep -Eq '^(ERROR|SCRIPT ERROR):' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+}
 
-if [[ "${1:-}" == "--macos" ]]; then
-  macos_zip="$build_dir/Price-of-Power-macOS.zip"
-  godot --headless --path "$repo_root/godot" --export-release "macOS" "$macos_zip"
-  unzip -tq "$macos_zip"
-  printf 'Built %s\n' "$macos_zip"
-  exit 0
-fi
-
-godot --headless --path "$repo_root/godot" --export-pack "Linux" "$build_dir/price-of-power.pck"
-
-printf 'Built %s\n' "$build_dir/price-of-power.pck"
-
-windows_exe="$build_dir/Price-of-Power.exe"
-if godot --headless --path "$repo_root/godot" --export-release "Windows" "$windows_exe"; then
-  windows_pck="$build_dir/Price-of-Power.pck"
-  readme="$build_dir/README-RU.txt"
+build_windows() {
+  if ! godot --headless --path "$project_dir" --export-release "Windows" "$release_dir/Price-of-Power.exe"; then
+    printf 'Windows export failed. Check whether the templates for this Godot version are installed.\n' >&2
+    return 1
+  fi
+  if [[ ! -s "$release_dir/Price-of-Power.exe" || ! -s "$release_dir/Price-of-Power.pck" ]]; then
+    printf 'Windows export did not produce both the executable and the resource pack.\n' >&2
+    return 1
+  fi
+  check_launch --main-pack "$release_dir/Price-of-Power.pck" || return 1
   printf '%s\n' \
     'ЦЕНА ВЛАСТИ — WINDOWS' \
     '' \
     'Распакуйте архив целиком. Оставьте EXE и PCK рядом и запустите EXE.' \
-    'Требуется 64-битная Windows 10/11. Интернет не нужен.' > "$readme"
+    'Требуется Windows 10/11 x64. Интернет не нужен.' > "$release_dir/README-RU.txt" || return 1
   (
-    cd "$build_dir"
-    zip -j -9 Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt
+    cd "$release_dir" &&
+    zip -q -9 Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt &&
+    unzip -tq Price-of-Power-Windows.zip
   )
-  printf 'Built %s\n' "$build_dir/Price-of-Power-Windows.zip"
-else
-  printf '%s\n' 'Windows EXE skipped: install matching Godot export templates.' >&2
-fi
+}
+
+build_project_zip() {
+  local archive="$release_dir/Price-of-Power-Godot-Project.zip"
+  local extracted="$release_dir/imported-project"
+  (
+    cd "$project_dir"
+    zip -q -r -9 "$archive" .gitignore project.godot export_presets.cfg README.md app assets persistence simulation tests world
+  )
+  unzip -tq "$archive"
+  unzip -q "$archive" -d "$extracted"
+  if ! godot --headless --path "$extracted" --import > "$release_dir/import.log" 2>&1 ||
+     grep -Eq 'SCRIPT ERROR:|Parse Error:|Failed to load' "$release_dir/import.log"; then
+    cat "$release_dir/import.log" >&2
+    return 1
+  fi
+  check_launch --path "$extracted"
+}
+
+publish_files() {
+  local filename
+  for filename in "$@"; do
+    mv "$release_dir/$filename" "$build_dir/$filename"
+    printf 'Built %s\n' "$build_dir/$filename"
+  done
+}
+
+case "${1:-}" in
+  --demo)
+    build_windows
+    build_project_zip
+    publish_files Price-of-Power-Windows.zip Price-of-Power-Godot-Project.zip
+    ;;
+  --windows)
+    build_windows
+    publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt
+    ;;
+  --project-zip)
+    build_project_zip
+    publish_files Price-of-Power-Godot-Project.zip
+    ;;
+  --macos-pack)
+    godot --headless --path "$project_dir" --export-pack "macOS" "$release_dir/Price-of-Power-Mac.pck"
+    check_launch --main-pack "$release_dir/Price-of-Power-Mac.pck"
+    publish_files Price-of-Power-Mac.pck
+    ;;
+  --macos)
+    macos_zip="$release_dir/Price-of-Power-macOS.zip"
+    godot --headless --path "$project_dir" --export-release "macOS" "$macos_zip"
+    unzip -tq "$macos_zip"
+    unzip -p "$macos_zip" '*.app/Contents/Resources/*.pck' > "$release_dir/macos-app.pck"
+    check_launch --main-pack "$release_dir/macos-app.pck"
+    publish_files Price-of-Power-macOS.zip
+    ;;
+  "")
+    godot --headless --path "$project_dir" --export-pack "Linux" "$release_dir/price-of-power.pck"
+    publish_files price-of-power.pck
+    if build_windows; then
+      publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt
+    else
+      printf 'Windows package skipped. Use --windows to require it.\n' >&2
+    fi
+    ;;
+esac

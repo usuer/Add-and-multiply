@@ -97,6 +97,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var grain_restitution := _grain_restitution_entry(state)
 	if not grain_restitution.is_empty():
 		result.append(grain_restitution)
+	var autumn_grain := _autumn_grain_entry(facts)
+	if not autumn_grain.is_empty():
+		result.append(autumn_grain)
 	var milling := _milling_invoice_entry(state)
 	if not milling.is_empty():
 		result.append(milling)
@@ -249,6 +252,20 @@ static func _grain_restitution_entry(state: WorldState) -> Dictionary:
 	if order.get("choice") in ["villages", "reserve", "court"]:
 		return _entry(TITLE, "Распоряжение подписано", EVIDENCE + str(order.get("outcome", "")), ID)
 	return {}
+
+static func _autumn_grain_entry(facts: Dictionary) -> Dictionary:
+	var verdict: Dictionary = facts.get("autumn_grain_verdict", {})
+	var text := ""
+	match str(verdict.get("choice", "")):
+		"split":
+			text = "В сентябре суд выпустил шесть мер из-под печати. Три получил Гаврила для деревень. Мельник забрал три и закрыл счёт за помол."
+		"villages":
+			text = "В сентябре суд выдал деревням все шесть мер из-под печати. Казна отдельно заплатила мельнику четыре монеты."
+		"creditor":
+			text = "В сентябре мельник получил все шесть мер из-под печати и закрыл счёт за помол. Просьба Гаврилы о новой выдаче ведётся отдельно."
+	if text.is_empty():
+		return {}
+	return _entry("Осеннее решение о зимних мешках", "Выдано по решению суда", text, "autumn_grain_custody")
 
 static func _milling_invoice_entry(state: WorldState) -> Dictionary:
 	const TITLE := "Старый счёт мельника за помол"

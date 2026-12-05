@@ -1,6 +1,7 @@
 extends RefCounted
 
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
+const SEALED_GRAIN := preload("res://simulation/autumn_sealed_grain.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -21,6 +22,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		result.append({"title": "Старый счёт мельника за помол", "text": milling})
 
 	var autumn_relief: Dictionary = facts.get("autumn_relief_detail", {})
+	var autumn_grain_verdict: Dictionary = facts.get(SEALED_GRAIN.FACT, {})
 	if autumn_relief.get("status") == "delivered_on_credit":
 		var amount := int(autumn_relief.get("remaining_cost", autumn_relief.get("future_cost", 0)))
 		if amount > 0 and autumn_relief.get("payment") != "paid":
@@ -38,11 +40,15 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		elif delivered < share:
 			var text := "Писарь записал для деревень %d из обещанных %d мер. Лада ждёт, когда двор скажет, откуда взять остаток." % [delivered, share]
 			result.append({"title": "Осенняя выдача зерна", "text": text})
-	elif autumn_relief.is_empty() and facts.get("grain_debt_verdict") == "creditor" and facts.get("rural_repair", "") in ["", "missed"]:
+	elif autumn_relief.is_empty() and _needs_rural_relief(facts, autumn_grain_verdict):
 		var request := "Мельник получил спорное зерно в счёт старого долга. Лада просит назначить встречу со старостами: они ждут ответа, выделит ли им двор зерно из княжеского запаса."
-		if facts.get("rural_repair") == "missed":
+		if autumn_grain_verdict.get("choice") == "creditor":
+			request = "После осенней выдачи мешков мельнику Гаврила принёс список дворов без муки. Он ждёт решения о трёх мерах из другого запаса."
+		elif facts.get("rural_repair") == "missed":
 			request = "Гаврила дождался отъезда последней телеги. Лада оставила в канцелярии его список дворов, которые всё ещё ждут решения о выдаче зерна."
 		result.append({"title": "Просьба старост о зерне", "text": request})
+	elif autumn_relief.is_empty() and facts.get("grain_restitution_result") == "in_reserve":
+		result.append({"title": "Зерно из общего запаса", "text": "Гаврила подал новый список дворов без муки. У Лады пока нет распоряжения о выдаче."})
 	if state.calendar.is_demo_complete() and facts.get("miron_hearing_promised", false):
 		var market: Dictionary = state.story_timeline.resolved.get("market_speech", {})
 		if market.get("choice") != "answer" and facts.get("miron_pledge_repair", "") not in ["heard_at_court", "filed_separately"]:
@@ -98,12 +104,16 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		if review.get("result") == "incomplete":
 			inquiry = "Писец записал, какие материалы уцелели. Судьи ждут людей, которые видели, как ночную бумагу передали караулу."
 		result.append({"title": "Ночные грамоты", "text": inquiry})
-	if facts.get("grain_restitution_result") == "registered" and facts.get("grain_debt_verdict", "") in ["", "unheard"]:
+	if autumn_grain_verdict.is_empty() and facts.get("grain_restitution_result") == "registered" and facts.get("grain_debt_verdict", "") in ["", "unheard"]:
 		result.append({
 			"title": "Зерно под печатью судей",
 			"text": "Шесть мер с речного склада заперты. Мельник предъявил расписку о помоле, старосты просят выдать зерно деревням. Распоряжения судей пока нет."
 		})
 	return result
+
+static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:
+	return autumn_grain_verdict.get("choice") == "creditor" \
+		or (facts.get("grain_debt_verdict") == "creditor" and facts.get("rural_repair", "") in ["", "missed"])
 
 static func _winter_milling_text(state: WorldState) -> String:
 	var claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})

@@ -4,6 +4,7 @@ const COUNCIL_VERDICT := preload("res://simulation/council_verdict.gd")
 const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const FAMILY_CORRESPONDENCE := preload("res://simulation/family_correspondence.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -19,6 +20,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var night_review := NIGHT_ORDERS.terms(state)
 	if not night_review.is_empty():
 		result.append({"kind": "night_review", "title": night_review["title"]})
+	if not MILLERS_CLAIM.terms(state).is_empty():
+		result.append({"kind": "miller_claim", "title": MILLERS_CLAIM.TITLE})
 	var hearing := COUNCIL_VERDICT.terms(state)
 	if not hearing.is_empty():
 		result.append({"kind": "hearing", "title": hearing["title"]})

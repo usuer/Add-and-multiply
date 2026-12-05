@@ -125,6 +125,7 @@ func _run() -> void:
 	_check_header(app, "после завершения периода")
 	await _check_period_report(app, state, advance)
 	await _check_city_case_from_map(app, state)
+	await _check_map_overview_and_keyboard(app)
 	app.call("_open_secretary")
 	await process_frame
 	_check_header(app, "при открытии протечки амбара")
@@ -152,6 +153,7 @@ func _run() -> void:
 	await _check_campaign_contact(app, state)
 	await _check_secretary_result_pacing(app, state)
 	await _check_compact_dialogue(location, state)
+	await _check_battle_report_shortcut(app, state)
 	await _check_battle_clicks(app, state)
 	await _check_castle_people_picker(app, state)
 	await _check_authority_confirmation(app, state)
@@ -171,6 +173,7 @@ func _run() -> void:
 	await _check_miron_pledge_followup(app, state)
 	await _check_vardan_compensation_followup(app, state)
 	await _check_hearing_and_epilogue(app, state)
+	await _check_autumn_sealed_grain(app, state)
 	await _check_autumn_credit_followup(app, state)
 	await _check_autumn_following_week(app, state)
 	app.call("_open_secretary")
@@ -183,6 +186,9 @@ func _run() -> void:
 	if location.visible or location.get("dialogue_layer").visible or app.get("modal_shade").visible:
 		failures.append("Новая кампания должна закрывать окна и разговоры предыдущей")
 	await _check_skipped_prologue_evidence(app)
+	app.queue_free()
+	await process_frame
+	await _check_startup_save_slots(scene)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(autosave_path))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path))
 	if failures.is_empty():
@@ -192,6 +198,115 @@ func _run() -> void:
 		for failure in failures:
 			push_error(failure)
 		quit(1)
+
+func _check_startup_save_slots(scene: PackedScene) -> void:
+	var manual := WorldState.new()
+	manual.guide.prologue_seen = true
+	manual.guide.intro_seen = true
+	manual.opening_decision.choose_funeral("modest")
+	manual.opening_decision.choose_grain("partial")
+	manual.opening_decision.choose_funding("state")
+	manual.opening_decision.resolve(manual)
+	manual.state_treasury = 61
+	var automatic := WorldState.from_data(manual.to_data())
+	automatic.advance_period()
+	automatic.dismiss_period_report()
+	automatic.state_treasury = 29
+	var manual_error := CampaignSaveService.save_campaign(manual, manual_save_path)
+	await process_frame
+	var auto_error := CampaignSaveService.save_campaign(automatic, autosave_path)
+	if manual_error != OK or auto_error != OK:
+		failures.append("Для проверки запуска нужны ручной и автоматический слоты")
+		return
+	var app := _instantiate_save_test_app(scene)
+	await process_frame
+	await process_frame
+	var overlay := app.get("pause_overlay") as Control
+	var panel := app.get("pause_panel") as Control
+	var startup_resume := _find_button(overlay, "Продолжить кампанию")
+	if startup_resume == null or not startup_resume.is_visible_in_tree() or app.get("intro_overlay").visible \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()):
+		failures.append("Второй запуск должен показать меню продолжения целиком, до открытия пролога")
+		app.queue_free()
+		await process_frame
+		return
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	if not overlay.visible:
+		failures.append("Escape на стартовом экране не должен запускать новую кампанию")
+	_press_key(KEY_ENTER)
+	_press_key(KEY_ENTER, false)
+	await process_frame
+	if overlay.visible or not _matches_loaded_campaign(app, automatic) or app.get("intro_overlay").visible:
+		failures.append("Продолжение с клавиатуры на старте должно открыть самое новое сохранение")
+
+	for slot: Array in [["Ручное сохранение", manual], ["Автосохранение", automatic]]:
+		_press_key(KEY_ESCAPE)
+		_press_key(KEY_ESCAPE, false)
+		await process_frame
+		var load_menu := _find_button(overlay, "Загрузить сохранение")
+		if load_menu == null or not load_menu.is_visible_in_tree():
+			failures.append("После загрузки в меню паузы должен быть доступен выбор сохранения")
+			break
+		_click(load_menu.get_global_rect().get_center())
+		await process_frame
+		await process_frame
+		var slots := app.get("pause_slots") as Control
+		var manual_button := _find_button(slots, "Ручное сохранение")
+		var auto_button := _find_button(slots, "Автосохранение")
+		if manual_button == null or auto_button == null:
+			failures.append("Выбор сохранения должен показывать два отдельных слота")
+			break
+		if not manual_button.text.contains(manual.calendar.display_date()) or manual_button.text.contains("· последнее") \
+			or not auto_button.text.contains(automatic.calendar.display_date()) or not auto_button.text.contains("· последнее"):
+			failures.append("Слоты должны показывать свою дату и отмечать только самый свежий")
+		var chosen := _find_button(slots, slot[0])
+		_click(chosen.get_global_rect().get_center())
+		await process_frame
+		if overlay.visible or not _matches_loaded_campaign(app, slot[1]):
+			failures.append("Явный выбор «%s» должен загружать именно этот слот" % slot[0])
+	app.queue_free()
+	await process_frame
+
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path))
+	app = _instantiate_save_test_app(scene)
+	await process_frame
+	await process_frame
+	overlay = app.get("pause_overlay") as Control
+	var load_menu := _find_button(overlay, "Загрузить сохранение")
+	if load_menu != null and load_menu.is_visible_in_tree():
+		_click(load_menu.get_global_rect().get_center())
+		await process_frame
+		var manual_button := _find_button(app.get("pause_slots"), "Ручное сохранение")
+		if manual_button == null or not manual_button.is_visible_in_tree() or not manual_button.disabled:
+			failures.append("При отсутствии ручной записи слот должен быть видим, но недоступен")
+		_press_key(KEY_ESCAPE)
+		_press_key(KEY_ESCAPE, false)
+		await process_frame
+	var new_button := _find_button(overlay, "Новая кампания")
+	if new_button == null or not new_button.is_visible_in_tree():
+		failures.append("Со стартового экрана нужно уметь открыть новую кампанию")
+	else:
+		_click(new_button.get_global_rect().get_center())
+		await process_frame
+		var preserved := CampaignSaveService.load_campaign(autosave_path)
+		if overlay.visible or not app.get("intro_overlay").visible or (app.get("state") as WorldState).guide.prologue_seen \
+			or preserved == null or preserved.calendar.cycle != automatic.calendar.cycle \
+			or preserved.state_treasury != automatic.state_treasury:
+			failures.append("Новая кампания должна открывать пролог и оставлять прежнее автосохранение до первого действия")
+	app.queue_free()
+	await process_frame
+
+func _instantiate_save_test_app(scene: PackedScene) -> Node:
+	var app := scene.instantiate()
+	app.set("autosave_path", autosave_path)
+	app.set("save_path", manual_save_path)
+	root.add_child(app)
+	return app
+
+func _matches_loaded_campaign(app: Node, expected: WorldState) -> bool:
+	var loaded := app.get("state") as WorldState
+	return loaded.calendar.cycle == expected.calendar.cycle and loaded.state_treasury == expected.state_treasury
 
 func _check_skipped_prologue_evidence(app: Node) -> void:
 	root.size = Vector2i(1024, 700)
@@ -305,6 +420,13 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 	if not overlay.visible or not root.get_visible_rect().encloses(card.get_global_rect()):
 		failures.append("Сводка должна открываться после перехода и помещаться целиком")
 		return
+	var contacts_row := overlay.get("followup_actions") as Control
+	var marta_action := overlay.get("map_followup_button") as Button
+	var details_action := overlay.get("details_button") as Button
+	if not contacts_row.visible or marta_action.size.x < 230.0 or marta_action.size.y > 68.0 \
+		or contacts_row.get_global_rect().end.y >= details_action.get_global_rect().position.y \
+		or not card.get_global_rect().encloses(details_action.get_global_rect()):
+		failures.append("Длинные переходы из сводки должны занимать отдельную строку без столбика коротких переносов")
 	if state.period_report.get("cycle") != 2 or not str(state.period_report.get("notes")).contains("Вода в старом амбаре"):
 		failures.append("Сводка должна показывать новый период и открывшееся дело")
 	var highlights: Array = state.period_report.get("highlights", [])
@@ -630,6 +752,51 @@ func _check_city_case_from_map(app: Node, state: WorldState) -> void:
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE)
 
+func _check_map_overview_and_keyboard(app: Node) -> void:
+	var map := app.get("illustrated_map") as IllustratedCapitalMap
+	var map_root := map.map_root
+	var markers: Dictionary = map.get("_markers")
+	var resources := app.get("resources_button") as Button
+	var starting_window_size := root.size
+	resources.button_pressed = true
+	for window_size in [Vector2i(1024, 700), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		root.size = window_size
+		await process_frame
+		await process_frame
+		map.reset_overview()
+		if not map_root.get_global_rect().grow(0.01).encloses(map.get_global_rect()):
+			failures.append("При обзоре не должно быть пустых полей за картой")
+		for marker: Button in markers.values():
+			if not map.get_global_rect().encloses(marker.get_global_rect()):
+				failures.append("При обзоре с раскрытыми показателями должна быть видна метка «%s»" % marker.text)
+
+	map.focus_on(&"granary")
+	await create_timer(0.42).timeout
+	var granary := markers["granary"] as Button
+	var smithy := markers["smithy"] as Button
+	granary.grab_focus()
+	var before := map_root.position
+	if map.get_global_rect().encloses(smithy.get_global_rect()):
+		failures.append("Проверка Tab должна начинаться с кузницей за краем увеличенной карты")
+	_press_key(KEY_TAB)
+	_press_key(KEY_TAB, false)
+	await process_frame
+	if root.gui_get_focus_owner() != smithy or not map.get_global_rect().encloses(smithy.get_global_rect()) \
+		or map_root.position.is_equal_approx(before):
+		failures.append("Tab должен перемещать карту к выбранной метке, если она была за краем")
+	_press_key(KEY_ENTER)
+	_press_key(KEY_ENTER, false)
+	await process_frame
+	var location := app.get("location_scene") as Control
+	if not location.visible or location.get("location_id") != "smithy":
+		failures.append("Enter на метке, выбранной с клавиатуры, должен открыть показанную локацию")
+	app.call("_close_location_scene")
+	resources.button_pressed = false
+	root.size = starting_window_size
+	await process_frame
+	await process_frame
+	map.reset_overview()
+
 func _check_period_archive(app: Node, state: WorldState) -> void:
 	var overlay := app.get("period_report_panel") as Control
 	var earlier := overlay.get("previous_button") as Button
@@ -675,6 +842,34 @@ func _expand_period_details(report: Control) -> bool:
 		failures.append("Нажатие должно раскрывать подробности внутри сводки")
 		return false
 	return true
+
+func _check_battle_report_shortcut(app: Node, original: WorldState) -> void:
+	var chapter := WorldState.new()
+	chapter.opening_decision.choose_funeral("modest")
+	chapter.opening_decision.choose_grain("partial")
+	chapter.opening_decision.resolve(chapter)
+	chapter.advance_period()
+	chapter.army.begin_border_battle("ambush")
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка перехода к бою")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var shortcut := report.get("map_followup_button") as Button
+	if not shortcut.is_visible_in_tree() or shortcut.text != "К полю боя":
+		failures.append("Сводка с активным боем должна предлагать переход сразу на поле")
+	else:
+		_click(shortcut.get_global_rect().get_center())
+		await process_frame
+		var field := app.get("battle_view") as Control
+		var orders := app.get("battle_primary_button") as Button
+		if report.visible or field == null or not field.is_visible_in_tree() or not orders.is_visible_in_tree() \
+			or chapter.army.status != ArmyState.BattleStatus.DEPLOYMENT or not chapter.army.battle_log.is_empty():
+			failures.append("Переход из сводки должен показать поле и расстановку войск, не начиная бой")
+	app.call("_close_period_report")
+	app.call("_close_building_panel")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
 
 func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	state.army.begin_border_battle("ambush")
@@ -2065,7 +2260,7 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	if _find_button(body, "Три меры деревням") != null:
 		failures.append("После вынесенного решения альтернативы суда должны исчезнуть")
 	app.call("_close_secretary")
-	await _check_grain_report_after_choice(app, report)
+	await _check_grain_report_after_choice(app, report, "К насосу Тихона", "tikhon_pump")
 	app.call("_on_advance_period")
 	await process_frame
 	chapter.resources["grain"] = 0
@@ -2283,7 +2478,7 @@ func _click_grain_report_case(app: Node, report: Control, caption: String, event
 		app.call("_open_secretary")
 		await _show_agenda_event(app, event_id, option_caption)
 
-func _check_grain_report_after_choice(app: Node, report: Control, expected_caption: String = "К делам секретаря") -> void:
+func _check_grain_report_after_choice(app: Node, report: Control, expected_caption: String, contact_case: String = "") -> void:
 	var reopen := app.get("period_report_button") as Button
 	await process_frame
 	_click(reopen.get_global_rect().get_center())
@@ -2291,6 +2486,16 @@ func _check_grain_report_after_choice(app: Node, report: Control, expected_capti
 	var button := report.get("secretary_button") as Button
 	if not report.visible or not button.is_visible_in_tree() or button.text != expected_caption:
 		failures.append("После решения повторно открытая сводка должна вести к следующему делу «%s», а не к уже выбранному: %s" % [expected_caption, button.text])
+	elif not contact_case.is_empty():
+		_click(button.get_global_rect().get_center())
+		await process_frame
+		var location := app.get("location_scene") as Control
+		var chapter := app.get("state") as WorldState
+		var contact: Dictionary = CharacterConversations.STORY_EVENT_CONTACTS.get(contact_case, {})
+		if report.visible or not location.visible or location.get("active_case_id") != contact_case \
+			or location.get("active_person") != contact.get("person_id") or chapter.story_timeline.resolved.has(contact_case):
+			failures.append("Следующее дело из сводки должно открыть нужного собеседника и оставить решение князю")
+		app.call("_close_location_scene")
 	app.call("_close_period_report")
 
 func _check_riverside_recovery(app: Node, original: WorldState) -> void:
@@ -2875,6 +3080,59 @@ func _check_epilogue_topics(app: Node, chapter: WorldState) -> void:
 				visible_count += 1
 		if picker.selected != target or visible_count != 1 or not labels.has(summaries[target]):
 			failures.append("Переключение темы эпилога должно заменять единственную открытую сводку")
+
+func _check_autumn_sealed_grain(app: Node, original: WorldState) -> void:
+	var chapter := _chapter_with_recovered_grain()
+	while chapter.calendar.cycle < 18:
+		chapter.advance_period()
+	var referred := chapter.story_timeline.choose(chapter, "grain_restitution", "court")
+	chapter.advance_period()
+	var hearing := AUTUMN_COUNCIL.case_for(chapter, "sealed_grain")
+	if not referred or hearing.is_empty():
+		failures.append("Мешки, опечатанные перед концом лета, должны перейти в отдельное осеннее слушание")
+		return
+	AUTUMN_COUNCIL.choose(chapter, "court", "copy_shift_orders")
+	chapter.state_treasury = 0
+	var stock := int(chapter.resources["grain"])
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка опечатанного зерна")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var epilogue := report.get("secretary_button") as Button
+	_click(epilogue.get_global_rect().get_center())
+	await _click_secretary_choice(body, scroll, "К осенним решениям")
+	await _click_secretary_choice(body, scroll, str(hearing["title"]))
+	await _click_secretary_choice(body, scroll, "Открыть запись о найденном зерне")
+	_check_selected_winter_evidence(app, chapter, "grain_custody", "← К осеннему решению")
+	await _click_secretary_choice(body, scroll, "← К осеннему решению")
+	var payment := _find_button(body, "Отдать все шесть мер деревням")
+	if payment == null or not payment.disabled or not payment.text.contains("меньше четырёх монет"):
+		failures.append("В осеннем деле платная выдача должна показывать причину недоступности")
+	await _click_secretary_choice(body, scroll, "Разделить поровну")
+	var record: Dictionary = chapter.facts.get("autumn_council", {}).get("sealed_grain", {})
+	var verdict: Dictionary = chapter.facts.get("autumn_grain_verdict", {})
+	if record.get("choice") != "split" or verdict.get("village_shares") != 3 or verdict.get("miller_shares") != 3 \
+		or chapter.state_treasury != 0 or int(chapter.resources["grain"]) != stock:
+		failures.append("Выдача из опечатанных мешков должна разделить их поровну без расхода казны или княжеского амбара")
+	_check_autumn_result(body, hearing, record)
+	await _click_secretary_choice(body, scroll, "Открыть запись о найденном зерне")
+	_check_selected_winter_evidence(app, chapter, "autumn_grain_custody", "← К осеннему решению")
+	await _click_secretary_choice(body, scroll, "← К осеннему решению")
+	await _click_secretary_choice(body, scroll, "← К осенним решениям")
+	await _click_secretary_choice(body, scroll, "К финалу демо")
+	var title := app.get("secretary_title") as Label
+	var final_text: Array[String] = []
+	_collect_visible_label_text(body, final_text)
+	var coda := AUTUMN_COUNCIL.coda(chapter)
+	if title.text != "Демо завершено" or coda.is_empty() or coda not in final_text:
+		failures.append("После последнего осеннего решения игровой финал должен показать его последствия")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
 
 func _check_autumn_credit_followup(app: Node, original: WorldState) -> void:
 	var chapter := WorldState.new()

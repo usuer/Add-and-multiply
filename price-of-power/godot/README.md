@@ -1,45 +1,53 @@
 # Godot-версия «Цены власти»
 
-Первый технический каркас вертикального среза.
+Демо первой главы Арденской летописи.
 
 ## Запуск
 
+**Windows.** Распакуйте `Price-of-Power-Windows.zip` в отдельную папку, оставьте `Price-of-Power.pck` рядом с `Price-of-Power.exe` и запустите EXE.
+
+**Mac.** Откройте официальный Godot 4.6.3, в менеджере проектов выберите **Импорт** и укажите `Price-of-Power-Godot-Project.zip`. После импорта откройте проект и нажмите **▶** вверху справа. Если система уже распаковала архив, в окне импорта выберите `project.godot` из распакованной папки.
+
+Для разработки из корня игры запустите редактор:
+
 ```bash
-godot4 --path godot --editor
+godot --path godot --editor
 ```
 
 Или сразу игру:
 
 ```bash
-godot4 --path godot
+godot --path godot
 ```
 
 ## Проверка
 
 ```bash
-godot4 --headless --path godot --script res://tests/test_runner.gd
+godot --headless --path godot --import
+godot --headless --path godot --script res://tests/test_runner.gd
+godot --headless --path godot --script res://tests/ui_layout_test.gd
 ```
 
 ## Сборка игрового пакета
 
 ```bash
-./scripts/build_release.sh
+./scripts/build_release.sh --demo
 ```
 
-Скрипт импортирует ресурсы, запускает все проверки и создаёт `build/price-of-power.pck`. Если установлены официальные export templates той же версии Godot, он также собирает `Price-of-Power.exe`, связанный `.pck` и единый архив `Price-of-Power-Windows.zip`.
+Из корня игры эта команда создаёт `build/Price-of-Power-Windows.zip` и `build/Price-of-Power-Godot-Project.zip`. Установите официальные шаблоны экспорта той же версии Godot для сборки Windows. Скрипт проверяет логику игры, интерфейс, целостность архивов и запуск игровой сцены из распакованного проекта и экспортированного PCK.
 
-Для универсальной сборки macOS с теми же проверками установите официальный шаблон `macos.zip` для используемой версии Godot и запустите:
+Отдельные варианты сборки
+
+- `--windows` собирает Windows ZIP и оставляет рядом EXE и PCK.
+- `--project-zip` создаёт ZIP для импорта в Godot.
+- `--macos` экспортирует универсальное приложение для Apple Silicon и Intel при установленном шаблоне `macos.zip`. Подпись локальная, поэтому для распространения самостоятельного приложения на Mac остаются подпись Developer ID, нотарификация и проверка запуска на целевой системе.
+- `--macos-pack` экспортирует игровой PCK для запуска через уже установленный Godot.
+- Вызов без параметров собирает Linux PCK и Windows ZIP при наличии шаблонов Windows.
+
+Если вы пользуетесь PCK, установите официальный `Godot.app` в «Программы» и укажите в команде точное имя скачанного файла.
 
 ```bash
-./scripts/build_release.sh --macos
-```
-
-В `build/Price-of-Power-macOS.zip` лежит приложение для Apple Silicon и Intel. Эта сборка использует локальную подпись Godot, без нотарификации Apple.
-
-Для запуска через официальное приложение Godot соберите игровой пакет командой `./scripts/build_release.sh --macos-pack`. Перенесите официальный `Godot.app` той же версии в «Программы», а файл `Price-of-Power-Mac.pck` из каталога `build` скачайте в «Загрузки» на Mac. Следующая команда откроет игру в отдельном окне Godot.
-
-```bash
-open -n -a /Applications/Godot.app --args --main-pack "$HOME/Downloads/Price-of-Power-Mac.pck"
+/Applications/Godot.app/Contents/MacOS/Godot --main-pack "$HOME/Downloads/Price-of-Power-Mac.pck"
 ```
 
 Сейчас реализованы:

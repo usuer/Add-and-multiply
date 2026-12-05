@@ -6,11 +6,13 @@ extends Resource
 
 func next_step(state: WorldState) -> Dictionary:
 	var cycle := state.calendar.cycle
-	if cycle > 5 or state.calendar.is_demo_complete():
+	if state.calendar.is_demo_complete():
 		return {}
 	if not state.can_govern():
 		var caption := "Завершить первый период" if cycle == 1 else "Завершить период"
 		return _step("Князь пока болен. Завершите период, чтобы дать ему время восстановиться.", caption, "advance")
+	if cycle > 5:
+		return {}
 	var decision := state.opening_decision
 	if decision.status != OpeningDecision.Status.RESOLVED:
 		if decision.funeral_plan.is_empty():
