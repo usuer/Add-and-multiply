@@ -8,6 +8,7 @@ const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const OCTOBER_CHAPTER := preload("res://simulation/october_chapter.gd")
+const NOVEMBER_CHAPTER := preload("res://simulation/november_chapter.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -3541,6 +3542,141 @@ func _check_october_month_end(app: Node, chapter: WorldState, previous_records: 
 	if restored == null or not OCTOBER_CHAPTER.is_complete(restored) or OCTOBER_CHAPTER.week(restored) != 4 \
 		or OCTOBER_CHAPTER.closing_scene(restored) != final:
 		failures.append("Окончание октября должно сохраняться вместе с полной развязкой")
+	else:
+		await _check_november_opening(app, restored)
+
+func _check_november_opening(app: Node, checkpoint: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var title := app.get("secretary_title") as Label
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	var october := JSON.stringify(checkpoint.facts.get(OCTOBER_CHAPTER.FACT, {}))
+	var september := JSON.stringify(checkpoint.facts.get("autumn_council", {}))
+	if not bool(app.call("_on_load", autosave_path)):
+		failures.append("Ноябрь должен быть доступен из загруженного итога октября")
+		return
+	var chapter := app.get("state") as WorldState
+	await process_frame
+	_click(cases.get_global_rect().get_center())
+	await process_frame
+	if title.text != "Итог октября" or NOVEMBER_CHAPTER.is_started(chapter):
+		failures.append("Загрузка должна показать записанный конец октября, сохранив выбор о начале ноября")
+	await _click_secretary_choice(body, scroll, "Начать ноябрь")
+	var automatic := CampaignSaveService.load_campaign(autosave_path)
+	var frost := NOVEMBER_CHAPTER.case_for(chapter, "first_frost")
+	if title.text != "Первые морозы" or cases.text != "Дела ноября" or not date.text.begins_with("1-я неделя ноября") \
+		or frost.is_empty() or NOVEMBER_CHAPTER.can_advance(chapter) or chapter.resources != checkpoint.resources \
+		or chapter.state_treasury != checkpoint.state_treasury or automatic == null or NOVEMBER_CHAPTER.week(automatic) != 1 \
+		or JSON.stringify(chapter.facts.get(OCTOBER_CHAPTER.FACT, {})) != october:
+		failures.append("Начало ноября должно открыть дела первой недели без списаний и сохранить итог октября")
+	if frost.is_empty():
+		return
+	await _click_secretary_choice(body, scroll, str(frost["title"]))
+	await _check_november_lada(app, chapter)
+	frost = NOVEMBER_CHAPTER.case_for(chapter, "first_frost")
+	var cart_caption := str(frost.get("options", {}).get("reserve_cart", {}).get("title", "Отправить зерно"))
+	var cart := _find_button(body, cart_caption)
+	var grain := int(chapter.resources["grain"])
+	var wood := int(chapter.resources["wood"])
+	var gold := chapter.state_treasury
+	if cart == null or cart.disabled or not cart.text.contains("3 меры зерна") or not cart.text.contains("2 ед. древесины"):
+		failures.append("Княжеская подвода через укреплённый брод должна показывать цену в зерне и древесине")
+	await _click_secretary_choice(body, scroll, cart_caption)
+	_check_november_receipt(body, chapter, "first_frost", "reserve_cart", frost)
+	if int(chapter.resources["grain"]) != grain - 3 or int(chapter.resources["wood"]) != wood - 2 \
+		or chapter.state_treasury != gold or SEAL_CASE_FILE.entries(chapter).any(
+			func(entry: Dictionary) -> bool: return entry.get("id") == "november_frost_receipt"):
+		failures.append("Подпись о подводе должна списать зерно и древесину один раз, оставив расписку до приезда")
+	await _click_secretary_choice(body, scroll, "← К делам ноября")
+	await _click_secretary_choice(body, scroll, "К следующей неделе ноября")
+	await _check_november_second_week(app, chapter)
+	var final := NOVEMBER_CHAPTER.closing_scene(chapter)
+	var closing := body.get_node_or_null("NovemberClosingScene") as Label
+	var restored := CampaignSaveService.load_campaign(autosave_path)
+	if title.text != "Итог первых недель ноября" or not NOVEMBER_CHAPTER.is_complete(chapter) or final.is_empty() \
+		or closing == null or closing.text != final or restored == null or NOVEMBER_CHAPTER.closing_scene(restored) != final \
+		or JSON.stringify(chapter.facts.get(OCTOBER_CHAPTER.FACT, {})) != october \
+		or JSON.stringify(chapter.facts.get("autumn_council", {})) != september:
+		failures.append("Итог ноября должен закрыть сцены и пережить загрузку вместе с прежней летописью")
+	await _click_secretary_choice(body, scroll, "← К итогам октября")
+	if title.text != "Итог октября" or _find_button(body, "Начать ноябрь") != null:
+		failures.append("Из ноября нужно возвращаться к записанному октябрьскому итогу без повторного запуска")
+	await _click_secretary_choice(body, scroll, "К делам ноября")
+	if title.text != "Итог первых недель ноября":
+		failures.append("Из октябрьского архива нужно возвращаться к тому же ноябрьскому итогу")
+
+func _check_november_lada(app: Node, chapter: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var supplies := chapter.resources.duplicate(true)
+	var fatigue := chapter.ruler_fatigue
+	var gold := chapter.state_treasury
+	if NOVEMBER_CHAPTER.case_for(chapter, "first_frost").get("options", {}).get("lada_houses", {}).get("enabled", false):
+		failures.append("Вариант с дворовыми печами требует разговора с Ладой")
+	await _click_secretary_choice(body, scroll, "К Ладе в замок")
+	var location := app.get("location_scene") as Control
+	var options := location.get("dialogue_options") as Control
+	var dialogue_panel := location.get("dialogue_panel") as Control
+	var dialogue_scroll := location.get("dialogue_scroll") as ScrollContainer
+	if not location.visible or location.get("location_id") != "castle" or location.get("active_person") != "sister" \
+		or not NOVEMBER_CHAPTER.lada_note(chapter).is_empty() or chapter.resources != supplies or chapter.state_treasury != gold \
+		or not root.get_visible_rect().encloses(dialogue_panel.get_global_rect()) or dialogue_scroll.get_h_scroll_bar().visible:
+		failures.append("Переход к Ладе должен открыть разговор в замке без получения подсказки или списания")
+	await _click_secretary_choice(options, dialogue_scroll, "Сверить список с Ладой")
+	var answer := location.get("dialogue_answer") as Label
+	var note := NOVEMBER_CHAPTER.lada_note(chapter)
+	if note.is_empty() or not answer.is_visible_in_tree() or answer.text != note or chapter.resources != supplies \
+		or chapter.state_treasury != gold or chapter.ruler_fatigue != fatigue or _find_button(options, "Сверить список с Ладой") != null:
+		failures.append("Список Лады должен появиться один раз без расхода припасов и сил")
+	await _click_secretary_choice(options, dialogue_scroll, "Вернуться к делу о Затоне")
+	var frost := NOVEMBER_CHAPTER.case_for(chapter, "first_frost")
+	var alternate := _find_button(body, str(frost.get("options", {}).get("lada_houses", {}).get("title", "Открыть дворовые печи")))
+	var panel := app.get("secretary_panel") as Control
+	if location.visible or not panel.visible or alternate == null or alternate.disabled \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()) or scroll.get_h_scroll_bar().visible:
+		failures.append("После разговора должна открыться та же карточка с новым доступным решением")
+
+func _check_november_second_week(app: Node, chapter: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var watch := NOVEMBER_CHAPTER.case_for(chapter, "winter_watch")
+	var households := NOVEMBER_CHAPTER.case_for(chapter, "north_households")
+	if NOVEMBER_CHAPTER.week(chapter) != 2 or not date.text.begins_with("2-я неделя ноября") or watch.is_empty() \
+		or households.is_empty() or _find_button(body, str(households.get("title", "Семьи у ворот"))) == null:
+		failures.append("После первой недели должны открыться вопрос о ключах и просьба семей с просроченными пропусками")
+	if watch.is_empty():
+		return
+	await _click_secretary_choice(body, scroll, "Открыть расписку о доставке")
+	_check_selected_winter_evidence(app, chapter, "november_frost_receipt", "← К делам ноября")
+	await _click_secretary_choice(body, scroll, "← К делам ноября")
+	await _click_secretary_choice(body, scroll, str(watch["title"]))
+	var keeper_caption := str(watch.get("options", {}).get("night_keeper", {}).get("title", "Нанять дежурного"))
+	var keeper := _find_button(body, keeper_caption)
+	var gold := chapter.state_treasury
+	var wood := int(chapter.resources["wood"])
+	var grain := int(chapter.resources["grain"])
+	var panel := app.get("secretary_panel") as Control
+	if keeper == null or keeper.disabled or not keeper.text.contains("2 монеты") or not keeper.text.contains("1 ед. древесины") \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()) or scroll.get_h_scroll_bar().visible:
+		failures.append("Вопрос о ночном дежурстве должен показывать полную цену и помещаться при размере окна 1024×700")
+	await _click_secretary_choice(body, scroll, keeper_caption)
+	_check_november_receipt(body, chapter, "winter_watch", "night_keeper", watch)
+	if chapter.state_treasury != gold - 2 or int(chapter.resources["wood"]) != wood - 1 or int(chapter.resources["grain"]) != grain:
+		failures.append("Ночное дежурство должно стоить две монеты и единицу древесины без расхода зерна")
+	await _click_secretary_choice(body, scroll, "← К делам ноября")
+	await _click_secretary_choice(body, scroll, "Подвести итог ноября")
+
+func _check_november_receipt(body: Control, chapter: WorldState, case_id: String, choice: String, options: Dictionary) -> void:
+	var record: Dictionary = NOVEMBER_CHAPTER.case_for(chapter, case_id).get("record", {})
+	var result := body.get_node_or_null("NovemberCaseResult") as Label
+	if record.get("choice") != choice or result == null or result.text != record.get("outcome"):
+		failures.append("Ноябрьское дело %s должно показать сохранённый результат решения" % case_id)
+	for option: Dictionary in options.get("options", {}).values():
+		if _find_button(body, str(option["title"])) != null:
+			failures.append("После подписания ноябрьского решения прежние варианты должны исчезнуть")
+			break
 
 func _check_october_granary(app: Node, body: Control, scroll: ScrollContainer, chapter: WorldState) -> void:
 	await _click_secretary_choice(body, scroll, "К Марте в амбары")

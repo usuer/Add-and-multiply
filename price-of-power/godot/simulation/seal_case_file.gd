@@ -5,6 +5,7 @@ const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
 const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
 const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
+const NOVEMBER_FROST := preload("res://simulation/november_frost.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -138,7 +139,30 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 				result.append(_entry("Приказы ночной тревоги", "Отдельная сверка не проведена",
 					"Мареку нужно проверить бумаги о сменах и складах, которые предъявили в ночь тревоги. Ранний подлог и прежние выплаты не устанавливают, кто отправил эти грамоты."))
 	_add_october_records(result, state)
+	_add_november_records(result, state)
 	return result
+
+static func _add_november_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("november_chapter", {})
+	if chapter.is_empty():
+		return
+	var note := str(chapter.get("lada_note", ""))
+	if not note.is_empty():
+		result.append(_entry("Записка Лады о дворах у реки", "Записано после разговора", note, "november_lada_note"))
+	var records: Dictionary = chapter.get("records", {})
+	var frost: Dictionary = records.get(NOVEMBER_FROST.CASE_ID, {})
+	if not frost.is_empty():
+		result.append(_entry(str(frost["title"]), "Распоряжение о выдаче", str(frost["outcome"]), "november_first_frost"))
+		var delivery: Dictionary = state.facts.get(NOVEMBER_FROST.FACT, {})
+		var arrival := str(delivery.get("arrival_text", ""))
+		if delivery.get("finished", false) and not arrival.is_empty():
+			result.append(_entry("Расписка о ноябрьской выдаче", "Приёмка подтверждена", arrival, "november_frost_receipt"))
+	var watch: Dictionary = records.get("winter_watch", {})
+	if not watch.is_empty():
+		result.append(_entry(str(watch["title"]), "Назначены ответственные", str(watch["outcome"]), "november_winter_watch"))
+	var households: Dictionary = records.get("north_households", {})
+	if not households.is_empty():
+		result.append(_entry(str(households["title"]), "Распоряжение о ночлеге", str(households["outcome"]), "november_north_households"))
 
 static func _add_october_records(result: Array[Dictionary], state: WorldState) -> void:
 	var chapter: Dictionary = state.facts.get("october_chapter", {})

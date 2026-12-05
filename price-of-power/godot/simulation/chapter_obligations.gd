@@ -6,6 +6,9 @@ const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
 const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
 const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
+const NOVEMBER_FROST := preload("res://simulation/november_frost.gd")
+const NOVEMBER_HOUSEHOLDS := preload("res://simulation/november_households.gd")
+const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -65,7 +68,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var gate_text := _north_gate_text(facts)
 	if not gate_text.is_empty():
 		result.append({"title": "Северные ворота", "text": gate_text})
-	if not october.is_empty() and OCTOBER_SHELTER.pending(state):
+	if not facts.has("november_chapter") and not october.is_empty() and OCTOBER_SHELTER.pending(state):
 		result.append({"title": "Пропуска семей с севера", "text": "Сентябрьские пропуска истекли. Лада просит определить, где семьи будут ночевать и как попадут к лекарю."})
 	var hearing_text := _vardan_hearing_text(facts)
 	if not hearing_text.is_empty():
@@ -125,7 +128,36 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			"title": "Мука с нового обоза",
 			"text": "Под крышей у купца ещё %d %s муки. Покупатели ждут свою долю." % [pending_flour, unit]
 		})
+	_add_november_obligations(result, state)
 	return result
+
+static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("november_chapter", {})
+	if chapter.is_empty():
+		return
+	var order: Dictionary = state.facts.get(NOVEMBER_FROST.FACT, {})
+	if not order.is_empty():
+		var title := "Припасы для дворов у реки"
+		var served := int(order.get("households_served", 0))
+		var total := int(order.get("households_total", 0))
+		if not order.get("finished", false):
+			var amount := RESOURCE_PRICE.caption({"grain": order.get("grain_promised", 0), "wood": order.get("wood_promised", 0)})
+			var text := "По распоряжению должны передать %s. Получатели пока не подтвердили выдачу." % amount
+			result.append({"title": title, "text": text})
+		elif served < total:
+			var text := "Припасы получили %d из %d дворов. Остальные пока без этой помощи." % [served, total]
+			result.append({"title": title, "text": text})
+	if NOVEMBER_HOUSEHOLDS.pending(state):
+		var title := "Ночлег семей с севера"
+		var text := "Октябрьские пропуска истекли. Семьи ждут решения о зимнем ночлеге и новом допуске к лекарю."
+		var lodging: Dictionary = state.facts.get(OCTOBER_SHELTER.FACT, {})
+		if lodging.is_empty():
+			text = "Ночлег после окончания сентябрьских пропусков так и не назначили. Семьи снова просят определить, где им остаться на морозы."
+		elif lodging.get("lodging") == "town_house":
+			text = "Срок найма дома у лекарни вышел. Семьи ждут распоряжения о зимнем жилье."
+		if chapter.get("households_missed", false):
+			text = "На ноябрьское прошение о ночлеге двор не ответил. Семьям всё ещё не определили, где жить зимой."
+		result.append({"title": title, "text": text})
 
 static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:
 	return autumn_grain_verdict.get("choice") == "creditor" \
