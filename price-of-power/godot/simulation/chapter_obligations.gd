@@ -8,6 +8,9 @@ const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
 const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
 const NOVEMBER_FROST := preload("res://simulation/november_frost.gd")
 const NOVEMBER_HOUSEHOLDS := preload("res://simulation/november_households.gd")
+const NOVEMBER_NIGHT_PATH := preload("res://simulation/november_gate_path.gd")
+const NOVEMBER_WINTER_ROAD := preload("res://simulation/november_winter_road.gd")
+const NOVEMBER_LODGING := preload("res://simulation/november_lodging_register.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -147,7 +150,7 @@ static func _add_november_obligations(result: Array[Dictionary], state: WorldSta
 		elif served < total:
 			var text := "Припасы получили %d из %d дворов. Остальные пока без этой помощи." % [served, total]
 			result.append({"title": title, "text": text})
-	if NOVEMBER_HOUSEHOLDS.pending(state):
+	if NOVEMBER_HOUSEHOLDS.pending(state) and not state.facts.has(NOVEMBER_LODGING.FACT):
 		var title := "Ночлег семей с севера"
 		var text := "Октябрьские пропуска истекли. Семьи ждут решения о зимнем ночлеге и новом допуске к лекарю."
 		var lodging: Dictionary = state.facts.get(OCTOBER_SHELTER.FACT, {})
@@ -157,6 +160,34 @@ static func _add_november_obligations(result: Array[Dictionary], state: WorldSta
 			text = "Срок найма дома у лекарни вышел. Семьи ждут распоряжения о зимнем жилье."
 		if chapter.get("households_missed", false):
 			text = "На ноябрьское прошение о ночлеге двор не ответил. Семьям всё ещё не определили, где жить зимой."
+		if chapter.get("lodging_missed", false):
+			text = "Двор снова отложил решение. У семей по-прежнему нет утверждённого зимнего адреса."
+		result.append({"title": title, "text": text})
+	_add_november_path_obligations(result, state.facts)
+
+static func _add_november_path_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var order: Dictionary = facts.get(NOVEMBER_NIGHT_PATH.FACT, {})
+	if order.is_empty():
+		return
+	var road: Dictionary = facts.get(NOVEMBER_WINTER_ROAD.FACT, {})
+	if not road.is_empty():
+		if road.get("through") == "first_december_week":
+			var duty: String = {
+				"paid_workers": "Двое дорожников отвечают за утренний и вечерний обходы.",
+				"district_rota": "Старосты с обоих берегов делят расчистку до вечернего звона.",
+				"day_watch": "Дневная смена расчистит проход к рассвету."
+			}.get(road.get("crew"), "")
+			if not duty.is_empty():
+				result.append({"title": "Расчистка зимней дороги", "text": "Первая неделя декабря. " + duty})
+		return
+	var title := "Ночной проход от пристани"
+	if not order.get("finished", false):
+		result.append({"title": title, "text": "Распоряжение подписали. Подтверждение, кто добрался до тепла, ещё не поступило."})
+		return
+	var reached := int(order.get("people_reached", 0))
+	var total := int(order.get("people_total", 0))
+	if reached < total:
+		var text := "До тепла добрались %d из %d человек. Остальным нужен надёжный проход." % [reached, total]
 		result.append({"title": title, "text": text})
 
 static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:

@@ -132,9 +132,13 @@ func _initialize() -> void:
 	_test_first_frost_uses_real_storage_and_crossing()
 	_test_winter_watch_depends_on_actual_frost_aid()
 	_test_november_households_requires_the_previous_family()
+	_test_late_november_resumes_an_earlier_ending()
+	_test_night_path_visits_and_confirmed_receipts()
+	_test_winter_road_follows_the_night_path()
+	_test_lodging_register_follows_missed_housing()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 109 checks")
+		print("PASS Godot foundation: 113 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -925,6 +929,232 @@ func _test_november_households_requires_the_previous_family() -> void:
 			and _dossier_entry(state, "november_north_households").is_empty()
 			and NOVEMBER.case_for(state, "north_households").is_empty(),
 			"Неотвеченную семейную просьбу можно оставить открытой без выдуманной выдачи и без блокировки финала")
+
+func _november_second_week_fixture(watch: String = "guard_key", shelter: String = "", housing: String = "") -> WorldState:
+	var state := _november_ready_fixture("guard_reserve", "rotation", shelter)
+	_expect(NOVEMBER.begin(state) and not NOVEMBER.choose(state, "first_frost", "shared_oven").is_empty()
+		and NOVEMBER.advance(state), "Поздний ноябрь начинается после подтверждённой выдачи первой недели")
+	if not housing.is_empty():
+		_expect(not NOVEMBER.choose(state, "north_households", housing).is_empty(),
+			"Подтверждённое жильё в фикстуре возникает только из прежнего решения")
+	_expect(not NOVEMBER.choose(state, "winter_watch", watch).is_empty() and not NOVEMBER.can_extend(state)
+		and NOVEMBER.advance(state) and NOVEMBER.week(state) == 2 and NOVEMBER.is_complete(state),
+		"Старый итог второй недели достигается обычным ходом и доступен до перехода")
+	return state
+
+func _test_late_november_resumes_an_earlier_ending() -> void:
+	var fresh := WorldState.new()
+	var before := fresh.to_data()
+	_expect(not NOVEMBER.can_extend(fresh) and not NOVEMBER.extend(fresh) and not NOVEMBER.can_visit_barracks(fresh)
+		and NOVEMBER.visit_barracks(fresh).is_empty() and fresh.to_data() == before,
+		"Третью неделю нельзя начать до прохождения первых морозов")
+	var legacy := _november_second_week_fixture()
+	var ending := NOVEMBER.closing_scene(legacy)
+	var path := "user://test_november_legacy_%d.json" % OS.get_process_id()
+	_expect(CampaignSaveService.save_campaign(legacy, path) == OK, "Старый ноябрьский итог записывается обычным сохранением")
+	var state := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if state == null:
+		_expect(false, "Сохранение второй недели ноября должно открыться")
+		return
+	_expect(NOVEMBER.is_complete(state) and NOVEMBER.can_extend(state) and NOVEMBER.closing_scene(state) == ending
+		and NOVEMBER.case_for(state, "night_path").is_empty() and not NOVEMBER.can_visit_barracks(state),
+		"Старый итог сохраняется и не открывает новые дела без перехода")
+	var historical := state.to_data()
+	_expect(NOVEMBER.extend(state) and NOVEMBER.week(state) == 3 and not NOVEMBER.is_complete(state)
+		and NOVEMBER.date_caption(state).contains("ноября") and NOVEMBER.current_case_id(state) == "night_path"
+		and NOVEMBER.case_for(state, "night_path").has("options") and NOVEMBER.case_for(state, "winter_road").is_empty()
+		and NOVEMBER.case_for(state, "lodging_register").is_empty(),
+		"Продолжение открывает только текущий спор о дороге, остальные дела ждут подтверждённого результата")
+	var continued := state.to_data()
+	var chapter: Dictionary = continued["facts"]["november_chapter"]
+	chapter["week"] = historical["facts"]["november_chapter"]["week"]
+	chapter["finished"] = true
+	_expect(continued == historical,
+		"Переход к третьей неделе сохраняет расходы, решения первой половины ноября и старые главы")
+	before = state.to_data()
+	_expect(not NOVEMBER.can_extend(state) and not NOVEMBER.extend(state) and not NOVEMBER.can_advance(state)
+		and not NOVEMBER.advance(state) and NOVEMBER.closing_scene(state).is_empty()
+		and NOVEMBER.choose(state, "winter_watch", "guard_key").is_empty() and state.to_data() == before,
+		"Третью неделю нельзя пропустить, а закрытый приказ о ключе уже не переигрывается")
+
+func _test_night_path_visits_and_confirmed_receipts() -> void:
+	var contexts: Array[String] = []
+	for rule: Array in [["night_keeper", "open_night", 6], ["shared_rota", "until_bell", 5], ["guard_key", "on_call", 4]]:
+		var state := _november_second_week_fixture(rule[0])
+		_expect(NOVEMBER.extend(state), "Ночной путь доступен при любом принятом решении о хранителе ключа")
+		var before := state.to_data()
+		var terms := NOVEMBER.case_for(state, "night_path")
+		contexts.append(str(terms.get("context", "")))
+		_expect(NOVEMBER.can_visit_barracks(state)
+			and not terms.get("options", {}).has("guard_walk")
+			and NOVEMBER.choose(state, "night_path", "guard_walk").is_empty()
+			and state.to_data() == before and _dossier_entry(state, "november_daren_note").is_empty(),
+			"Чтение дела не выдаёт записку Дарена и не открывает его обход")
+		var inspecting := WorldState.from_data(before)
+		_expect(not NOVEMBER.visit_barracks(inspecting).is_empty()
+			and _dossier_entry(inspecting, "november_daren_note").get("text") == NOVEMBER.daren_note(inspecting)
+			and NOVEMBER.case_for(inspecting, "night_path").get("options", {}).has("guard_walk")
+			and inspecting.state_treasury == state.state_treasury and inspecting.resources == state.resources,
+			"Личный разговор с Дареном открывает дополнительный обход без расхода запаса")
+		var after_visit := inspecting.to_data()
+		_expect(not NOVEMBER.can_visit_barracks(inspecting) and NOVEMBER.visit_barracks(inspecting).is_empty()
+			and inspecting.to_data() == after_visit, "Подтверждённое наблюдение записывается один раз")
+		var sick := WorldState.from_data(before)
+		sick.incapacitated_periods = 2
+		_expect(not NOVEMBER.can_visit_barracks(sick) and NOVEMBER.visit_barracks(sick).is_empty()
+			and NOVEMBER.case_for(sick, "night_path").get("options", {}).get("early_shift", {}).get("enabled", false),
+			"Болезнь ограничивает личный визит, сохраняя возможность помочь бесплатно")
+		for order: Array in [["light_path", 1, 2, "lit_path", rule[2]], ["boat_stove", 0, 2, "boathouse", 6],
+			["early_shift", 0, 0, "early_shift", 4], ["guard_walk", 0, 0, "escort", 5]]:
+			var branch := WorldState.from_data(after_visit if order[0] == "guard_walk" else before)
+			branch.state_treasury = int(order[1])
+			branch.resources["wood"] = int(order[2])
+			branch.resources["grain"] = 0
+			if int(order[2]) > 0:
+				branch.resources["wood"] -= 1
+				var short := branch.to_data()
+				_expect(NOVEMBER.choose(branch, "night_path", order[0]).is_empty() and branch.to_data() == short,
+					"Недостаток древесины блокирует распоряжение без списания монет")
+				branch.resources["wood"] += 1
+			if int(order[1]) > 0:
+				branch.state_treasury -= 1
+				var short := branch.to_data()
+				_expect(NOVEMBER.choose(branch, "night_path", order[0]).is_empty() and branch.to_data() == short,
+					"Недостаток монет блокирует распоряжение без списания древесины")
+				branch.state_treasury += 1
+			var early_watch: Dictionary = branch.facts.get("november_watch_order", {}).duplicate(true)
+			_expect(not NOVEMBER.choose(branch, "night_path", order[0]).is_empty()
+				and branch.state_treasury == 0 and int(branch.resources["wood"]) == 0
+				and int(branch.resources["grain"]) == 0 and not _dossier_entry(branch, "november_night_path").is_empty(),
+				"Распоряжение о проходе в точности списывает средства и отдельно записывает решение")
+			var receipt: Dictionary = branch.facts.get("november_night_path", {})
+			_expect(receipt.get("watch_access") == rule[1] and receipt.get("route") == order[3]
+				and int(receipt.get("people_total", -1)) == 6 and int(receipt.get("people_planned", -1)) == int(order[4])
+				and int(receipt.get("people_reached", -1)) == 0 and not receipt.get("finished", true)
+				and NOVEMBER.case_for(branch, "winter_road").is_empty() and not NOVEMBER.can_visit_barracks(branch)
+				and _dossier_entry(branch, "november_night_receipt").is_empty(),
+				"План учитывает режим ключа, но подтверждение и следующее дело ждут завершения недели")
+			branch = WorldState.from_data(branch.to_data())
+			_expect(NOVEMBER.advance(branch) and NOVEMBER.week(branch) == 4 and not NOVEMBER.can_advance(branch)
+				and NOVEMBER.case_for(branch, "winter_road").has("options"),
+				"Распоряжение сохраняется до подтверждения выдачи на четвёртой неделе")
+			receipt = branch.facts.get("november_night_path", {})
+			var after := branch.to_data()
+			_expect(receipt.get("finished", false) and int(receipt.get("people_reached", -1)) == int(order[4])
+				and not str(receipt.get("arrival_text", "")).is_empty()
+				and not _dossier_entry(branch, "november_night_receipt").is_empty()
+				and branch.facts.get("november_watch_order") == early_watch
+				and branch.state_treasury == 0 and int(branch.resources["wood"]) == 0
+				and not NOVEMBER.advance(branch) and NOVEMBER.choose(branch, "night_path", order[0]).is_empty()
+				and branch.to_data() == after,
+				"Подтверждается фактический проход, расход не повторяется, приказ о ключе остаётся прежним")
+	_expect(not contexts[0].is_empty() and contexts[0] != contexts[1] and contexts[1] != contexts[2]
+		and contexts[0] != contexts[2], "В ситуации видно, кто действительно держит ключ и кого пускают после звона")
+
+func _test_winter_road_follows_the_night_path() -> void:
+	var codas: Array[String] = []
+	for route: Array in [["early_shift", "early_shift", 4], ["boat_stove", "boathouse", 6]]:
+		var state := _november_second_week_fixture()
+		_expect(NOVEMBER.extend(state) and not NOVEMBER.choose(state, "night_path", route[0]).is_empty()
+			and NOVEMBER.advance(state) and NOVEMBER.current_case_id(state) == "winter_road",
+			"Декабрьский порядок доступа опирается на сыгранную ночную дорогу и подтверждённый итог")
+		var before := state.to_data()
+		for order: Array in [["paid_crew", 3, "paid_workers", "late_service"],
+			["shared_shifts", 1 if int(route[2]) < 6 else 0, "district_rota", "until_bell"],
+			["morning_opening", 0, "day_watch", "daylight"]]:
+			var branch := WorldState.from_data(before)
+			var gold := int(order[1])
+			branch.state_treasury = maxi(0, gold - 1)
+			branch.resources["grain"] = 0
+			branch.resources["wood"] = 0
+			if gold > 0:
+				var short := branch.to_data()
+				_expect(NOVEMBER.choose(branch, "winter_road", order[0]).is_empty() and branch.to_data() == short,
+					"Платная смена ждёт полного обеспечения, а при пустой казне остаётся бесплатный путь")
+			branch.state_treasury = gold
+			var arrival: Dictionary = branch.facts.get("november_night_path", {}).duplicate(true)
+			_expect(not NOVEMBER.choose(branch, "winter_road", order[0]).is_empty()
+				and branch.state_treasury == 0 and NOVEMBER.closing_scene(branch).is_empty(),
+				"Выбранная служба списывает объявленную цену, итог появляется после закрытия недели")
+			var road: Dictionary = branch.facts.get("november_winter_road", {})
+			_expect(road.get("crew") == order[2] and road.get("access") == order[3]
+				and road.get("through") == "first_december_week" and road.get("prior_route") == route[1]
+				and int(road.get("people_reached", -1)) == int(route[2])
+				and branch.facts.get("november_night_path", {}) == arrival
+				and int(branch.resources["grain"]) == 0 and int(branch.resources["wood"]) == 0
+				and not _dossier_entry(branch, "november_winter_road").is_empty(),
+				"В новый порядок записаны ответственный, часы и срок без повторной выдачи")
+			_expect(NOVEMBER.advance(branch) and NOVEMBER.is_complete(branch) and NOVEMBER.week(branch) == 4
+				and OCTOBER.is_complete(branch), "Конец ноября закрывает текущий месяц и не переигрывает октябрь")
+			var scene := NOVEMBER.closing_scene(branch)
+			if not scene.is_empty() and scene not in codas:
+				codas.append(scene)
+			if order[0] != "morning_opening" or route[0] != "early_shift":
+				continue
+			var path := "user://test_november_final_%d.json" % OS.get_process_id()
+			_expect(CampaignSaveService.save_campaign(branch, path) == OK, "Конец месяца записывается в обычный слот")
+			var saved := CampaignSaveService.load_campaign(path)
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+			if saved == null:
+				_expect(false, "Закрытый ноябрь открывается из файла")
+				continue
+			var snapshot := saved.to_data()
+			_expect(NOVEMBER.is_complete(saved) and NOVEMBER.closing_scene(saved) == scene
+				and NOVEMBER.case_for(saved, "winter_road").get("record", {}).get("choice") == "morning_opening"
+				and not NOVEMBER.can_extend(saved) and not NOVEMBER.begin(saved) and not NOVEMBER.advance(saved)
+				and NOVEMBER.choose(saved, "winter_road", "morning_opening").is_empty()
+				and saved.to_data() == snapshot,
+				"Сохранение восстанавливает выбранный порядок и сцену без повторной оплаты или нового перехода")
+	_expect(codas.size() >= 3, "Итог месяца показывает, как выбранные люди действительно работают на дороге")
+
+func _test_lodging_register_follows_missed_housing() -> void:
+	for route: Array in [["", "", 6, 4], ["outer_yard", "parish_hosts", 8, 6], ["outer_yard", "", 8, 4]]:
+		var state := _november_second_week_fixture("guard_key", route[0], route[1])
+		_expect(NOVEMBER.extend(state) and NOVEMBER.case_for(state, "lodging_register").is_empty()
+			and not NOVEMBER.choose(state, "night_path", "early_shift").is_empty() and NOVEMBER.advance(state),
+			"Жилищное дело конца месяца следует только после завершения ночного прохода")
+		var night: Dictionary = state.facts.get("november_night_path", {})
+		_expect(int(night.get("people_total", -1)) == int(route[2])
+			and int(night.get("people_reached", -1)) == int(route[3]),
+			"В фактическом числе прошедших учитываются семьи с пропуском и те, кому ещё его не оформили")
+		if route[0].is_empty() or not route[1].is_empty():
+			_expect(NOVEMBER.case_for(state, "lodging_register").is_empty(),
+				"Без прежней просьбы или после подтверждённого устройства семьи новое дело не возникает")
+			continue
+		_expect(NOVEMBER.case_for(state, "lodging_register").has("options"),
+			"Молчание во второй неделе оставляет северным семьям право на новую отсроченную просьбу")
+		var initial := state.to_data()
+		for order: Array in [["rent_cooperage", 3, 1, "cooperage", "city"],
+			["adapt_bathhouse", 0, 2, "bath_attic", "city"],
+			["guarantor_rooms", 0, 0, "guarantor_rooms", "guarantor_pass"]]:
+			var branch := WorldState.from_data(initial)
+			branch.state_treasury = int(order[1])
+			branch.resources["wood"] = int(order[2])
+			branch.resources["grain"] = 0
+			_expect(not NOVEMBER.choose(branch, "lodging_register", order[0]).is_empty()
+				and branch.state_treasury == 0 and int(branch.resources["wood"]) == 0
+				and int(branch.resources["grain"]) == 0 and not branch.facts.has("november_household_order")
+				and branch.facts.get("october_gate_shelter") == state.facts.get("october_gate_shelter"),
+				"Новый ночлег имеет отдельные расходы и не вписывает задним числом старое решение")
+			var lodging: Dictionary = branch.facts.get("november_lodging_register", {})
+			var after := branch.to_data()
+			_expect(lodging.get("lodging") == order[3] and lodging.get("access") == order[4]
+				and lodging.get("duration") == "winter"
+				and not _dossier_entry(branch, "november_lodging_register").is_empty()
+				and NOVEMBER.choose(branch, "lodging_register", order[0]).is_empty() and branch.to_data() == after,
+				"Новый адрес и условия допуска подтверждаются один раз, включая путь без расходов")
+		_expect(not NOVEMBER.choose(state, "winter_road", "morning_opening").is_empty(),
+			"Основное дело конца ноября можно решить отдельно от ночлега")
+		var rural := state.factions["rural"] as FactionState
+		var disposition := rural.disposition
+		var resources := state.resources.duplicate(true)
+		var treasury := state.state_treasury
+		_expect(NOVEMBER.advance(state) and NOVEMBER.is_complete(state)
+			and state.facts.get("november_chapter", {}).get("lodging_missed", false)
+			and not state.facts.has("november_lodging_register") and rural.disposition == maxi(-100, disposition - 2)
+			and state.resources == resources and state.state_treasury == treasury,
+			"Пропущенный остаток просьбы фиксируется без оплаты или выдуманного жилья, но ухудшает доверие")
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()

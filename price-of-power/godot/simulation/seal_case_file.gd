@@ -6,6 +6,9 @@ const OCTOBER_MARKET_DEBT := preload("res://simulation/october_market_debt.gd")
 const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
 const OCTOBER_WINTER_STORE := preload("res://simulation/october_winter_store.gd")
 const NOVEMBER_FROST := preload("res://simulation/november_frost.gd")
+const NOVEMBER_NIGHT_PATH := preload("res://simulation/november_gate_path.gd")
+const NOVEMBER_WINTER_ROAD := preload("res://simulation/november_winter_road.gd")
+const NOVEMBER_LODGING := preload("res://simulation/november_lodging_register.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -163,6 +166,22 @@ static func _add_november_records(result: Array[Dictionary], state: WorldState) 
 	var households: Dictionary = records.get("north_households", {})
 	if not households.is_empty():
 		result.append(_entry(str(households["title"]), "Распоряжение о ночлеге", str(households["outcome"]), "november_north_households"))
+	var daren_note := str(chapter.get("daren_note", ""))
+	if not daren_note.is_empty():
+		result.append(_entry("Записка Дарена о ночной дороге", "Записано после разговора", daren_note, "november_daren_note"))
+	var path: Dictionary = records.get(NOVEMBER_NIGHT_PATH.CASE_ID, {})
+	if not path.is_empty():
+		result.append(_entry(str(path["title"]), "Распоряжение о проходе", str(path["outcome"]), "november_night_path"))
+		var confirmed: Dictionary = state.facts.get(NOVEMBER_NIGHT_PATH.FACT, {})
+		var arrival := str(confirmed.get("arrival_text", ""))
+		if confirmed.get("finished", false) and not arrival.is_empty():
+			result.append(_entry("Отчёт о ночном проходе", "Итог подтверждён", arrival, "november_night_receipt"))
+	var road: Dictionary = records.get(NOVEMBER_WINTER_ROAD.CASE_ID, {})
+	if not road.is_empty():
+		result.append(_entry(str(road["title"]), "Назначены работы на декабрь", str(road["outcome"]), "november_winter_road"))
+	var lodging: Dictionary = records.get(NOVEMBER_LODGING.CASE_ID, {})
+	if not lodging.is_empty():
+		result.append(_entry(str(lodging["title"]), "Назначено место ночлега", str(lodging["outcome"]), "november_lodging_register"))
 
 static func _add_october_records(result: Array[Dictionary], state: WorldState) -> void:
 	var chapter: Dictionary = state.facts.get("october_chapter", {})
