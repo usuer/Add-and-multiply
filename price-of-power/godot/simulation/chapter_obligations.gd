@@ -2,10 +2,13 @@ extends RefCounted
 
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const SEALED_GRAIN := preload("res://simulation/autumn_sealed_grain.gd")
+const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
+const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var facts := state.facts
+	var october: Dictionary = facts.get("october_chapter", {})
 	var debt := int(facts.get("debt_to_family", 0))
 	if debt > 0 and facts.get("family_debt_status") != "repaid":
 		var text := "По семейной расписке казна должна вернуть в дом %d монет. Адела держит эту строку открытой в расходах на осень." % debt
@@ -60,6 +63,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var gate_text := _north_gate_text(facts)
 	if not gate_text.is_empty():
 		result.append({"title": "Северные ворота", "text": gate_text})
+	if not october.is_empty() and OCTOBER_SHELTER.pending(state):
+		result.append({"title": "Пропуска семей с севера", "text": "Сентябрьские пропуска истекли. Лада просит определить, где семьи будут ночевать и как попадут к лекарю."})
 	var hearing_text := _vardan_hearing_text(facts)
 	if not hearing_text.is_empty():
 		result.append({"title": "Слушание о Вардане", "text": hearing_text})
@@ -77,7 +82,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			"own_payment_answered": payment = "Ваше объяснение записано при старшинах. Судья ждёт показаний перевозчика, прежде чем подвести итог."
 			"carrier_called": payment = "Гонец увёз вызов перевозчику. Судья выслушает его и затем снова позовёт вас."
 		result.append({"title": "Выплата за лодки с подписью князя", "text": payment})
-	if autumn_payment == "registered_watch":
+	if autumn_payment == "registered_watch" and october.is_empty():
 		var records: Dictionary = facts.get("autumn_council", {})
 		var payment_record: Dictionary = records.get("payment_hearing", {})
 		if int(facts.get("autumn_week", 1)) <= int(payment_record.get("week", 1)):
@@ -118,6 +123,14 @@ static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Diction
 static func _winter_milling_text(state: WorldState) -> String:
 	var claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
 	var receipt: Dictionary = claim.get("autumn_payment", {})
+	var october: Dictionary = state.facts.get(OCTOBER_MILL.FACT, {})
+	var outstanding := OCTOBER_MILL.outstanding_balance(state)
+	if not october.is_empty():
+		if outstanding == 0:
+			return ""
+		return "Марек подтвердил долг при работниках мельницы. Остаток — %s. Срок выплаты ещё не назначили." % _coin_amount(outstanding)
+	if outstanding > 0 and state.facts.has("october_chapter"):
+		return "Сентябрьский срок выплаты за зимний помол истёк. Мельник ждёт расчёта. Остаток — %s." % _coin_amount(outstanding)
 	var amount := int(claim.get("amount", MILLERS_CLAIM.WORK_DEBT))
 	var remaining := int(receipt.get("remaining", amount - int(receipt.get("paid", 0))))
 	match str(receipt.get("status", "")):

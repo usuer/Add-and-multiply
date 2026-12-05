@@ -1,6 +1,9 @@
 extends RefCounted
 
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
+const OCTOBER_MILL := preload("res://simulation/october_mill.gd")
+const OCTOBER_SHELTER := preload("res://simulation/october_shelter.gd")
+const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
 # найденное зерно и лишь затем расчёты прежнего князя. Наличие записи в папке
@@ -132,7 +135,55 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			if facts.has("second_seal_crisis"):
 				result.append(_entry("Приказы ночной тревоги", "Отдельная сверка не проведена",
 					"Мареку нужно проверить бумаги о сменах и складах, которые предъявили в ночь тревоги. Ранний подлог и прежние выплаты не устанавливают, кто отправил эти грамоты."))
+	_add_october_records(result, state)
 	return result
+
+static func _add_october_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("october_chapter", {})
+	if chapter.is_empty():
+		return
+	var witness := str(chapter.get("granary_note", ""))
+	if not witness.is_empty():
+		result.append(_entry("Весовая записка Марты", "Найдена при осмотре груза", witness, "october_ford_witness"))
+	var review: Dictionary = chapter.get("records", {}).get("ford_review", {})
+	if not review.is_empty():
+		var title := str(review.get("title", "Октябрьская переправа"))
+		result.append(_entry(title, "Октябрьское решение", str(review["outcome"]), "october_ford_review"))
+	var milling := _october_milling_entry(state)
+	if not milling.is_empty():
+		result.append(milling)
+	var shelter := _october_shelter_entry(state.facts)
+	if not shelter.is_empty():
+		result.append(shelter)
+
+static func _october_milling_entry(state: WorldState) -> Dictionary:
+	const TITLE := "Октябрьский расчёт за зимний помол"
+	const ID := "october_milling_invoice"
+	var payment: Dictionary = state.facts.get(OCTOBER_MILL.FACT, {})
+	match str(payment.get("status", "")):
+		"paid":
+			var amount := _milling_coins(int(payment["paid"]))
+			return _entry(TITLE, "Счёт закрыт", "Мельник получил остаток по сентябрьской расписке. Расход казны в октябре — %s." % amount, ID)
+		"grain_settlement":
+			var amount := RESOURCE_PRICE.caption({"grain": int(payment["grain"])})
+			return _entry(TITLE, "Счёт закрыт зерном", "Мельник принял зерно из княжеского амбара в счёт остатка по сентябрьской расписке. В расходной книге — %s." % amount, ID)
+		"acknowledged":
+			var remaining := _milling_coins(OCTOBER_MILL.outstanding_balance(state))
+			return _entry(TITLE, "Просрочка признана", "Марек выдал работникам копию записи о долге. Остаток к выплате — %s. Нового срока в записи нет." % remaining, ID)
+	return {}
+
+static func _october_shelter_entry(facts: Dictionary) -> Dictionary:
+	const TITLE := "Октябрьские пропуска семей"
+	const ID := "october_gate_shelter"
+	var lodging: Dictionary = facts.get(OCTOBER_SHELTER.FACT, {})
+	match str(lodging.get("lodging", "")):
+		"town_house":
+			return _entry(TITLE, "Городской адрес", "В октябрьских пропусках указан дом при лекарне. Семьи могут ночевать в городе до конца месяца.", ID)
+		"parish_homes":
+			return _entry(TITLE, "Дневной вход", "Лада записала семьи у приходских хозяев. Писарь выдал дневные пропуска и отметил у караула, кто ходит к лекарю.", ID)
+		"guard_yard":
+			return _entry(TITLE, "Доступ к лекарю с рассвета", "Ночлег остался в сторожевом дворе. Караул пропускает записанных к лекарю раньше общей очереди.", ID)
+	return {}
 
 static func _savva_proof_entry(facts: Dictionary) -> Dictionary:
 	if not facts.get("second_seal_order_proof", false):

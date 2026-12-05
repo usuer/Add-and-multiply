@@ -17,6 +17,7 @@ const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const CHAPTER_OBLIGATIONS := preload("res://simulation/chapter_obligations.gd")
 const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
+const OCTOBER_CHAPTER := preload("res://simulation/october_chapter.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
@@ -31,6 +32,10 @@ const CASE_RECORD_LINKS := {
 	"grain_restitution": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	"grain_debt_hearing": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	"rural_repair": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
+	OCTOBER_CHAPTER.FIRST_CASE: {"id": "october_ford_witness", "caption": "Открыть копию накладной Марты"},
+	OCTOBER_CHAPTER.LAST_CASE: {"id": "october_ford_review", "caption": "Открыть запись о разборе"},
+	"mill_account": {"id": "october_milling_invoice", "caption": "Открыть запись о расчёте"},
+	"gate_shelter": {"id": "october_gate_shelter", "caption": "Открыть запись о ночлеге"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
@@ -149,6 +154,7 @@ var dossier_return_page: String = "agenda"
 var dossier_evidence_id: String = ""
 var night_review_return_page: String = "agenda"
 var autumn_case_id: String = ""
+var october_case_id: String = ""
 var obligations_return_page: String = "epilogue"
 var political_return_page: String = "agenda"
 var political_groups: Array[String] = []
@@ -723,9 +729,7 @@ func _show_load_slots() -> void:
 		if saved == null:
 			caption += "\nНет доступной записи"
 		else:
-			var date := saved.calendar.display_date()
-			if saved.campaign_outcome.generated:
-				date = "%s · %d" % [AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(saved)), saved.calendar.year]
+			var date := _campaign_date(saved)
 			caption += "\n" + date
 			if slot["path"] == latest:
 				caption += " · последнее"
@@ -957,7 +961,11 @@ func _open_secretary() -> void:
 	agenda_section = ""
 	var decision := state.opening_decision
 	opening_step = 0 if not OpeningDecision.FUNERAL_PLANS.has(decision.funeral_plan) else (1 if not OpeningDecision.GRAIN_RESPONSES.has(decision.grain_response) else 2)
-	secretary_page = "epilogue" if state.campaign_outcome.generated else "agenda"
+	secretary_page = "agenda"
+	if OCTOBER_CHAPTER.is_started(state):
+		secretary_page = "october_chapter"
+	elif state.campaign_outcome.generated:
+		secretary_page = "epilogue"
 	dossier_return_page = "agenda"
 	_reveal_panel(secretary_panel)
 	_refresh_secretary_case()
@@ -990,6 +998,12 @@ func _refresh_secretary_case() -> void:
 			return
 		"autumn_case":
 			_add_autumn_case()
+			return
+		"october_chapter":
+			_add_october_chapter()
+			return
+		"october_case":
+			_add_october_case()
 			return
 		"miller_claim":
 			_add_millers_claim()
@@ -1377,6 +1391,15 @@ func _add_story_history() -> void:
 		history.push_front({"cycle": int(record["cycle"]), "title": record["title"], "choice": record["choice_title"],
 			"date": AUTUMN_COUNCIL.date_caption(int(record.get("week", 1))),
 			"outcome": record["outcome"], "reactions": record.get("reactions", [])})
+	var october_history: Array[Dictionary] = []
+	for entry: Dictionary in OCTOBER_CHAPTER.entries(state):
+		if entry.has("record"):
+			october_history.append(entry["record"])
+	october_history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["sequence"]) < int(b["sequence"]))
+	for record: Dictionary in october_history:
+		history.push_front({"cycle": int(record["cycle"]), "title": record["title"], "choice": record["choice_title"],
+			"date": OCTOBER_CHAPTER.caption_for_week(int(record["week"])),
+			"outcome": record["outcome"], "reactions": record.get("reactions", [])})
 	if history.size() > 6:
 		history.resize(6)
 	if state.opening_followup.status == OpeningFollowup.Status.RESOLVED:
@@ -1754,6 +1777,7 @@ func _add_seal_dossier() -> void:
 		"miller_claim": back.text = "← К счёту мельника"
 		"autumn_case":
 			back.text = "← К осеннему расчёту" if autumn_case_id == "miller_work" else "← К осеннему решению"
+		"october_case": back.text = "← К октябрьскому делу"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2023,6 +2047,10 @@ func _add_campaign_outcome() -> void:
 	resolve_opening_button.visible = false
 	if not coda.is_empty():
 		_add_secretary_text(coda)
+		if OCTOBER_CHAPTER.can_begin(state):
+			_add_secretary_button("Начать вторую главу", _begin_october_chapter)
+		elif OCTOBER_CHAPTER.is_started(state):
+			_add_secretary_page_link("К октябрьской переправе", "october_chapter")
 		if not outcome.closing_scene.is_empty():
 			var summer := _add_secretary_text(outcome.closing_scene)
 			summer.hide()
@@ -2108,25 +2136,12 @@ func _add_autumn_case() -> void:
 		var evidence_id := "grain_custody" if record.is_empty() else "autumn_grain_custody"
 		_add_secretary_button("Открыть запись о найденном зерне", _set_seal_dossier.bind(true, "autumn_case", evidence_id))
 	if not record.is_empty():
-		_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
-		_add_secretary_text(str(record["outcome"])).name = "AutumnCaseResult"
-		var changes := PackedStringArray()
-		for change: Dictionary in record.get("changes", []):
-			changes.append("%s %d → %d" % [change["label"], int(change["before"]), int(change["after"])])
-		if not changes.is_empty():
-			_add_secretary_text(" · ".join(changes), Color("d9bd72"))
-		_add_political_reactions(record.get("reactions", []))
+		_add_case_result(record, "AutumnCaseResult")
 		if not AUTUMN_COUNCIL.coda(state).is_empty():
 			_add_secretary_page_link("К финалу демо", "epilogue")
 		return
 	_add_secretary_text(str(entry["context"]))
-	for choice_id: String in entry["options"]:
-		var option: Dictionary = entry["options"][choice_id]
-		var caption := str(option["title"])
-		if not str(option.get("reason", "")).is_empty():
-			caption += "\n" + str(option["reason"])
-		var button := _add_secretary_button(caption, _choose_autumn_option.bind(choice_id))
-		button.disabled = not option.get("enabled", true)
+	_add_case_options(entry["options"], _choose_autumn_option)
 
 func _choose_autumn_option(choice_id: String) -> void:
 	if AUTUMN_COUNCIL.choose(state, autumn_case_id, choice_id).is_empty():
@@ -2134,6 +2149,135 @@ func _choose_autumn_option(choice_id: String) -> void:
 	_play_ui_sound("decision")
 	_autosave_with_notice("Осеннее распоряжение записано.")
 	_set_secretary_page("autumn_case")
+
+func _add_case_result(record: Dictionary, result_name: String) -> void:
+	_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
+	_add_secretary_text(str(record["outcome"])).name = result_name
+	var changes := PackedStringArray()
+	for change: Dictionary in record.get("changes", []):
+		changes.append("%s %d → %d" % [change["label"], int(change["before"]), int(change["after"])])
+	if not changes.is_empty():
+		_add_secretary_text(" · ".join(changes), Color("d9bd72"))
+	_add_political_reactions(record.get("reactions", []))
+
+func _add_case_options(options: Dictionary, choose: Callable) -> void:
+	for choice_id: String in options:
+		var option: Dictionary = options[choice_id]
+		var caption := str(option["title"])
+		if not str(option.get("reason", "")).is_empty():
+			caption += "\n" + str(option["reason"])
+		_add_secretary_button(caption, choose.bind(choice_id)).disabled = not option.get("enabled", true)
+
+func _begin_october_chapter() -> void:
+	if not OCTOBER_CHAPTER.begin(state):
+		return
+	_autosave_with_notice("Началась вторая глава.")
+	_set_secretary_page("october_chapter")
+
+func _add_october_chapter() -> void:
+	var complete := OCTOBER_CHAPTER.is_complete(state)
+	secretary_title.text = "Итог первых недель октября" if complete else OCTOBER_CHAPTER.TITLE
+	secretary_introduction.text = OCTOBER_CHAPTER.date_caption(state)
+	resolve_opening_button.hide()
+	var previous_cases: Array[Dictionary] = []
+	var optional_pending := false
+	for entry: Dictionary in OCTOBER_CHAPTER.entries(state):
+		var case_id: String = entry["id"]
+		if entry.has("record"):
+			previous_cases.push_front(entry)
+		else:
+			_add_secretary_button(str(entry["title"]), _open_october_case.bind(case_id))
+			optional_pending = optional_pending or case_id not in [OCTOBER_CHAPTER.FIRST_CASE, OCTOBER_CHAPTER.LAST_CASE]
+	if complete:
+		_add_secretary_text(OCTOBER_CHAPTER.closing_scene(state)).name = "OctoberClosingScene"
+	elif OCTOBER_CHAPTER.can_advance(state):
+		var final_week := OCTOBER_CHAPTER.week(state) == 2
+		if optional_pending:
+			var pending_text := "Просьба о ночлеге останется в открытых делах." if final_week else "Мельник уйдёт без расчёта. Долг останется в книге."
+			_add_secretary_text(pending_text, Color("d9bd72"))
+		var next := "Подвести итог октября" if final_week else "К следующей неделе октября"
+		_add_secretary_button(next, _advance_october_chapter)
+	for message: String in OCTOBER_CHAPTER.missed_requests(state):
+		_add_secretary_text(message, Color("d9bd72"))
+	if not previous_cases.is_empty():
+		_add_secretary_text("Принятые решения", Color("d9bd72"))
+		for entry: Dictionary in previous_cases:
+			_add_secretary_button(str(entry["title"]) + " · решение записано", _open_october_case.bind(entry["id"]))
+	var obligations := CHAPTER_OBLIGATIONS.entries(state)
+	if not obligations.is_empty():
+		_add_secretary_page_link("Открытые дела · %d" % obligations.size(), "obligations")
+	_add_secretary_page_link("← К финалу первой главы", "epilogue")
+
+func _open_october_case(case_id: String) -> void:
+	if not secretary_panel.visible:
+		_open_secretary()
+	october_case_id = case_id
+	_set_secretary_page("october_case")
+
+func _add_october_case() -> void:
+	var entry := OCTOBER_CHAPTER.case_for(state, october_case_id)
+	secretary_title.text = str(entry.get("title", OCTOBER_CHAPTER.TITLE))
+	var record: Dictionary = entry.get("record", {})
+	secretary_introduction.text = OCTOBER_CHAPTER.caption_for_week(int(record.get("week", OCTOBER_CHAPTER.week(state))))
+	resolve_opening_button.hide()
+	_add_secretary_page_link("← К делам октября", "october_chapter")
+	if entry.is_empty():
+		return
+	if not record.is_empty():
+		_add_case_result(record, "OctoberCaseResult")
+	else:
+		_add_secretary_text(str(entry["context"]))
+		if october_case_id == OCTOBER_CHAPTER.FIRST_CASE and OCTOBER_CHAPTER.can_visit_granary(state):
+			_add_secretary_button("К Марте в амбары", _visit_october_marta)
+		_add_case_options(entry["options"], _choose_october_option)
+	var evidence := _available_record_link(october_case_id)
+	if not evidence.is_empty():
+		_add_secretary_button(evidence["caption"], _set_seal_dossier.bind(true, "october_case", evidence["id"]))
+
+func _choose_october_option(choice_id: String) -> void:
+	if OCTOBER_CHAPTER.choose(state, october_case_id, choice_id).is_empty():
+		return
+	_play_ui_sound("decision")
+	_autosave_with_notice("Распоряжение записано.")
+	_set_secretary_page("october_case")
+
+func _advance_october_chapter() -> void:
+	if not OCTOBER_CHAPTER.advance(state):
+		return
+	_play_ui_sound("period")
+	_autosave_with_notice("Запись о переправе внесена в летопись." if OCTOBER_CHAPTER.is_complete(state) else "Началась вторая неделя октября.")
+	_set_secretary_page("october_chapter")
+
+func _visit_october_marta() -> void:
+	if not OCTOBER_CHAPTER.can_visit_granary(state):
+		return
+	_close_secretary()
+	_open_location_scene("granary")
+	_show_october_marta()
+
+func _show_october_marta() -> void:
+	var person_id := "granary_keeper"
+	var marta: CharacterState = state.characters[person_id]
+	var profile: Dictionary = state.conversations.profile(person_id, state)
+	var note := OCTOBER_CHAPTER.granary_note(state)
+	var next_action := {"caption": "Сверить накладную с Мартой", "callback": _inspect_october_shipment}
+	if not note.is_empty():
+		next_action = {"caption": "Вернуться к делу о переправе", "callback": _return_from_october_marta}
+	location_scene.show_dialogue(person_id, marta, profile, {
+		"case": {"id": "october_granary", "title": "Накладная у Марты",
+			"brief": "Марта откладывает книгу выдачи. «У меня здесь копия описи того груза. Давайте сверим, пока она под рукой»." if note.is_empty() else ""},
+		"answer": note, "next_action": next_action
+	})
+
+func _inspect_october_shipment() -> void:
+	if OCTOBER_CHAPTER.visit_granary(state).is_empty():
+		return
+	_autosave_with_notice("Копия накладной приложена к делу.")
+	_show_october_marta()
+
+func _return_from_october_marta() -> void:
+	_close_location_scene()
+	_open_october_case(OCTOBER_CHAPTER.FIRST_CASE)
 
 func _autosave_with_notice(notice: String) -> void:
 	var error := _write_autosave()
@@ -2156,6 +2300,8 @@ func _add_chapter_obligations() -> void:
 	secretary_introduction.text = "Какие дела ещё ждут решения или исполнения."
 	resolve_opening_button.visible = false
 	var back := "← К осенним решениям" if obligations_return_page == "autumn_council" else "← К итогу главы"
+	if obligations_return_page == "october_chapter":
+		back = "← К делам октября"
 	_add_secretary_page_link(back, obligations_return_page)
 	for entry: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
 		secretary_case_body.add_child(HSeparator.new())
@@ -2418,6 +2564,9 @@ func _close_location_scene() -> void:
 
 func _open_character_dialogue(person_id: String, requested_topic: String = "") -> void:
 	if not location_scene.visible or person_id not in state.conversations.people_at(selected_location_id, state):
+		return
+	if person_id == "granary_keeper" and requested_topic.is_empty() and OCTOBER_CHAPTER.can_visit_granary(state):
+		_show_october_marta()
 		return
 	var cases: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
 	var case_data := _find_dialogue_case(cases, requested_topic)
@@ -3557,6 +3706,10 @@ func _battle_in_progress() -> bool:
 	return state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]
 
 func _open_report_secretary() -> void:
+	if state.campaign_outcome.generated:
+		_open_secretary()
+		_set_secretary_page("epilogue")
+		return
 	_open_case_route(_period_report_case())
 
 func _open_case_route(event_id: String) -> void:
@@ -3604,7 +3757,7 @@ func _on_load(path: String = "") -> bool:
 	intro_overlay.visible = not state.guide.prologue_seen or not state.guide.intro_seen
 	if intro_overlay.visible:
 		_show_intro()
-	elif not _resume_opening_burial() and not state.period_report.is_empty() and not state.period_report.get("dismissed", false):
+	elif not _resume_opening_burial() and not OCTOBER_CHAPTER.is_started(state) and not state.period_report.is_empty() and not state.period_report.get("dismissed", false):
 		_open_period_report()
 	return true
 
@@ -3639,6 +3792,7 @@ func _reset_city_view() -> void:
 	_close_secretary()
 	_close_location_scene()
 	_close_building_panel()
+	october_case_id = ""
 	tracked_task_id = "relief"
 	tracking_locations_shown = false
 	illustrated_map.set_tracked_locations([])
@@ -3686,10 +3840,16 @@ func _notification(what: int) -> void:
 			_show_pause_menu()
 		_on_exit_requested()
 
+func _campaign_date(campaign: WorldState) -> String:
+	if OCTOBER_CHAPTER.is_started(campaign):
+		return "%s · %d" % [OCTOBER_CHAPTER.date_caption(campaign), campaign.calendar.year]
+	if campaign.campaign_outcome.generated:
+		return "%s · %d" % [AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(campaign)), campaign.calendar.year]
+	return campaign.calendar.display_date()
+
 func _refresh_ui(message: String) -> void:
-	date_label.text = state.calendar.display_date()
-	if state.campaign_outcome.generated:
-		date_label.text = "%s · %d" % [AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(state)), state.calendar.year]
+	var october_started := OCTOBER_CHAPTER.is_started(state)
+	date_label.text = _campaign_date(state)
 	resource_label.text = "Казна · %s    Зерно · %s    Усталость князя · %d/100" % [
 		RESOURCE_PRICE.caption({"gold": state.state_treasury}) if state.state_treasury > 0 else "0 монет",
 		RESOURCE_PRICE.caption({"grain": state.resources.get("grain", 0)}) if int(state.resources.get("grain", 0)) > 0 else "0 мер",
@@ -3706,6 +3866,7 @@ func _refresh_ui(message: String) -> void:
 		state.population.unrest
 	]
 	notice_label.text = message
+	advance_button.visible = not october_started
 	advance_button.disabled = state.calendar.is_demo_complete()
 	var final_period := state.calendar.month_index == CampaignCalendar.MONTH_NAMES.size() - 1 and state.calendar.period == CampaignCalendar.Period.END
 	if advance_button.disabled:
@@ -3718,6 +3879,7 @@ func _refresh_ui(message: String) -> void:
 		advance_button.text = "Завершить период"
 		advance_button.tooltip_text = "Пройдёт треть месяца. Игра покажет итоги и создаст автосохранение."
 	period_report_button.visible = not state.period_report.is_empty()
+	period_report_button.text = "Сводки первой главы" if october_started else "Итоги периода"
 	_refresh_map_guidance()
 	if cases_button != null:
 		var open_cases := state.story_timeline.available_events(state.calendar.cycle).size()
@@ -3731,7 +3893,9 @@ func _refresh_ui(message: String) -> void:
 			open_cases += 1
 		if not MILLERS_CLAIM.terms(state).is_empty():
 			open_cases += 1
-		if state.campaign_outcome.generated:
+		if october_started:
+			cases_button.text = "Дела октября"
+		elif state.campaign_outcome.generated:
 			cases_button.text = "Эпилог"
 		elif open_cases == 0:
 			cases_button.text = "Дела секретаря"
@@ -3783,6 +3947,8 @@ func _refresh_map_guidance() -> void:
 			var stop := WITNESS_HOUSEHOLD.case_for(state, WITNESS_HOUSEHOLD.TRACKING_STOPS[location_id])
 			if not stop.is_empty():
 				topics.append({"location_id": location_id, "label": stop["title"]})
+	if OCTOBER_CHAPTER.can_visit_granary(state):
+		topics.append({"location_id": "granary", "label": "Накладная у Марты"})
 	illustrated_map.update_conversation_markers(topics)
 
 	tracked_task_locations.assign(task.get("stops", []))
@@ -3808,6 +3974,12 @@ func _refresh_map_guidance() -> void:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
 func _campaign_map_step() -> Dictionary:
+	if OCTOBER_CHAPTER.is_started(state) and not OCTOBER_CHAPTER.is_complete(state):
+		var main_case := OCTOBER_CHAPTER.FIRST_CASE if OCTOBER_CHAPTER.week(state) == 1 else OCTOBER_CHAPTER.LAST_CASE
+		var entry := OCTOBER_CHAPTER.case_for(state, main_case)
+		if entry.has("options"):
+			return {"text": entry["title"], "caption": "К делу о переправе", "action": "october_case", "case": main_case}
+		return {"text": "Распоряжение о переправе записано.", "caption": "К делам недели", "action": "october_chapter"}
 	if AUTUMN_COUNCIL.has_pending_business(state):
 		var guidance := "В совете ждут ответа по осенним делам."
 		if AUTUMN_COUNCIL.pending_count(state) == 0:
@@ -3830,6 +4002,10 @@ func _campaign_map_step() -> Dictionary:
 
 func _follow_campaign_guide() -> void:
 	match map_guide.get("action"):
+		"october_case":
+			_open_october_case(str(map_guide["case"]))
+		"october_chapter":
+			_open_secretary()
 		"autumn":
 			_open_autumn_council()
 		"battle":
