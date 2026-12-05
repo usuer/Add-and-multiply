@@ -5,6 +5,7 @@ const AMNESTY := preload("res://simulation/autumn_amnesty.gd")
 const CLOSED_COURT := preload("res://simulation/autumn_closed_court.gd")
 const RELIEF := preload("res://simulation/autumn_relief.gd")
 const MILLER_BILL := preload("res://simulation/autumn_miller_bill.gd")
+const MILLER_WORK := preload("res://simulation/autumn_miller_work.gd")
 const NORTH_GATE := preload("res://simulation/autumn_north_gate.gd")
 const PAYMENT_HEARING := preload("res://simulation/autumn_payment_hearing.gd")
 const CLERK_REVIEW := preload("res://simulation/autumn_clerk_review.gd")
@@ -12,7 +13,7 @@ const FAMILY_PERMITS := preload("res://simulation/autumn_family_permits.gd")
 const MARKET_RECEIPTS := preload("res://simulation/autumn_market_receipts.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 const TITLE := "Осенние решения"
-const FIRST_CASES := ["court", "relief", "miller_bill", "north_gate"]
+const FIRST_CASES := ["court", "relief", "miller_bill", "miller_work", "north_gate"]
 const FOLLOWUPS := {"payment_hearing": "court", "clerk_review": "court", "family_permits": "north_gate", "market_receipts": "miller_bill"}
 
 static func week(state: WorldState) -> int:
@@ -98,6 +99,7 @@ static func _handler(state: WorldState, case_id: String) -> GDScript:
 	match case_id:
 		"relief": return RELIEF
 		"miller_bill": return MILLER_BILL
+		"miller_work": return MILLER_WORK
 		"north_gate": return NORTH_GATE
 		"payment_hearing": return PAYMENT_HEARING
 		"clerk_review": return CLERK_REVIEW

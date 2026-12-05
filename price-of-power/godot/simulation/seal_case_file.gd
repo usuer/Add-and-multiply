@@ -1,5 +1,7 @@
 extends RefCounted
 
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
+
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
 # найденное зерно и лишь затем расчёты прежнего князя. Наличие записи в папке
 # не превращает слова свидетеля или содержание спорной бумаги в доказанный факт.
@@ -95,6 +97,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var grain_restitution := _grain_restitution_entry(state)
 	if not grain_restitution.is_empty():
 		result.append(grain_restitution)
+	var milling := _milling_invoice_entry(state)
+	if not milling.is_empty():
+		result.append(milling)
 	if facts.get("family_letter_reply") == "trust_through_lada":
 		result.append(_entry("Смена у детской", "Со слов Аделы", "Адела передала через Ладу: незнакомца заметили, пока двое сменщиков спорили у кухни. Надо сверить время с журналом караула. Пока ясно, в какую смену он прошёл, а помог ли ему кто-то из караульных — нет."))
 	var ledger := str(facts.get("fathers_ledger", ""))
@@ -244,6 +249,40 @@ static func _grain_restitution_entry(state: WorldState) -> Dictionary:
 	if order.get("choice") in ["villages", "reserve", "court"]:
 		return _entry(TITLE, "Распоряжение подписано", EVIDENCE + str(order.get("outcome", "")), ID)
 	return {}
+
+static func _milling_invoice_entry(state: WorldState) -> Dictionary:
+	const TITLE := "Старый счёт мельника за помол"
+	const ID := "milling_invoice"
+	var claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
+	var receipt: Dictionary = claim.get("autumn_payment", {})
+	var amount := int(claim.get("amount", MILLERS_CLAIM.WORK_DEBT))
+	var paid := int(receipt.get("paid", 0))
+	var remaining := maxi(0, int(receipt.get("remaining", amount - paid)))
+	match str(receipt.get("status", "")):
+		"paid":
+			var text := "Расходная книга подтверждает, что осенью казна закрыла зимний счёт за помол."
+			if paid > 0:
+				text += " Последняя выплата — %s." % _milling_coins(paid)
+			return _entry(TITLE, "Счёт закрыт осенью", text, ID)
+		"installments":
+			var text := "Мельник согласился на выплату по частям. Остаток счёта — %s." % _milling_coins(remaining)
+			if paid > 0:
+				text += " В расходной книге первый взнос — %s." % _milling_coins(paid)
+			return _entry(TITLE, "Часть выплачена осенью", text, ID)
+		"extended":
+			return _entry(TITLE, "Мельник дал отсрочку", "Мельник согласился подождать с оплатой за зимний помол. Остаток по расписке — %s." % _milling_coins(remaining), ID)
+	match str(claim.get("status", "")):
+		"paid": return _entry(TITLE, "Оплачено из казны", "В расходной книге записано, что мельник получил четыре монеты за зимний помол. Запись об оплате ведётся отдельно от накладной обоза.", ID)
+		"autumn_debt": return _entry(TITLE, "Оплата обещана осенью", "Марек записал обязательство казны за зимний помол. Сумма к оплате — %s. Расписки о получении денег пока нет." % _milling_coins(amount), ID)
+		"grain_settlement": return _entry(TITLE, "Оплачено зерном", "Мельник принял три меры из княжеского запаса за зимний помол и закрыл счёт. Выдачу записали отдельной строкой.", ID)
+	if MILLERS_CLAIM.outstanding(state):
+		return _entry(TITLE, "Требует решения", "В канцелярии осталась расписка мельника за зимний помол. Как рассчитаться за работу, ещё не решили.", ID)
+	return {}
+
+static func _milling_coins(amount: int) -> String:
+	if amount == 1:
+		return "одна монета"
+	return "%d %s" % [amount, "монеты" if amount in [2, 3, 4] else "монет"]
 
 static func _rural_compensation_note(facts: Dictionary) -> String:
 	match str(facts.get("rural_repair", "")):

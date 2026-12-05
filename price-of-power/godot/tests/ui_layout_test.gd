@@ -6,6 +6,7 @@ const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -164,6 +165,7 @@ func _run() -> void:
 	await _check_middle_story_report_routes(app, state)
 	await _check_witness_household_from_map(app, state)
 	await _check_grain_restitution_in_secretary(app, state)
+	await _check_millers_claim_in_secretary(app, state)
 	await _check_riverside_recovery(app, state)
 	await _check_northern_terms_and_gate(app, state)
 	await _check_miron_pledge_followup(app, state)
@@ -1970,7 +1972,7 @@ func _close_lowland_contact(location: Control) -> void:
 	_click(navigation_back.get_global_rect().get_center())
 	await process_frame
 
-func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> void:
+func _chapter_with_recovered_grain() -> WorldState:
 	var chapter := WorldState.new()
 	chapter.opening_decision.choose_funeral("modest")
 	chapter.opening_decision.choose_grain("partial")
@@ -1984,6 +1986,10 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 		chapter.advance_period()
 	chapter.story_timeline.choose(chapter, "savva_at_chapel", "safe_passage")
 	chapter.advance_period()
+	return chapter
+
+func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> void:
+	var chapter := _chapter_with_recovered_grain()
 	app.set("state", chapter)
 	app.call("_refresh_ui", "В канцелярии новое дело")
 	app.call("_open_period_report")
@@ -2039,6 +2045,8 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 		failures.append("Архив итогов не должен открывать текущее дело о зерне")
 	_click(next.get_global_rect().get_center())
 	await process_frame
+	if report_case.text in ["К делу о детской", "К делу о людях у пристани"]:
+		await _check_family_before_grain_hearing(app, report, chapter)
 	chapter.state_treasury = 1
 	await _click_grain_report_case(app, report, "К суду о зерне", "grain_debt_hearing", "Все шесть мер хозяину")
 	if chapter.state_treasury != 1 or chapter.facts.has("grain_debt_verdict"):
@@ -2078,6 +2086,131 @@ func _check_grain_restitution_in_secretary(app: Node, original: WorldState) -> v
 	await _check_gavrila_grain_final_review(app, chapter, body, scroll)
 	app.set("state", original)
 	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_family_before_grain_hearing(app: Node, report: Control, chapter: WorldState) -> void:
+	var route := report.get("secretary_button") as Button
+	_click(route.get_global_rect().get_center())
+	await process_frame
+	var location := app.get("location_scene") as Control
+	if (report.visible or not location.visible or location.get("active_person") != "spouse"
+		or location.get("active_case_id") != "family_warning" or chapter.story_timeline.resolved.has("family_warning")):
+		failures.append("Срочный переход из сводки должен открыть разговор об охране детей и оставить решение князю")
+	else:
+		var definition := chapter.story_timeline.contextual_definition(chapter, "family_warning")
+		await _click_secretary_choice(location.get("dialogue_options"), location.get("dialogue_scroll"), definition["choices"]["double_guard"])
+		if chapter.story_timeline.resolved.get("family_warning", {}).get("choice") != "double_guard":
+			failures.append("Разговор с Аделой должен позволить распорядиться об охране до суда по зерну")
+	app.call("_close_location_scene")
+	app.call("_open_period_report")
+	await process_frame
+	if not report.visible or route.text != "К суду о зерне" or chapter.story_timeline.resolved.has("grain_debt_hearing"):
+		failures.append("После срочного семейного дела сводка должна по-прежнему открывать слушание о зерне")
+
+func _check_millers_claim_in_secretary(app: Node, original: WorldState) -> void:
+	var chapter := _chapter_with_recovered_grain()
+	chapter.story_timeline.choose(chapter, "grain_restitution", "villages")
+	chapter.advance_period()
+	while chapter.calendar.cycle <= WITNESS_HOUSEHOLD.LAST_PERIOD:
+		chapter.advance_period()
+	chapter.state_treasury = MILLERS_CLAIM.WORK_DEBT + 2
+	var before := chapter.state_treasury
+	var pending := WorldState.from_data(chapter.to_data())
+	var terms := MILLERS_CLAIM.terms(chapter)
+	var options: Dictionary = terms.get("options", {})
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var title := app.get("secretary_title") as Label
+	var report := app.get("period_report_panel") as Control
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка счёта мельника")
+	app.call("_open_period_report")
+	await process_frame
+	if await _open_latest_report_contact(report, "К расчёту с мельником"):
+		if title.text != MILLERS_CLAIM.TITLE or chapter.state_treasury != before or chapter.facts.has(MILLERS_CLAIM.CASE_ID):
+			failures.append("Из сводки должен открываться счёт за помол без оплаты")
+		app.call("_close_secretary")
+	app.call("_open_secretary")
+	await _click_secretary_choice(body, scroll, MILLERS_CLAIM.TITLE)
+	var pay_caption := str(options.get("pay_now", {}).get("title", "Оплатить помол из казны"))
+	var pay := _find_button(body, pay_caption)
+	if (title.text != MILLERS_CLAIM.TITLE or pay == null or pay.disabled or not pay.text.contains("4 монеты")
+		or chapter.state_treasury != before or chapter.facts.has(MILLERS_CLAIM.CASE_ID)):
+		failures.append("Канцелярия должна показывать цену счёта и оставлять оплату игроку")
+	await _click_secretary_choice(body, scroll, pay_caption)
+	var paid: Dictionary = chapter.facts.get(MILLERS_CLAIM.CASE_ID, {}).duplicate(true)
+	var introduction := app.get("secretary_introduction") as Label
+	var result := body.get_node_or_null("MillersClaimResult") as Label
+	if (paid.get("choice") != "pay_now" or chapter.state_treasury != before - MILLERS_CLAIM.WORK_DEBT
+		or introduction.text != "Решение скреплено" or result == null or result.text != paid.get("outcome")):
+		failures.append("Оплата должна один раз списать четыре монеты и показать скреплённое решение")
+	for option: Dictionary in options.values():
+		if _find_button(body, str(option["title"])) != null:
+			failures.append("После оплаты счёта прежние решения должны исчезнуть")
+	await _click_secretary_choice(body, scroll, "Открыть запись о счёте мельника")
+	_check_selected_winter_evidence(app, chapter, "milling_invoice", "← К счёту мельника")
+	await _click_secretary_choice(body, scroll, "← К счёту мельника")
+	if (title.text != MILLERS_CLAIM.TITLE or _find_button(body, pay_caption) != null
+		or chapter.facts.get(MILLERS_CLAIM.CASE_ID, {}) != paid or chapter.state_treasury != before - MILLERS_CLAIM.WORK_DEBT):
+		failures.append("Возврат из досье должен показать тот же закрытый счёт")
+	var restored := CampaignSaveService.load_campaign(autosave_path)
+	var saved: Dictionary = restored.facts.get(MILLERS_CLAIM.CASE_ID, {}) if restored != null else {}
+	if (restored == null or restored.state_treasury != chapter.state_treasury
+		or saved.get("status") != "paid" or saved.get("choice") != "pay_now"
+		or saved.get("outcome") != paid.get("outcome") or int(saved.get("cycle", 0)) != chapter.calendar.cycle):
+		failures.append("Оплата счёта мельника должна сохраниться в автосохранении")
+	else:
+		app.set("state", restored)
+		app.call("_refresh_ui", "Проверка оплаченного счёта из сохранения")
+		app.call("_open_secretary")
+		if _find_button(body, MILLERS_CLAIM.TITLE) != null:
+			failures.append("Оплаченный счёт не должен возвращаться в список новых дел после загрузки")
+		await _click_secretary_choice(body, scroll, "▸  Летопись и прочитанные донесения")
+		await _click_secretary_choice(body, scroll, "Ход %d · %s" % [chapter.calendar.cycle, MILLERS_CLAIM.TITLE])
+		var saved_result := body.get_node_or_null("StoryResult") as Label
+		if (saved_result == null or saved_result.text != paid.get("outcome") or _find_button(body, pay_caption) != null
+			or restored.state_treasury != before - MILLERS_CLAIM.WORK_DEBT):
+			failures.append("Летопись должна показывать оплаченную запись после загрузки без повторного списания")
+	app.call("_close_secretary")
+	await _check_millers_claim_in_autumn(app, pending)
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
+
+func _check_millers_claim_in_autumn(app: Node, chapter: WorldState) -> void:
+	MILLERS_CLAIM.choose(chapter, "defer_to_autumn")
+	while chapter.advance_period():
+		pass
+	chapter.state_treasury = MILLERS_CLAIM.WORK_DEBT + 2
+	var before := chapter.state_treasury
+	var autumn_case := AUTUMN_COUNCIL.case_for(chapter, "miller_work")
+	app.set("state", chapter)
+	app.call("_refresh_ui", "Проверка осеннего расчёта за зимний помол")
+	app.call("_open_period_report")
+	await process_frame
+	var report := app.get("period_report_panel") as Control
+	var autumn_options: Dictionary = autumn_case.get("options", {})
+	if not autumn_options.has("pay_now"):
+		failures.append("Отложенный летом счёт должен открывать осенний расчёт")
+	elif await _open_latest_report_contact(report, "К осенним решениям"):
+		var body := app.get("secretary_case_body") as Control
+		var scroll := app.get("secretary_scroll") as ScrollContainer
+		await _click_secretary_choice(body, scroll, str(autumn_case["title"]))
+		if chapter.facts[MILLERS_CLAIM.CASE_ID].has("autumn_payment") or chapter.state_treasury != before:
+			failures.append("Переход к осеннему расчёту должен оставить оплату князю")
+		await _click_secretary_choice(body, scroll, str(autumn_options["pay_now"]["title"]))
+		var receipt: Dictionary = chapter.facts[MILLERS_CLAIM.CASE_ID].get("autumn_payment", {})
+		if (receipt.get("status") != "paid" or receipt.get("remaining") != 0
+			or chapter.state_treasury != before - MILLERS_CLAIM.WORK_DEBT):
+			failures.append("Осеннее распоряжение должно один раз закрыть старый счёт")
+		var record: Dictionary = chapter.facts.get("autumn_council", {}).get("miller_work", {})
+		_check_autumn_result(body, autumn_case, record)
+		await _click_secretary_choice(body, scroll, "Открыть запись о счёте мельника")
+		_check_selected_winter_evidence(app, chapter, "milling_invoice", "← К осеннему расчёту")
+		await _click_secretary_choice(body, scroll, "← К осеннему расчёту")
+		_check_autumn_result(body, autumn_case, record)
+		if chapter.state_treasury != before - MILLERS_CLAIM.WORK_DEBT:
+			failures.append("Повторное открытие осенней расписки не должно списывать деньги")
+	app.call("_close_secretary")
+	app.call("_close_period_report")
 
 func _check_gavrila_grain_reserve(app: Node, chapter: WorldState, case_body: Control, case_scroll: ScrollContainer) -> void:
 	chapter.resources["grain"] = 2

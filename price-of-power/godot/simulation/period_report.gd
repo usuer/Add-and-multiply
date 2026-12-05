@@ -4,6 +4,7 @@ const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const MAX_HIGHLIGHTS := 3
 
 const METRIC_LABELS: Dictionary = {
@@ -40,6 +41,7 @@ static func capture(state: WorldState) -> Dictionary:
 		"relief_status": LOWLAND_RELIEF.tracking(state).get("status", ""),
 		"winter_stage": WINTER_CONVOY.tracking(state).get("stage", ""),
 		"roof_followup_applied": state.story_timeline.resolved.get("granary_roof", {}).get("followup_applied", false),
+		"grain_custody": state.facts.get("grain_restitution_result", ""),
 		"household_status": WITNESS_HOUSEHOLD.tracking(state).get("status", ""),
 		"payment_deadline": LOWLAND_RELIEF.payment_deadline(state),
 		"grain_stage": state.grain_crisis.stage,
@@ -115,6 +117,16 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 	var witness_record: Dictionary = timeline.resolved.get(WINTER_CONVOY.WITNESS_EVENT, {})
 	if witness_record.get("choice") == "neglected" and int(witness_record.get("cycle", 0)) == state.calendar.cycle:
 		priorities.push_front("Самуил уехал. Накладная зимнего обоза у Марека, показаний возчика в деле нет.")
+	var custody := _grain_custody_update(state, str(before.get("grain_custody", "")))
+	if not custody.is_empty():
+		priorities.append(custody)
+	var grain_settlement := _grain_settlement_update(state)
+	if not grain_settlement.is_empty():
+		priorities.append(grain_settlement)
+		notes.append(grain_settlement)
+	var family_record: Dictionary = timeline.resolved.get("family_warning", {})
+	if family_record.get("choice") == "neglected" and int(family_record.get("cycle", 0)) == state.calendar.cycle:
+		priorities.push_front("Адела увезла детей, не дождавшись распоряжения об охране. Ладе оставила записку.")
 	var household := WITNESS_HOUSEHOLD.tracking(state)
 	var household_status := str(household.get("status", ""))
 	var household_changed: bool = not household_status.is_empty() and household_status != before.get("household_status", "")
@@ -133,7 +145,10 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		if newly_open or state.calendar.cycle == timeline.deadline_cycle(event_id):
 			var step := _spring_case_step(state, event_id)
 			if not step.is_empty():
-				next_steps.append(step)
+				if event_id == "family_warning":
+					next_steps.push_front(step)
+				else:
+					next_steps.append(step)
 				if newly_open:
 					var title := str(timeline.contextual_definition(state, event_id)["title"])
 					notes.append("«%s». %s" % [title, step])
@@ -234,6 +249,62 @@ static func _spring_case_step(state: WorldState, event_id: String) -> String:
 			return tip + _spring_contact(state, event_id, "Записка у Луки в храме.")
 		"grain_restitution":
 			return "На речном складе нашли шесть мер зерна из зимнего обоза. Гаврила и мельник ждут вашего решения."
+		"family_warning":
+			var tip := "Всеволоду передали оттиск пропавшей печати. Нужно решить, как защитить детей."
+			if last_period:
+				tip = "Последний период, чтобы распорядиться об охране детей после находки оттиска в детской."
+			return tip + _spring_contact(state, event_id, "Адела ждёт в семейных покоях.")
+		"grain_debt_hearing":
+			return "В зале городских судей решают, кому отдать опечатанные мешки. Подтвердили счёт мельника на четыре монеты за помол."
+		"rural_repair":
+			return "Все шесть найденных мер получил мельник. Гаврила просит для деревень три меры из амбара или первую очередь осенью."
+	return ""
+
+static func _grain_custody_update(state: WorldState, before: String) -> String:
+	var custody := str(state.facts.get("grain_restitution_result", ""))
+	if custody == before:
+		return ""
+	var text := ""
+	match custody:
+		"registered":
+			var hearing := state.story_timeline.opening_cycle("grain_debt_hearing")
+			var date := "До конца летней главы суд не успеет вынести решение."
+			if hearing <= state.story_timeline.deadline_cycle("grain_debt_hearing"):
+				var hearing_date := CampaignCalendar.new()
+				hearing_date.load_data(state.calendar.to_data())
+				while hearing_date.cycle < hearing and hearing_date.advance():
+					pass
+				date = "Дата слушания — %s." % hearing_date.display_date()
+			return "Судебный писец опечатал шесть мер. " + date
+		"delivered":
+			text = "Деревни получили все шесть найденных мер. Гаврила вернулся с расписками."
+		"in_reserve":
+			text = "Все шесть найденных мер зачислили в общий запас. Срок выдачи деревням пока не назначен."
+	if not text.is_empty() and not MILLERS_CLAIM.terms(state).is_empty():
+		text += " У Марека отдельный счёт мельника за помол."
+	return text
+
+static func _grain_settlement_update(state: WorldState) -> String:
+	var resolved := state.story_timeline.resolved
+	var previous_cycle := state.calendar.cycle - 1
+	var verdict: Dictionary = resolved.get("grain_debt_hearing", {})
+	if int(verdict.get("cycle", 0)) == previous_cycle:
+		match verdict.get("choice"):
+			"split": return "Суд снял печать. Старостам передали три меры, мельнику ещё три в счёт помола."
+			"villages": return "Старосты приняли все шесть мер. Казна заплатила мельнику четыре монеты за помол."
+	var relief: Dictionary = resolved.get("rural_repair", {})
+	if int(relief.get("cycle", 0)) == previous_cycle:
+		match relief.get("choice"):
+			"public_receipts": return "Гаврила отвёз семьям три меры из княжеского амбара. Копия ведомости вывешена у мельницы."
+			"winter_credit":
+				if state.story_timeline.has_autumn_grain_commitment(state):
+					return "У Гаврилы грамота на первую осеннюю выдачу. Сейчас для деревень отложено %d из трёх мер." % state.story_timeline.autumn_reserved_grain(state)
+	var invoice: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
+	if int(invoice.get("cycle", 0)) == previous_cycle:
+		match invoice.get("status"):
+			"paid": return "Мельник получил четыре монеты за помол. Марек закрыл счёт."
+			"grain_settlement": return "Мельник принял три меры из общего запаса в счёт помола. Марек закрыл счёт."
+			"autumn_debt": return "Счёт мельника в четыре монеты записали к осеннему расчёту. Платёж ещё предстоит."
 	return ""
 
 static func _spring_contact(state: WorldState, event_id: String, contact_hint: String) -> String:

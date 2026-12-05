@@ -17,6 +17,7 @@ const NIGHT_ORDERS := preload("res://simulation/night_orders.gd")
 const CHAPTER_REVIEW := preload("res://simulation/chapter_review.gd")
 const CHAPTER_OBLIGATIONS := preload("res://simulation/chapter_obligations.gd")
 const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
@@ -29,10 +30,11 @@ const CASE_RECORD_LINKS := {
 	"witness_hearing": {"id": "savva_account", "caption": "Открыть запись о встрече с Саввой"},
 	"grain_restitution": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	"grain_debt_hearing": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
+	"rural_repair": {"id": "grain_custody", "caption": "Открыть запись о найденном зерне"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const AUTOSAVED_CITY_CASES := ["granary_roof", "dead_prince_order", "aglaia_letter", "milena_account",
-	"market_speech", "savva_at_chapel", "witness_hearing", "grain_restitution", "grain_debt_hearing",
+	"market_speech", "savva_at_chapel", "witness_hearing", "grain_restitution", "grain_debt_hearing", "rural_repair",
 	WINTER_CONVOY.CASE_ID, WINTER_CONVOY.WITNESS_EVENT, LOWLAND_RELIEF.CASE_ID, WITNESS_HOUSEHOLD.CASE_ID]
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 const USE_3D_PLACEHOLDERS: bool = false
@@ -51,7 +53,8 @@ const PERIOD_MAP_CAPTIONS := {
 	"ruta_meeting": "К Руте в храм", "savva_hearing": "К Савве в храм",
 	"relief_routes": "К перевозчикам для Гаврилы",
 	"vardan": "К Вардану в посольский двор", "samuil": "К Самуилу в храм", "samuil_search": "К поиску Самуила",
-	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям"
+	"night_review": "К сверке ночных приказов", "autumn": "К осенним решениям",
+	"miller_claim": "К расчёту с мельником"
 }
 const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_for_testimony", "daren": "ask_closed_inquiry"}
 
@@ -910,6 +913,9 @@ func _refresh_secretary_case() -> void:
 		"autumn_case":
 			_add_autumn_case()
 			return
+		"miller_claim":
+			_add_millers_claim()
+			return
 		"obligations":
 			_add_chapter_obligations()
 			return
@@ -941,6 +947,9 @@ func _refresh_secretary_case() -> void:
 	if decision.status == OpeningDecision.Status.RESOLVED:
 		var available_count := _secretary_story_events().size()
 		secretary_title.text = "Дела княжеской канцелярии"
+		var miller_claim_pending := not MILLERS_CLAIM.terms(state).is_empty()
+		if miller_claim_pending:
+			available_count += 1
 		secretary_introduction.text = "Новых дел: %d. Первым показано ближайшее; остальные можно открыть ниже." % available_count if available_count > 0 else "На этот период новых распоряжений нет."
 		if state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]:
 			var battle_route := Button.new()
@@ -959,6 +968,8 @@ func _refresh_secretary_case() -> void:
 			if state.can_govern() and WITNESS_HOUSEHOLD.ruta_present(state):
 				_add_secretary_button("К Руте в храм", _visit_ruta)
 			_add_available_story_events()
+			if miller_claim_pending:
+				_add_secretary_button(MILLERS_CLAIM.TITLE, _open_millers_claim)
 			if selected_story_record.get("event_id") != "night_of_second_seal":
 				_add_night_review_link()
 			_add_council_hearing_link()
@@ -1268,6 +1279,10 @@ func _add_story_event_card(event_id: String) -> void:
 func _add_story_history() -> void:
 	var history := state.story_timeline.resolved_history(6)
 	history.append_array(state.conversations.decision_history())
+	var miller_claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
+	if miller_claim.has("choice"):
+		history.append({"cycle": int(miller_claim["cycle"]), "title": MILLERS_CLAIM.TITLE,
+			"choice": miller_claim["title"], "outcome": miller_claim["outcome"]})
 	history.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["cycle"]) > int(b["cycle"]))
 	var night_review: Dictionary = state.facts.get("night_order_review", {})
 	if not night_review.is_empty():
@@ -1657,11 +1672,14 @@ func _add_seal_dossier() -> void:
 	match dossier_return_page:
 		"hearing", "closing_case": back.text = "← К распоряжению о деле"
 		"winter_search": back.text = "← К делу о зимнем обозе"
+		"miller_claim": back.text = "← К счёту мельника"
+		"autumn_case": back.text = "← К осеннему расчёту"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
 	back.grab_focus()
-	if dossier_return_page != "winter_search" or WINTER_CONVOY.tracking(state).is_empty():
+	var is_grain_record := dossier_evidence_id in ["grain_custody", "milling_invoice"]
+	if not is_grain_record and (dossier_return_page != "winter_search" or WINTER_CONVOY.tracking(state).is_empty()):
 		_add_seal_dossier_next_step()
 	var entries := SEAL_CASE_FILE.entries(state)
 	if entries.is_empty():
@@ -1682,10 +1700,58 @@ func _add_seal_dossier() -> void:
 	var detail := _add_secretary_text(str(entries[selected]["text"]))
 	status.name = "SealEvidenceStatus"
 	detail.name = "SealEvidenceText"
+	var followup := VBoxContainer.new()
+	secretary_case_body.add_child(followup)
+	_refresh_grain_dossier_followup(followup, str(entries[selected]["id"]))
 	picker.item_selected.connect(func(index: int):
 		status.text = str(entries[index]["status"])
 		detail.text = str(entries[index]["text"])
+		_refresh_grain_dossier_followup(followup, str(entries[index]["id"]))
 	)
+
+func _refresh_grain_dossier_followup(container: VBoxContainer, evidence_id: String) -> void:
+	for child in container.get_children():
+		container.remove_child(child)
+		child.queue_free()
+	if evidence_id not in ["grain_custody", "milling_invoice"]:
+		return
+	var caption := ""
+	var action := Callable()
+	var timeline := state.story_timeline
+	if state.calendar.is_demo_complete():
+		var autumn_case := AUTUMN_COUNCIL.case_for(state, "miller_work")
+		if not autumn_case.is_empty() and not autumn_case.has("record"):
+			caption = str(autumn_case["title"])
+			action = _open_autumn_case.bind("miller_work")
+	elif not MILLERS_CLAIM.terms(state).is_empty():
+		caption = MILLERS_CLAIM.TITLE
+		action = _open_millers_claim
+	else:
+		for event_id: String in ["grain_debt_hearing", "rural_repair"]:
+			var opening := timeline.opening_cycle(event_id)
+			var due := maxi(opening, state.calendar.cycle)
+			if due > timeline.deadline_cycle(event_id) or event_id not in timeline.available_events(due):
+				continue
+			if opening <= state.calendar.cycle:
+				caption = PERIOD_CASE_CAPTIONS[event_id]
+				action = _open_case_route.bind(event_id)
+			else:
+				var date := CampaignCalendar.new()
+				date.load_data(state.calendar.to_data())
+				for step in range(state.calendar.cycle, opening):
+					date.advance()
+				var label := Label.new()
+				var appointment := "Слушание" if event_id == "grain_debt_hearing" else "Встреча с Гаврилой"
+				label.text = "%s · %s" % [appointment, date.display_date()]
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				container.add_child(label)
+				return
+			break
+		if caption.is_empty() and timeline.has_autumn_grain_commitment(state):
+			caption = "К осеннему запасу для деревень"
+			action = _open_granary_management
+	if action.is_valid():
+		_add_secretary_button(caption, action).reparent(container)
 
 func _add_seal_dossier_next_step() -> void:
 	if not NIGHT_ORDERS.terms(state).is_empty():
@@ -1835,6 +1901,42 @@ func _record_city_decision(case_id: String, notice: String) -> void:
 	else:
 		_refresh_ui(notice)
 
+func _open_millers_claim() -> void:
+	_close_period_report()
+	if not secretary_panel.visible:
+		_open_secretary()
+	_set_secretary_page("miller_claim")
+
+func _add_millers_claim() -> void:
+	secretary_title.text = MILLERS_CLAIM.TITLE
+	secretary_introduction.text = "Расчёт за зимний помол"
+	resolve_opening_button.hide()
+	_add_secretary_page_link("← К делам канцелярии", "agenda")
+	var receipt: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
+	if receipt.has("outcome"):
+		secretary_introduction.text = "Решение скреплено"
+		_add_secretary_text(str(receipt["title"]), Color("d9bd72"))
+		_add_secretary_text(str(receipt["outcome"])).name = "MillersClaimResult"
+	else:
+		var terms := MILLERS_CLAIM.terms(state)
+		if terms.is_empty():
+			return
+		_add_secretary_text(str(terms["context"]))
+		for choice_id: String in terms["options"]:
+			var option: Dictionary = terms["options"][choice_id]
+			var caption: String = option["title"]
+			if not option["reason"].is_empty():
+				caption += "\n" + str(option["reason"])
+			_add_secretary_button(caption, _choose_millers_claim.bind(choice_id)).disabled = not option["enabled"]
+	_add_secretary_button("Открыть запись о счёте мельника", _set_seal_dossier.bind(true, "miller_claim", "milling_invoice"))
+
+func _choose_millers_claim(choice_id: String) -> void:
+	if MILLERS_CLAIM.choose(state, choice_id).is_empty():
+		return
+	_play_ui_sound("decision")
+	_autosave_with_notice("Распоряжение о помоле записано.")
+	_set_secretary_page("miller_claim")
+
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
 	secretary_title.text = "Итог первой главы"
@@ -1913,6 +2015,8 @@ func _add_autumn_case() -> void:
 	_add_secretary_page_link("← К осенним решениям", "autumn_council")
 	if entry.is_empty():
 		return
+	if autumn_case_id == "miller_work":
+		_add_secretary_button("Открыть запись о счёте мельника", _set_seal_dossier.bind(true, "autumn_case", "milling_invoice"))
 	if not record.is_empty():
 		_add_secretary_text(str(record["choice_title"]), Color("d9bd72"))
 		_add_secretary_text(str(record["outcome"])).name = "AutumnCaseResult"
@@ -3273,6 +3377,8 @@ func _period_report_map_case() -> String:
 		for topic: Dictionary in state.conversations.pending_story_topics(state):
 			if topic.get("case_id") == CharacterConversations.VARDAN_COMPENSATION_CASE:
 				return "vardan"
+	if not MILLERS_CLAIM.terms(state).is_empty():
+		return "miller_claim"
 	return ""
 
 func _open_report_map_followup() -> void:
@@ -3301,6 +3407,8 @@ func _open_report_map_followup() -> void:
 			_show_winter_search()
 		"night_review":
 			_open_night_review()
+		"miller_claim":
+			_open_millers_claim()
 		"autumn":
 			_open_autumn_council()
 
@@ -3314,7 +3422,7 @@ func _period_report_case() -> String:
 		return "night_of_second_seal"
 	if "granary_roof" in available:
 		return "granary_roof"
-	for event_id: String in ["dead_prince_order", "milena_account", "savva_at_chapel"]:
+	for event_id: String in ["dead_prince_order", "milena_account", "savva_at_chapel", "family_warning"]:
 		if event_id in available and cycle == timeline.deadline_cycle(event_id):
 			return event_id
 	for event_id: String in PERIOD_CASE_CAPTIONS:
@@ -3461,6 +3569,8 @@ func _refresh_ui(message: String) -> void:
 		if not FAMILY_CORRESPONDENCE.terms(state).is_empty():
 			open_cases += 1
 		if not COUNCIL_VERDICT.terms(state).is_empty():
+			open_cases += 1
+		if not MILLERS_CLAIM.terms(state).is_empty():
 			open_cases += 1
 		if state.campaign_outcome.generated:
 			cases_button.text = "Эпилог"

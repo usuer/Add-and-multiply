@@ -1,5 +1,7 @@
 extends RefCounted
 
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
+
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var facts := state.facts
@@ -13,6 +15,10 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	var family := _family_guard_text(facts)
 	if not family.is_empty():
 		result.append({"title": "Караул у детской", "text": family})
+
+	var milling := _winter_milling_text(state)
+	if not milling.is_empty():
+		result.append({"title": "Старый счёт мельника за помол", "text": milling})
 
 	var autumn_relief: Dictionary = facts.get("autumn_relief_detail", {})
 	if autumn_relief.get("status") == "delivered_on_credit":
@@ -98,6 +104,23 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			"text": "Шесть мер с речного склада заперты. Мельник предъявил расписку о помоле, старосты просят выдать зерно деревням. Распоряжения судей пока нет."
 		})
 	return result
+
+static func _winter_milling_text(state: WorldState) -> String:
+	var claim: Dictionary = state.facts.get(MILLERS_CLAIM.CASE_ID, {})
+	var receipt: Dictionary = claim.get("autumn_payment", {})
+	var amount := int(claim.get("amount", MILLERS_CLAIM.WORK_DEBT))
+	var remaining := int(receipt.get("remaining", amount - int(receipt.get("paid", 0))))
+	match str(receipt.get("status", "")):
+		"paid": return ""
+		"installments":
+			return "В книгу внесли первый взнос. Остаток к выплате за зимний помол — %s." % _coin_amount(remaining) if remaining > 0 else ""
+		"extended":
+			return "Мельник согласился подождать с оплатой за зимний помол. Сумма открытого счёта — %s." % _coin_amount(remaining) if remaining > 0 else ""
+	if not MILLERS_CLAIM.outstanding(state):
+		return ""
+	if claim.get("status") == "autumn_debt":
+		return "Казна обязалась заплатить за зимний помол. Сумма к оплате осенью — %s." % _coin_amount(amount)
+	return "Мельник предъявил расписку за зимний помол. Марек ждёт решения по этому счёту."
 
 static func _family_guard_text(facts: Dictionary) -> String:
 	match str(facts.get("family_guard_review_result", "")):

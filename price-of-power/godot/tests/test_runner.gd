@@ -13,6 +13,7 @@ const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
 const AUTUMN_COUNCIL := preload("res://simulation/autumn_council.gd")
+const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 
 var failures: Array[String] = []
 
@@ -77,6 +78,8 @@ func _initialize() -> void:
 	_test_witness_household_keeps_its_three_promises_distinct()
 	_test_witness_household_hearing_respects_sealed_accounts()
 	_test_recovered_grain_reaches_its_chosen_destination_once()
+	_test_millers_claim_follows_confirmed_direct_restitution()
+	_test_autumn_milling_repayment_respects_balances_and_the_summer_record()
 	_test_grain_debt_hearing_has_distinct_settlements_and_deadlines()
 	_test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment()
 	_test_autumn_grain_fulfills_the_commitment_once()
@@ -110,7 +113,7 @@ func _initialize() -> void:
 	_test_second_autumn_clerk_review_keeps_the_record_and_proof_separate()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 92 checks")
+		print("PASS Godot foundation: 94 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -1643,6 +1646,114 @@ func _test_recovered_grain_reaches_its_chosen_destination_once() -> void:
 	_expect(str(older_save.campaign_outcome.summary_lines).contains("довезли шесть мер зерна"), "Последнее распоряжение должно успеть попасть в эпилог")
 	state.advance_period()
 	_expect(state.facts.get("grain_restitution_result") == "missed", "При пропуске до конца главы мешки должны выйти из распоряжения двора")
+
+func _milling_restitution_fixture() -> WorldState:
+	var state := _witness_household_fixture("seal", "mediate", 9)
+	_expect(state.story_timeline.choose(state, "savva_at_chapel", "safe_passage"), "Склад должен появиться после реальных показаний Саввы")
+	state.advance_period()
+	return state
+
+func _dossier_entry(state: WorldState, entry_id: String) -> Dictionary:
+	for entry: Dictionary in SEAL_CASE_FILE.entries(state):
+		if entry.get("id") == entry_id:
+			return entry
+	return {}
+
+func _test_millers_claim_follows_confirmed_direct_restitution() -> void:
+	var initial := _milling_restitution_fixture().to_data()
+	for route: String in ["villages", "reserve", "court"]:
+		var state := WorldState.from_data(initial)
+		_expect(state.story_timeline.choose(state, "grain_restitution", route), "Князь может оформить распоряжение по найденным мешкам")
+		_expect(MILLERS_CLAIM.terms(state).is_empty() and not MILLERS_CLAIM.outstanding(state),
+			"Подпись о перемещении мешков ещё не открывает отдельный счёт")
+		state.advance_period()
+		if route == "court":
+			_expect(MILLERS_CLAIM.terms(state).is_empty() and _dossier_entry(state, "milling_invoice").is_empty(),
+				"Опечатанные мешки и счёт по ним остаются в одном судебном деле")
+			continue
+		var custody := _dossier_entry(state, "grain_custody")
+		_expect(not MILLERS_CLAIM.terms(state).is_empty() and MILLERS_CLAIM.outstanding(state) and not custody.is_empty()
+			and not _dossier_entry(state, "milling_invoice").is_empty(), "После прямой выдачи подтверждённый старый счёт виден отдельно от маршрута зерна")
+		var poor := WorldState.from_data(state.to_data())
+		poor.state_treasury = 3
+		poor.resources["grain"] = 2
+		var before := poor.to_data()
+		_expect(MILLERS_CLAIM.choose(poor, "pay_now").is_empty() and MILLERS_CLAIM.choose(poor, "settle_in_grain").is_empty()
+			and poor.to_data() == before, "Недоступную оплату за помол нельзя частично списать")
+		for option: String in ["pay_now", "defer_to_autumn", "settle_in_grain"]:
+			var branch := WorldState.from_data(state.to_data())
+			branch.state_treasury = 4
+			branch.resources["grain"] = 7
+			_expect(not MILLERS_CLAIM.choose(branch, option).is_empty(), "Каждый подготовленный способ расчёта должен быть доступен")
+			var record: Dictionary = branch.facts.get(MILLERS_CLAIM.CASE_ID, {})
+			var status: String = {"pay_now": "paid", "defer_to_autumn": "autumn_debt", "settle_in_grain": "grain_settlement"}[option]
+			var deferred := option == "defer_to_autumn"
+			_expect(record.get("status") == status and record.get("amount") == (4 if deferred else 0)
+				and MILLERS_CLAIM.outstanding(branch) == deferred, "Остаток счёта зависит от фактического расчёта")
+			_expect(branch.state_treasury == (0 if option == "pay_now" else 4) and int(branch.resources["grain"]) == (4 if option == "settle_in_grain" else 7)
+				and _dossier_entry(branch, "grain_custody") == custody, "Расчёт мельнику списывает только свои ресурсы и сохраняет запись о шести мерах")
+			var reloaded := WorldState.from_data(branch.to_data())
+			before = reloaded.to_data()
+			_expect(MILLERS_CLAIM.choose(reloaded, option).is_empty() and reloaded.to_data() == before,
+				"К выбранному летнему расчёту нельзя вернуться за второй выплатой")
+
+func _test_autumn_milling_repayment_respects_balances_and_the_summer_record() -> void:
+	var initial := _milling_restitution_fixture().to_data()
+	for path: Array in [
+		["villages", "", 10, true], ["reserve", "defer_to_autumn", 10, true], ["villages", "", 18, true],
+		["villages", "pay_now", 10, false], ["reserve", "settle_in_grain", 10, false],
+		["court", "", 10, false], ["", "", 10, false]
+	]:
+		var state := WorldState.from_data(initial)
+		while state.calendar.cycle < int(path[2]):
+			state.advance_period()
+		if not str(path[0]).is_empty():
+			_expect(state.story_timeline.choose(state, "grain_restitution", path[0]), "Летний приказ должен оставаться доступен в свой срок")
+			if int(path[2]) < 18:
+				state.advance_period()
+		if not str(path[1]).is_empty():
+			state.state_treasury = 4
+			state.resources["grain"] = 7
+			_expect(not MILLERS_CLAIM.choose(state, path[1]).is_empty(), "Летняя договорённость должна быть оформлена до осени")
+		while state.calendar.cycle < 18:
+			state.advance_period()
+		_expect(AUTUMN_COUNCIL.case_for(state, "miller_work").is_empty(), "Осенний расчёт не доступен до конца главы")
+		state.advance_period()
+		state = WorldState.from_data(state.to_data())
+		var autumn_available := not AUTUMN_COUNCIL.case_for(state, "miller_work").is_empty()
+		_expect(state.calendar.cycle == 19 and state.campaign_outcome.generated and autumn_available == bool(path[3]),
+			"Осенью можно разобрать только оставшийся счёт после подтверждённого прямого перемещения зерна")
+		_expect(AUTUMN_COUNCIL.case_for(state, "miller_bill").is_empty() and MILLERS_CLAIM.terms(state).is_empty(),
+			"Старый долг не должен открывать счёт за новый осенний обоз или повторять летнее дело")
+		if not bool(path[3]):
+			continue
+		var custody := _dossier_entry(state, "grain_custody")
+		var summer := state.campaign_outcome.to_data()
+		for option: Array in [["pay_now", "paid", 4, 0], ["installments", "installments", 2, 2], ["extend", "extended", 0, 4]]:
+			var branch := WorldState.from_data(state.to_data())
+			var paid := int(option[2])
+			if paid > 0:
+				branch.state_treasury = paid - 1
+				var before := branch.to_data()
+				_expect(AUTUMN_COUNCIL.choose(branch, "miller_work", option[0]).is_empty() and branch.to_data() == before,
+					"Осенняя выплата требует всю сумму выбранного взноса")
+			branch.state_treasury = paid
+			var grain := int(branch.resources["grain"])
+			_expect(not AUTUMN_COUNCIL.choose(branch, "miller_work", option[0]).is_empty(),
+				"Совет должен принять выбранный осенний расчёт при достаточной казне")
+			var receipt: Dictionary = branch.facts.get(MILLERS_CLAIM.CASE_ID, {}).get("autumn_payment", {})
+			_expect(receipt.get("status") == option[1] and receipt.get("paid") == paid and receipt.get("remaining") == option[3]
+				and branch.state_treasury == 0 and int(branch.resources["grain"]) == grain,
+				"Осенний расчёт записывает точный взнос и остаток без перемещения зерна")
+			_expect(not custody.is_empty() and _dossier_entry(branch, "grain_custody") == custody
+				and not _dossier_entry(branch, "milling_invoice").is_empty() and branch.campaign_outcome.to_data() == summer,
+				"Поздний расчёт меняет отдельный счёт, сохраняя исход найденных мешков и эпилог")
+			branch = WorldState.from_data(branch.to_data())
+			var after := branch.to_data()
+			_expect(AUTUMN_COUNCIL.case_for(branch, "miller_work").has("record")
+				and MILLERS_CLAIM.outstanding(branch) == (int(option[3]) > 0)
+				and AUTUMN_COUNCIL.choose(branch, "miller_work", option[0]).is_empty() and branch.to_data() == after,
+				"После загрузки видны остаток и записанное решение, повторная выплата невозможна")
 
 func _test_grain_debt_hearing_has_distinct_settlements_and_deadlines() -> void:
 	const HEARING := "grain_debt_hearing"
