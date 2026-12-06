@@ -15,6 +15,10 @@ const DECEMBER_HOUSEHOLDS := preload("res://simulation/december_households.gd")
 const DECEMBER_GATE_REVIEW := preload("res://simulation/december_gate_review.gd")
 const DECEMBER_SHELTER := preload("res://simulation/december_shelter.gd")
 const DECEMBER_WINTER_WATCH := preload("res://simulation/december_winter_watch.gd")
+const JANUARY_SUPPLY := preload("res://simulation/january_supply.gd")
+const JANUARY_TOLL := preload("res://simulation/january_toll.gd")
+const JANUARY_BAKERY := preload("res://simulation/january_bakery.gd")
+const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -150,6 +154,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_october_records(result, state)
 	_add_november_records(result, state)
 	_add_december_records(result, state)
+	_add_january_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -167,8 +172,8 @@ static func _add_december_records(result: Array[Dictionary], state: WorldState) 
 		var arrival := str(receipt.get("arrival_text", ""))
 		if receipt.get("finished", false) and not arrival.is_empty():
 			result.append(_entry("Отчёт о декабрьской помощи", "Помощь подтверждена", arrival, "december_round_receipt"))
-	_add_december_record(result, records, DECEMBER_HEARING.CASE_ID, DECEMBER_HEARING.FACT, "Решение о ночном проходе")
-	_add_december_record(result, records, DECEMBER_HOUSEHOLDS.CASE_ID, "december_winter_guarantors", "Назначено место ночлега")
+	_add_chapter_record(result, records, DECEMBER_HEARING.CASE_ID, DECEMBER_HEARING.FACT, "Решение о ночном проходе")
+	_add_chapter_record(result, records, DECEMBER_HOUSEHOLDS.CASE_ID, "december_winter_guarantors", "Назначено место ночлега")
 	var daren_note := str(chapter.get("daren_note", ""))
 	if not daren_note.is_empty():
 		result.append(_entry("Записка Дарена о речных воротах", "Записано после разговора", daren_note, "december_daren_note"))
@@ -183,10 +188,34 @@ static func _add_december_records(result: Array[Dictionary], state: WorldState) 
 	var shelter_status := "Жильё закреплено до весны"
 	if shelter.get("temporary_until") == "new_year":
 		shelter_status = "Одной семье ещё нужен зимний адрес"
-	_add_december_record(result, records, DECEMBER_SHELTER.CASE_ID, DECEMBER_SHELTER.FACT, shelter_status)
-	_add_december_record(result, records, DECEMBER_WINTER_WATCH.CASE_ID, DECEMBER_WINTER_WATCH.FACT, "Назначен порядок снабжения")
+	_add_chapter_record(result, records, DECEMBER_SHELTER.CASE_ID, DECEMBER_SHELTER.FACT, shelter_status)
+	_add_chapter_record(result, records, DECEMBER_WINTER_WATCH.CASE_ID, DECEMBER_WINTER_WATCH.FACT, "Назначен порядок снабжения")
 
-static func _add_december_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
+static func _add_january_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("january_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	if records.is_empty():
+		return
+	_add_chapter_record(result, records, JANUARY_SUPPLY.CASE_ID, JANUARY_SUPPLY.FACT, "Поручение о доставке")
+	var supply: Dictionary = state.facts.get(JANUARY_SUPPLY.FACT, {})
+	var arrival := str(supply.get("arrival_text", ""))
+	if records.has(JANUARY_SUPPLY.CASE_ID) and supply.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Отчёт о январской доставке", "Список получателей сверили", arrival, "january_supply_receipt"))
+	var toll: Dictionary = state.facts.get(JANUARY_TOLL.FACT, {})
+	var toll_status := "Жалоба остаётся открытой" if toll.get("claim_open", true) else "Монету вернули"
+	_add_chapter_record(result, records, JANUARY_TOLL.CASE_ID, JANUARY_TOLL.FACT, toll_status)
+	var bakery: Dictionary = state.facts.get(JANUARY_BAKERY.FACT, {})
+	var bakery_status := "Получатели хлеба записаны"
+	if int(bakery.get("bread_credit_families", 0)) > 0:
+		bakery_status = "Записан срок возврата долга"
+	_add_chapter_record(result, records, JANUARY_BAKERY.CASE_ID, JANUARY_BAKERY.FACT, bakery_status)
+	var shelter: Dictionary = state.facts.get(JANUARY_SHELTER.FACT, {})
+	var shelter_status := "Жильё закреплено до весны"
+	if shelter.get("open", false):
+		shelter_status = "Дали временный ночлег"
+	_add_chapter_record(result, records, JANUARY_SHELTER.CASE_ID, JANUARY_SHELTER.FACT, shelter_status)
+
+static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})
 	if not record.is_empty():
 		result.append(_entry(str(record["title"]), status, str(record["outcome"]), entry_id))

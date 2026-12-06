@@ -1,0 +1,150 @@
+extends RefCounted
+
+const DECEMBER := preload("res://simulation/december_chapter.gd")
+const SUPPLY := preload("res://simulation/january_supply.gd")
+const TOLL := preload("res://simulation/january_toll.gd")
+const BAKERY := preload("res://simulation/january_bakery.gd")
+const SHELTER := preload("res://simulation/january_shelter.gd")
+const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
+const FACT := "january_chapter"
+const TITLE := "Первый мороз нового года"
+const FIRST_CASE := SUPPLY.CASE_ID
+const TOLL_CASE := TOLL.CASE_ID
+const FINAL_CASE := BAKERY.CASE_ID
+const SHELTER_CASE := SHELTER.CASE_ID
+const CASES_BY_WEEK := [[FIRST_CASE, TOLL_CASE], [FINAL_CASE, SHELTER_CASE]]
+const CASE_RULES := {FIRST_CASE: SUPPLY, TOLL_CASE: TOLL, FINAL_CASE: BAKERY, SHELTER_CASE: SHELTER}
+
+static func can_begin(state: WorldState) -> bool:
+	return not is_started(state) and DECEMBER.is_complete(state) and DECEMBER.week(state) == DECEMBER.FINAL_WEEK \
+		and not SUPPLY.opening_scene(state).is_empty()
+
+static func begin(state: WorldState) -> bool:
+	if not can_begin(state):
+		return false
+	state.facts[FACT] = {"week": 1, "records": {}}
+	return true
+
+static func is_started(state: WorldState) -> bool:
+	return state.facts.has(FACT)
+
+static func week(state: WorldState) -> int:
+	return int(_progress(state).get("week", 0))
+
+static func date_caption(state: WorldState) -> String:
+	return caption_for_week(week(state))
+
+static func caption_for_week(week_number: int) -> String:
+	return "%d-я неделя января" % week_number
+
+static func year(state: WorldState) -> int:
+	return state.calendar.year + 1
+
+static func is_complete(state: WorldState) -> bool:
+	return bool(_progress(state).get("finished", false))
+
+static func current_case_id(state: WorldState) -> String:
+	var cases := _week_cases(state)
+	return str(cases[0]) if not cases.is_empty() else ""
+
+static func entries(state: WorldState) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for case_id: String in CASE_RULES:
+		var entry := case_for(state, case_id)
+		if not entry.is_empty():
+			result.append(entry)
+	return result
+
+static func case_for(state: WorldState, case_id: String) -> Dictionary:
+	var record: Dictionary = _records(state).get(case_id, {})
+	if not record.is_empty():
+		return {"id": case_id, "title": record["title"], "record": record}
+	if case_id not in _week_cases(state) or is_complete(state):
+		return {}
+	var rules: GDScript = CASE_RULES[case_id]
+	var terms: Dictionary = rules.terms(state)
+	if not terms.is_empty():
+		terms["id"] = case_id
+	return terms
+
+static func choose(state: WorldState, case_id: String, choice_id: String) -> String:
+	var entry := case_for(state, case_id)
+	var option: Dictionary = entry.get("options", {}).get(choice_id, {})
+	if option.is_empty() or not option.get("enabled", false):
+		return ""
+	var before := _indicators(state)
+	var reactions_before := POLITICAL_BRIEF.reaction_counts(state)
+	var rules: GDScript = CASE_RULES[case_id]
+	var outcome: String = rules.choose(state, choice_id)
+	if outcome.is_empty():
+		return ""
+	var changes := _changes_since(state, before)
+	var records := _records(state)
+	records[case_id] = {
+		"title": entry["title"], "choice": choice_id, "choice_title": option["title"], "outcome": outcome,
+		"cycle": state.calendar.cycle, "week": week(state), "sequence": records.size(), "changes": changes,
+		"reactions": POLITICAL_BRIEF.reactions_since(state, reactions_before)
+	}
+	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": FACT, "week": week(state), "case": case_id, "choice": choice_id})
+	return outcome
+
+static func can_advance(state: WorldState) -> bool:
+	return not is_complete(state) and _records(state).has(current_case_id(state))
+
+static func advance(state: WorldState) -> bool:
+	if not can_advance(state):
+		return false
+	var progress := _progress(state)
+	if week(state) == 1:
+		if case_for(state, TOLL_CASE).has("options"):
+			progress["toll_missed"] = true
+			_react_rural(state, -1, "Женщина ушла из канцелярии без ответа по жалобе на плату у ворот.")
+		var before := _indicators(state)
+		SUPPLY.finish(state)
+		progress["delivery_changes"] = _changes_since(state, before)
+		progress["week"] = 2
+	else:
+		if case_for(state, SHELTER_CASE).has("options"):
+			progress["shelter_missed"] = true
+			_react_rural(state, -2, "Северные семьи снова не получили решения о зимнем жилье.")
+		progress["finished"] = true
+	return true
+
+static func arrival(state: WorldState) -> String:
+	return SUPPLY.arrival(state) if week(state) >= 2 else ""
+
+static func delivery_changes(state: WorldState) -> Array:
+	return _progress(state).get("delivery_changes", [])
+
+static func closing_scene(state: WorldState) -> String:
+	if not is_complete(state):
+		return ""
+	var text := BAKERY.closing_scene(state)
+	if _progress(state).get("shelter_missed", false):
+		text += "\n\nПисарь ещё держит северное прошение на столе. Зимнего жилья для тех, кому пришлось съехать, пока нет."
+	return text
+
+static func _week_cases(state: WorldState) -> Array:
+	var index := week(state) - 1
+	return CASES_BY_WEEK[index] if index >= 0 and index < CASES_BY_WEEK.size() else []
+
+static func _progress(state: WorldState) -> Dictionary:
+	return state.facts.get(FACT, {})
+
+static func _records(state: WorldState) -> Dictionary:
+	return _progress(state).get("records", {})
+
+static func _react_rural(state: WorldState, amount: int, reason: String) -> void:
+	(state.factions["rural"] as FactionState).react(state.calendar.cycle, amount, reason)
+
+static func _changes_since(state: WorldState, before: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var after := _indicators(state)
+	for label: String in before:
+		if before[label] != after[label]:
+			result.append({"label": label, "before": before[label], "after": after[label]})
+	return result
+
+static func _indicators(state: WorldState) -> Dictionary:
+	return {"Казна": state.state_treasury, "Зерно": int(state.resources.get("grain", 0)),
+		"Древесина": int(state.resources.get("wood", 0)), "Порядок": state.public_order, "Здоровье жителей": state.public_health}

@@ -17,6 +17,10 @@ const DECEMBER_HOUSEHOLDS := preload("res://simulation/december_households.gd")
 const DECEMBER_GATE_REVIEW := preload("res://simulation/december_gate_review.gd")
 const DECEMBER_SHELTER := preload("res://simulation/december_shelter.gd")
 const DECEMBER_WINTER_WATCH := preload("res://simulation/december_winter_watch.gd")
+const JANUARY_SUPPLY := preload("res://simulation/january_supply.gd")
+const JANUARY_TOLL := preload("res://simulation/january_toll.gd")
+const JANUARY_BAKERY := preload("res://simulation/january_bakery.gd")
+const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -139,6 +143,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		})
 	_add_november_obligations(result, state)
 	_add_december_obligations(result, state.facts)
+	_add_january_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -167,6 +172,14 @@ static func _open_north_lodging(state: WorldState, november: Dictionary) -> Stri
 	if not NOVEMBER_HOUSEHOLDS.pending(state) or facts.has(NOVEMBER_LODGING.FACT) \
 			or facts.has(DECEMBER_HOUSEHOLDS.FACT):
 		return ""
+	var january_housing: Dictionary = facts.get(JANUARY_SHELTER.FACT, {})
+	if not january_housing.is_empty():
+		if not january_housing.get("open", true):
+			return ""
+		return "Временный ночлег есть до конца третьей недели января. Ладе ещё предстоит найти зимний адрес для %s." % _family_count(int(january_housing.get("temporary_households", 0)))
+	var january: Dictionary = facts.get("january_chapter", {})
+	if january.get("shelter_missed", false):
+		return "Лада принесла в январе просьбу о жилье, но решение отложили. Зимнего адреса ещё нет у %s." % _family_count(JANUARY_SHELTER.remaining_households(state))
 	var shelter: Dictionary = facts.get(DECEMBER_SHELTER.FACT, {})
 	if not shelter.is_empty():
 		var housed := int(shelter.get("housed_for_winter", 0))
@@ -174,6 +187,8 @@ static func _open_north_lodging(state: WorldState, november: Dictionary) -> Stri
 		if housed >= total:
 			return ""
 		if shelter.get("temporary_until") == "new_year":
+			if not january.is_empty():
+				return "Одна семья осталась при лекарне до весны. Срок ночлега у другой семьи истёк в Новый год. Лада ищет ей жильё."
 			return "Одна семья осталась при лекарне до весны. Другую приняли до Нового года. Ладе ещё предстоит найти ей жильё на остальную зиму."
 	var december: Dictionary = facts.get("december_chapter", {})
 	if december.get("shelter_missed", false):
@@ -249,11 +264,19 @@ static func _add_december_claim(result: Array[Dictionary], facts: Dictionary, ro
 	var handover: Dictionary = facts.get(DECEMBER_GATE_REVIEW.FACT, {})
 	if handover.get("claim_evidence") == "neighbor_heard_lantern":
 		text = "Соседка слышала у ворот слова «за фонарь». Кому отдали монету, она не видела. Жалоба о возврате монеты остаётся у Марека."
+	var january_toll: Dictionary = facts.get(JANUARY_TOLL.FACT, {})
+	if not january_toll.is_empty():
+		if not january_toll.get("claim_open", true):
+			return
+		text = str(january_toll.get("next_step", text))
+	elif (facts.get("january_chapter", {}) as Dictionary).get("toll_missed", false):
+		text += " В январе дело снова отложили."
 	result.append({"title": "Жалоба на ночной сбор", "text": text})
 
 static func _add_december_reserve(result: Array[Dictionary], facts: Dictionary) -> void:
 	var order: Dictionary = facts.get(DECEMBER_WINTER_WATCH.FACT, {})
-	if order.get("through") != "first_january_week":
+	var january_supply: Dictionary = facts.get(JANUARY_SUPPLY.FACT, {})
+	if order.get("through") != "first_january_week" or january_supply.get("finished", false):
 		return
 	var duty: String = {
 		"relief_and_baker": "Запас на другом берегу доступен для срочной помощи и выдачи пекарю.",
@@ -262,6 +285,28 @@ static func _add_december_reserve(result: Array[Dictionary], facts: Dictionary) 
 	}.get(order.get("supply_access"), "")
 	if not duty.is_empty():
 		result.append({"title": "Снабжение другого берега", "text": duty + " Порядок действует до конца первой недели января."})
+
+static func _add_january_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var supply: Dictionary = facts.get(JANUARY_SUPPLY.FACT, {})
+	if not supply.is_empty():
+		if supply.get("finished", false):
+			var households := int(supply.get("households_total", 0))
+			var households_waiting := households - int(supply.get("households_supplied", 0))
+			if households_waiting > 0:
+				var text := "Припасов ждут ещё %d из %d дворов из списка старосты." % [households_waiting, households]
+				result.append({"title": "Недостача за рекой", "text": text})
+		else:
+			result.append({"title": "Январская доставка", "text": "Распоряжение подписано. Кто получил муку и припасы, станет известно по итогам недели."})
+	var bakery: Dictionary = facts.get(JANUARY_BAKERY.FACT, {})
+	var bread_credit := int(bakery.get("bread_credit_families", 0))
+	if bread_credit > 0 and bakery.get("credit_due") == "third_january_week_monday":
+		result.append({"title": "Расчёт за хлеб", "text": "Пекарь отпустил хлеб в долг для %s. Срок расчёта — понедельник третьей недели января, в день получки на пристани." % _family_count(bread_credit)})
+	var waiting := int(bakery.get("families_total", 0)) - int(bakery.get("families_served", 0))
+	if waiting > 0:
+		result.append({"title": "Хлеб для семей грузчиков", "text": "Хлеб до получки ещё нужен для %s." % _family_count(waiting)})
+
+static func _family_count(count: int) -> String:
+	return {1: "одной семьи", 2: "двух семей", 3: "трёх семей"}.get(count, "%d семей" % count)
 
 static func _needs_rural_relief(facts: Dictionary, autumn_grain_verdict: Dictionary) -> bool:
 	return autumn_grain_verdict.get("choice") == "creditor" \
