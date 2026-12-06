@@ -21,6 +21,9 @@ const JANUARY_SUPPLY := preload("res://simulation/january_supply.gd")
 const JANUARY_TOLL := preload("res://simulation/january_toll.gd")
 const JANUARY_BAKERY := preload("res://simulation/january_bakery.gd")
 const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
+const JANUARY_PAYDAY := preload("res://simulation/january_payday.gd")
+const JANUARY_HOUSING_CLOSE := preload("res://simulation/january_housing_close.gd")
+const JANUARY_MARKET_CLOSE := preload("res://simulation/january_market_close.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -172,12 +175,24 @@ static func _open_north_lodging(state: WorldState, november: Dictionary) -> Stri
 	if not NOVEMBER_HOUSEHOLDS.pending(state) or facts.has(NOVEMBER_LODGING.FACT) \
 			or facts.has(DECEMBER_HOUSEHOLDS.FACT):
 		return ""
+	var january: Dictionary = facts.get("january_chapter", {})
+	var late_housing: Dictionary = facts.get(JANUARY_HOUSING_CLOSE.FACT, {})
+	if not late_housing.is_empty():
+		var remaining := int(late_housing.get("remaining_households", 0))
+		if remaining == 0:
+			return ""
+		return "Приход предоставил одну комнату. До весны ещё нужно жильё для %s." % _family_count(remaining)
+	if january.get("late_housing_missed", false):
+		var remaining := JANUARY_HOUSING_CLOSE.remaining_households(state)
+		return "Лада так и не получила ответа к концу января. Зимнего адреса ещё нет у %s." % _family_count(remaining)
 	var january_housing: Dictionary = facts.get(JANUARY_SHELTER.FACT, {})
 	if not january_housing.is_empty():
 		if not january_housing.get("open", true):
 			return ""
-		return "Временный ночлег есть до конца третьей недели января. Ладе ещё предстоит найти зимний адрес для %s." % _family_count(int(january_housing.get("temporary_households", 0)))
-	var january: Dictionary = facts.get("january_chapter", {})
+		var families := _family_count(int(january_housing.get("temporary_households", 0)))
+		if int(january.get("week", 0)) >= 4:
+			return "Срок ночлега при управе истёк. Ладе ещё предстоит найти зимний адрес для %s." % families
+		return "Временный ночлег есть до конца третьей недели января. Ладе ещё предстоит найти зимний адрес для %s." % families
 	if january.get("shelter_missed", false):
 		return "Лада принесла в январе просьбу о жилье, но решение отложили. Зимнего адреса ещё нет у %s." % _family_count(JANUARY_SHELTER.remaining_households(state))
 	var shelter: Dictionary = facts.get(DECEMBER_SHELTER.FACT, {})
@@ -297,6 +312,39 @@ static func _add_january_obligations(result: Array[Dictionary], facts: Dictionar
 				result.append({"title": "Недостача за рекой", "text": text})
 		else:
 			result.append({"title": "Январская доставка", "text": "Распоряжение подписано. Кто получил муку и припасы, станет известно по итогам недели."})
+	_add_january_payday_obligations(result, facts)
+	var housing: Dictionary = facts.get(JANUARY_HOUSING_CLOSE.FACT, {})
+	if housing.get("concession") == "covered_february_stall":
+		result.append({"title": "Место на февральском торге", "text": "Мастерской, которая предоставила зимнее жильё, обещано одно крытое место на февральском торге."})
+	var market: Dictionary = facts.get(JANUARY_MARKET_CLOSE.FACT, {})
+	if market.get("through") == "first_february_week":
+		var duty: String = {
+			"public_scales": "На двух ранних разгрузках городские весы будут открыты всем по очереди.",
+			"rebuild_landing": "В обычные часы можно разгружать по два воза. У городских весов прежняя очередь.",
+			"carrier_first_slot": "На двух ранних разгрузках первыми примут возы Северина. Он выставит весы и оплатит смены грузчиков."
+		}.get(market.get("schedule"), "")
+		if not duty.is_empty():
+			result.append({"title": "Порядок у причала в феврале", "text": duty + " Распоряжение действует до конца первой недели февраля."})
+
+static func _add_january_payday_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var market: Dictionary = facts.get(JANUARY_MARKET_CLOSE.FACT, {})
+	if int(market.get("wages_remaining", -1)) == 0 and int(market.get("bread_remaining", -1)) == 0:
+		return
+	var payday: Dictionary = facts.get(JANUARY_PAYDAY.FACT, {})
+	if payday.get("finished", false):
+		var chapter: Dictionary = facts.get("january_chapter", {})
+		var deadline := "Назначенный срок — среда четвёртой недели января."
+		if int(chapter.get("week", 0)) == 4 and chapter.get("finished", false):
+			deadline = "Назначенная среда прошла. Подтверждения выплаты нет."
+		var due_wages := int(payday.get("wage_families_still_owed", 0))
+		if due_wages > 0 and payday.get("wages_due") == "fourth_january_week_wednesday":
+			result.append({"title": "Расчёт на пристани", "text": "За прежнюю разгрузку ещё не заплатили %d из %d семей. %s" % [due_wages, int(payday["wage_families_total"]), deadline]})
+		var due_bread := int(payday.get("bread_remaining", 0))
+		if due_bread > 0 and payday.get("bread_due") == "fourth_january_week_wednesday":
+			result.append({"title": "Расчёт за хлеб", "text": "У пекаря открыты записи о долге для %s. %s" % [_family_count(due_bread), deadline]})
+		return
+	if not payday.is_empty():
+		result.append({"title": "Расчёт на пристани", "text": "Распоряжение подписано. Книга выплат ещё не сверена."})
 	var bakery: Dictionary = facts.get(JANUARY_BAKERY.FACT, {})
 	var bread_credit := int(bakery.get("bread_credit_families", 0))
 	if bread_credit > 0 and bakery.get("credit_due") == "third_january_week_monday":

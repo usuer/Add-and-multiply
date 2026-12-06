@@ -4135,6 +4135,107 @@ func _check_january_second_week(app: Node, state: WorldState, prior_december: St
 		or JSON.stringify(saved.facts.get("december_chapter", {})) != prior_december or saved.state_treasury != gold \
 		or JSON.stringify(saved.resources) != inventory:
 		failures.append("Повторная загрузка должна сохранить январские итоги и декабрьские решения без списаний")
+	await _check_january_continue(app, saved, prior_december, year)
+
+func _check_january_continue(app: Node, checkpoint: WorldState, prior_december: String, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var early_records: Dictionary = checkpoint.facts["january_chapter"]["records"].duplicate(true)
+	var bread_credit := JSON.stringify(checkpoint.facts.get("january_bread_until_payday", {}))
+	var inventory := JSON.stringify(checkpoint.resources)
+	var gold := checkpoint.state_treasury
+	var continuation := body.get_node_or_null("JanuaryContinue") as Button
+	if continuation == null or continuation.text != "Перейти к третьей неделе января" or not JANUARY_CHAPTER.can_continue(checkpoint):
+		failures.append("Из сохранённых итогов двух недель должен быть видимый переход к третьей неделе января")
+		return
+	await _click_secretary_choice(body, scroll, continuation.text)
+	var payday := JANUARY_CHAPTER.case_for(checkpoint, JANUARY_CHAPTER.THIRD_CASE)
+	var continued := CampaignSaveService.load_campaign(autosave_path)
+	if date.text != "3-я неделя января · %d" % year or JANUARY_CHAPTER.week(checkpoint) != 3 \
+		or continued == null or JANUARY_CHAPTER.week(continued) != 3 or JANUARY_CHAPTER.can_continue(checkpoint) \
+		or _find_button(body, "К четвёртой неделе января") != null or checkpoint.state_treasury != gold \
+		or JSON.stringify(checkpoint.resources) != inventory or JSON.stringify(checkpoint.facts["january_chapter"]["records"]) != JSON.stringify(early_records):
+		failures.append("Переход должен сохранить третью неделю и прежние решения, без преждевременной выплаты")
+	var option: Dictionary = payday.get("options", {}).get("one_paid_shift", {})
+	if not option.get("enabled", false):
+		failures.append("В деле о расчёте на пристани должен быть доступен бесплатный вариант")
+		return
+	await _click_secretary_choice(body, scroll, str(payday["title"]))
+	_check_december_panel_fit(app, str(payday["title"]))
+	await _click_secretary_choice(body, scroll, str(option["title"]))
+	_check_january_signed_case(body, checkpoint, JANUARY_CHAPTER.THIRD_CASE, "one_paid_shift", payday)
+	var order: Dictionary = checkpoint.facts.get("january_wharf_payday", {})
+	if order.get("finished", true) or int(order.get("wage_families_paid", 0)) != 0 \
+		or checkpoint.state_treasury != gold or JSON.stringify(checkpoint.resources) != inventory:
+		failures.append("Бесплатное распоряжение на пристани должно сохранить средства, а расчёт подтверждается на следующей неделе")
+	await _click_secretary_choice(body, scroll, "← К делам января")
+	await _click_secretary_choice(body, scroll, "К четвёртой неделе января")
+	await _check_january_final_week(app, checkpoint, prior_december, early_records, bread_credit, year)
+
+func _check_january_final_week(app: Node, state: WorldState, prior_december: String, early_records: Dictionary, bread_credit: String, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	var arrival := body.get_node_or_null("JanuaryPaydayArrival") as Label
+	var order: Dictionary = state.facts.get("january_wharf_payday", {})
+	var settlement := str(order.get("arrival_text", ""))
+	var final_case := JANUARY_CHAPTER.case_for(state, JANUARY_CHAPTER.LAST_CASE)
+	if date.text != "4-я неделя января · %d" % year or not order.get("finished", false) \
+		or int(order.get("wage_families_paid", 0)) != 1 or settlement.is_empty() or arrival == null or arrival.text != settlement \
+		or _find_button(body, "Подвести итоги января") != null or not JANUARY_CHAPTER.case_for(state, JANUARY_CHAPTER.LATE_SHELTER_CASE).is_empty():
+		failures.append("Четвёртая неделя должна показать расчёт без повторного дела об уже устроенных семьях")
+	if final_case.is_empty():
+		failures.append("На четвёртой неделе должно открыться заключительное дело января")
+		return
+	await _click_secretary_choice(body, scroll, "Открыть донесение о расчёте")
+	_check_selected_winter_evidence(app, state, "january_payday_receipt", "← К делам января")
+	await _click_secretary_choice(body, scroll, "← К делам января")
+	await _click_secretary_choice(body, scroll, str(final_case["title"]))
+	_check_december_panel_fit(app, str(final_case["title"]))
+	var carrier: Dictionary = final_case.get("options", {}).get("carrier_first_slot", {})
+	if not carrier.get("enabled", false):
+		failures.append("В заключительном деле должен быть доступен бесплатный договор с возчиком")
+		return
+	var gold := state.state_treasury
+	var inventory := JSON.stringify(state.resources)
+	await _click_secretary_choice(body, scroll, str(carrier["title"]))
+	_check_january_signed_case(body, state, JANUARY_CHAPTER.LAST_CASE, "carrier_first_slot", final_case)
+	await _click_secretary_choice(body, scroll, "← К делам января")
+	await _click_secretary_choice(body, scroll, "Подвести итоги января")
+	var scene := JANUARY_CHAPTER.closing_scene(state)
+	if scene.is_empty() or not JANUARY_CHAPTER.is_complete(state) or not bool(app.call("_on_load", autosave_path)):
+		failures.append("Заключительный итог января должен формироваться и сохраняться")
+		return
+	await process_frame
+	_click(cases.get_global_rect().get_center())
+	await process_frame
+	_check_december_panel_fit(app, "итоги января")
+	var saved := app.get("state") as WorldState
+	var closing := body.get_node_or_null("JanuaryClosingScene") as Label
+	if (app.get("secretary_title") as Label).text != "Итоги января" or closing == null or closing.text != scene \
+		or JANUARY_CHAPTER.week(saved) != JANUARY_CHAPTER.FINAL_WEEK or not JANUARY_CHAPTER.is_complete(saved) \
+		or JANUARY_CHAPTER.can_advance(saved) or JANUARY_CHAPTER.can_continue(saved) \
+		or JSON.stringify(saved.facts.get("december_chapter", {})) != prior_december \
+		or JSON.stringify(saved.facts.get("january_bread_until_payday", {})) != bread_credit \
+		or saved.state_treasury != gold or JSON.stringify(saved.resources) != inventory:
+		failures.append("Загрузка итогов месяца должна сохранить старые решения, выплаты и припасы")
+	var saved_records: Dictionary = saved.facts.get("january_chapter", {}).get("records", {})
+	for case_id: String in early_records:
+		if JSON.stringify(saved_records.get(case_id, {})) != JSON.stringify(early_records[case_id]):
+			failures.append("Январская развязка не должна менять решения первых двух недель")
+			break
+
+func _check_january_signed_case(body: Control, state: WorldState, case_id: String, choice: String, terms: Dictionary) -> void:
+	var record: Dictionary = JANUARY_CHAPTER.case_for(state, case_id).get("record", {})
+	var result := body.get_node_or_null("JanuaryCaseResult") as Label
+	if record.get("choice") != choice or result == null or result.text != record.get("outcome"):
+		failures.append("Дело %s должно показать сохранённое распоряжение" % case_id)
+	for option: Dictionary in terms.get("options", {}).values():
+		if _find_button(body, str(option["title"])) != null:
+			failures.append("После решения по делу %s прежние варианты должны исчезнуть" % case_id)
+			break
 
 func _check_december_panel_fit(app: Node, caption: String) -> void:
 	var panel := app.get("secretary_panel") as Control

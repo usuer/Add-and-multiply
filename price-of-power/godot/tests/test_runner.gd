@@ -26,6 +26,9 @@ const JANUARY_SUPPLY := preload("res://simulation/january_supply.gd")
 const JANUARY_TOLL := preload("res://simulation/january_toll.gd")
 const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
 const JANUARY_BAKERY := preload("res://simulation/january_bakery.gd")
+const JANUARY_PAYDAY := preload("res://simulation/january_payday.gd")
+const JANUARY_LATE_SHELTER := preload("res://simulation/january_housing_close.gd")
+const JANUARY_MARKET := preload("res://simulation/january_market_close.gd")
 
 var failures: Array[String] = []
 
@@ -156,9 +159,14 @@ func _initialize() -> void:
 	_test_january_toll_updates_the_current_claim_only()
 	_test_january_housing_depends_on_the_old_addresses()
 	_test_january_bread_follows_supply_and_survives_reload()
+	_test_late_january_continues_the_old_checkpoint()
+	_test_january_miron_visit_unlocks_the_market_offer()
+	_test_january_wages_confirm_the_actual_bread_repayment()
+	_test_january_housing_return_preserves_prior_addresses()
+	_test_january_market_closes_the_month_and_settles_receipts()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 127 checks")
+		print("PASS Godot foundation: 132 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -1959,6 +1967,268 @@ func _test_january_bread_follows_supply_and_survives_reload() -> void:
 				and branch.to_data() == after,
 				"Готовая сцена переживает загрузку без повторной оплаты или сброса")
 	_expect(endings.size() >= 3, "Каждый вид соглашения даёт наблюдаемую развязку вместо одной общей сцены")
+
+func _january_midmonth_fixture(supply: String = "hand_carry_flour", bread: String = "guild_credit",
+		housing: String = "", shelter: String = "") -> WorldState:
+	var state := _january_fixture("public_hearing", "handover_at_gate", "morning_deliveries", housing)
+	_expect(not JANUARY.choose(state, JANUARY.FIRST_CASE, supply).is_empty() and JANUARY.advance(state),
+		"К середине января должна быть подтверждена прежняя доставка")
+	if not shelter.is_empty():
+		_expect(not JANUARY.choose(state, JANUARY.SHELTER_CASE, shelter).is_empty(),
+			"Прежний январский ночлег должен следовать настоящему решению")
+	_expect(not JANUARY.choose(state, JANUARY.FINAL_CASE, bread).is_empty() and not JANUARY.can_continue(state)
+		and JANUARY.advance(state), "Прежний январский итог появляется после закрытия второй недели")
+	return state
+
+func _reload_late_january(state: WorldState, checkpoint: String) -> WorldState:
+	var path := "user://test_late_january_%s_%d.json" % [checkpoint, OS.get_process_id()]
+	_expect(CampaignSaveService.save_campaign(state, path) == OK, "Январский слот должен записываться в обычный файл")
+	var restored := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_expect(restored != null, "Январский слот должен открываться после записи")
+	return restored
+
+func _test_late_january_continues_the_old_checkpoint() -> void:
+	var state := _january_midmonth_fixture("clear_ascent", "guild_credit", "keep_clinic_room", "refit_watch_room")
+	var old_ending := JANUARY.closing_scene(state)
+	state = _reload_late_january(state, "week_two")
+	if state == null:
+		return
+	var historical := state.to_data()
+	var chapter: Dictionary = historical["facts"][JANUARY.FACT].duplicate(true)
+	var old_dossier := _dossier_entry(state, JANUARY_BAKERY.FACT)
+	_expect(JANUARY.week(state) == 2 and JANUARY.is_complete(state) and JANUARY.can_continue(state)
+		and not old_ending.is_empty() and JANUARY.closing_scene(state) == old_ending and not JANUARY.advance(state)
+		and JANUARY.case_for(state, JANUARY.THIRD_CASE).is_empty() and state.to_data() == historical,
+		"Старый итог второй недели сначала открывается без перехода и без пересчёта истории")
+	_expect(JANUARY.continue_month(state) and JANUARY.week(state) == 3 and not JANUARY.is_complete(state)
+		and JANUARY.date_caption(state) == "3-я неделя января" and JANUARY.year(state) == 1249
+		and state.calendar.year == 1248 and JANUARY.current_case_id(state) == JANUARY.THIRD_CASE
+		and JANUARY.case_for(state, JANUARY.THIRD_CASE).has("options") and JANUARY.closing_scene(state).is_empty(),
+		"Продолжение открывает актуальное происшествие у пристани и сохраняет календарь прежнего года")
+	var after := state.to_data()
+	var progress: Dictionary = after["facts"][JANUARY.FACT]
+	_expect(progress.get("records") == chapter.get("records") and _dossier_entry(state, JANUARY_BAKERY.FACT) == old_dossier,
+		"Прежние распоряжения и запись о хлебе доступны после перехода")
+	after["facts"][JANUARY.FACT] = chapter
+	_expect(after == historical, "Открытие третьей недели не стирает прежние факты и ничего не списывает")
+	var active := state.to_data()
+	_expect(not JANUARY.can_continue(state) and not JANUARY.continue_month(state) and not JANUARY.can_advance(state)
+		and not JANUARY.advance(state) and JANUARY.case_for(state, JANUARY.LAST_CASE).is_empty()
+		and JANUARY.case_for(state, JANUARY.LATE_SHELTER_CASE).is_empty() and state.to_data() == active,
+		"Переход не дублируется, и дела четвёртой недели пока закрыты")
+
+func _test_january_miron_visit_unlocks_the_market_offer() -> void:
+	var state := _january_midmonth_fixture()
+	_expect(not JANUARY.can_visit_market(state) and JANUARY.visit_market(state).is_empty()
+		and JANUARY.continue_month(state), "Встреча на рынке открывается только на третьей неделе")
+	var before := state.to_data()
+	_expect(JANUARY.can_visit_market(state) and JANUARY.miron_note(state).is_empty()
+		and not JANUARY.case_for(state, JANUARY.THIRD_CASE).get("options", {}).has("market_double_shift")
+		and JANUARY.choose(state, JANUARY.THIRD_CASE, "market_double_shift").is_empty()
+		and _dossier_entry(state, "january_miron_note").is_empty() and state.to_data() == before,
+		"Предложение Мирона и его записка требуют состоявшегося разговора")
+	var detained := WorldState.from_data(before)
+	var authority: Dictionary = detained.facts.get("court_authority", {})
+	authority["miron"] = {"status": "detained"}
+	detained.facts["court_authority"] = authority
+	var absent := WorldState.from_data(before)
+	absent.characters.erase("miron")
+	_expect(not JANUARY.can_visit_market(detained) and JANUARY.visit_market(detained).is_empty()
+		and not JANUARY.can_visit_market(absent) and JANUARY.visit_market(absent).is_empty(),
+		"Рынок не подставляет отсутствующего или задержанного Мирона в разговор")
+	var note := JANUARY.visit_market(state)
+	_expect(not note.is_empty() and JANUARY.miron_note(state) == note
+		and _dossier_entry(state, "january_miron_note").get("text") == note
+		and JANUARY.case_for(state, JANUARY.THIRD_CASE).get("options", {}).has("market_double_shift")
+		and state.state_treasury == before.get("state_treasury") and state.resources == before.get("resources"),
+		"Встреча сохраняет услышанное и даёт новый выбор без расхода припасов")
+	state = _reload_late_january(state, "miron")
+	if state == null:
+		return
+	var resources := state.resources.duplicate(true)
+	var gold := state.state_treasury
+	_expect(not JANUARY.can_visit_market(state) and JANUARY.visit_market(state).is_empty()
+		and JANUARY.miron_note(state) == note and not JANUARY.choose(state, JANUARY.THIRD_CASE, "market_double_shift").is_empty()
+		and state.state_treasury == gold and state.resources == resources,
+		"Сохранённое предложение остаётся доступным без повторной встречи и расхода ресурсов")
+
+func _test_january_wages_confirm_the_actual_bread_repayment() -> void:
+	for route: Array in [["parish_carriers", "exchange_for_firewood", 0], ["parish_carriers", "guild_credit", 1],
+		["hand_carry_flour", "guild_credit", 2], ["clear_ascent", "guild_credit", 3]]:
+		var base := _january_midmonth_fixture(route[0], route[1])
+		_expect(JANUARY.continue_month(base), "Разбор расчёта начинается только после подписанного договора о хлебе")
+		for order: Array in [["treasury_advance", 3, 0, 3, 3], ["trade_wharf_fodder", 0, 2, 2, 2],
+			["one_paid_shift", 0, 0, 1, 0], ["market_double_shift", 0, 0, 2, 0]]:
+			var state := WorldState.from_data(base.to_data())
+			var credit := int(route[2])
+			var gold := int(order[1])
+			var grain := int(order[2])
+			var first_payments := int(order[3])
+			var wage_advances := int(order[4])
+			var pledged_bread: Variant = JSON.parse_string(JSON.stringify(state.facts[JANUARY_BAKERY.FACT]))
+			if order[0] == "market_double_shift":
+				_expect(not JANUARY.visit_market(state).is_empty(), "Работа на рыночной разгрузке возможна после разговора")
+			if gold > 0 or grain > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["grain"] = maxi(0, grain - 1)
+				var short := state.to_data()
+				_expect(JANUARY.choose(state, JANUARY.THIRD_CASE, order[0]).is_empty() and state.to_data() == short,
+					"При нехватке объявленного аванса или зерна не меняется ни казна, ни список выплат")
+			state.state_treasury = gold
+			state.resources["grain"] = grain
+			var outcome := JANUARY.choose(state, JANUARY.THIRD_CASE, order[0])
+			var planned: Dictionary = state.facts.get(JANUARY_PAYDAY.FACT, {})
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["grain"]) == 0
+				and JANUARY.can_advance(state) and not planned.get("finished", true)
+				and int(planned.get("wage_families_paid", -1)) == 0 and int(planned.get("bread_remaining", -1)) == credit
+				and JANUARY_PAYDAY.arrival(state).is_empty() and _dossier_entry(state, "january_payday_receipt").is_empty()
+				and _december_obligation(state, "Расчёт за хлеб").is_empty() == (credit == 0)
+				and JANUARY.case_for(state, JANUARY.LAST_CASE).is_empty(),
+				"Подписанный аванс не считается выданным заранее и не закрывает старый хлебный долг")
+			if credit == 3 and order[0] == "one_paid_shift":
+				state = _reload_late_january(state, "payday_order")
+				if state == null:
+					continue
+				_expect(JANUARY.week(state) == 3 and JANUARY.can_advance(state) and state.state_treasury == 0
+					and JANUARY_PAYDAY.arrival(state).is_empty(), "Подписанный приказ переживает загрузку до расчёта")
+			var bread_repaid := mini(first_payments, credit)
+			var guarantor := int(order[0] == "one_paid_shift" and credit > bread_repaid)
+			var bread_remaining := credit - bread_repaid - guarantor
+			var wages_left := 3 - wage_advances
+			_expect(JANUARY.advance(state) and JANUARY.week(state) == JANUARY.FINAL_WEEK
+				and JANUARY.current_case_id(state) == JANUARY.LAST_CASE and not JANUARY.can_advance(state),
+				"Подтверждённый расчёт открывает четвёртую неделю и её основное дело")
+			var receipt: Dictionary = state.facts.get(JANUARY_PAYDAY.FACT, {})
+			var report := JANUARY_PAYDAY.arrival(state)
+			_expect(receipt.get("finished", false) and int(receipt.get("wage_families_paid", -1)) == first_payments
+				and int(receipt.get("wage_advances_paid", -1)) == wage_advances
+				and int(receipt.get("wage_families_still_owed", -1)) == wages_left
+				and int(receipt.get("bread_repaid", -1)) == bread_repaid
+				and int(receipt.get("bread_guarantor_paid", -1)) == guarantor
+				and int(receipt.get("bread_remaining", -1)) == bread_remaining
+				and receipt.get("bread_due") == ("fourth_january_week_wednesday" if bread_remaining > 0 else "")
+				and receipt.get("wages_due") == ("fourth_january_week_wednesday" if wages_left > 0 else "")
+				and JSON.parse_string(JSON.stringify(state.facts[JANUARY_BAKERY.FACT])) == pledged_bread,
+				"Расчёт %s при долге за хлеб у %d семей должен менять только соответствующие долги" % [order[0], credit])
+			_expect(not report.is_empty() and JANUARY.payday_arrival(state) == report
+				and _dossier_entry(state, "january_payday_receipt").get("text") == report
+				and _december_obligation(state, "Расчёт на пристани").is_empty() == (wages_left == 0)
+				and _december_obligation(state, "Расчёт за хлеб").is_empty() == (bread_remaining == 0),
+				"Текущие долги берутся из подтверждённого отчёта, а не из обещания предыдущей недели")
+			var final := state.to_data()
+			JANUARY_PAYDAY.finish(state)
+			_expect(not JANUARY.advance(state) and JANUARY.choose(state, JANUARY.THIRD_CASE, order[0]).is_empty()
+				and state.to_data() == final, "Выплаты, реакции и погашение долга нельзя применить повторно")
+
+func _january_last_week_fixture(housing: String = "", shelter: String = "",
+		payday: String = "one_paid_shift") -> WorldState:
+	var state := _january_midmonth_fixture("clear_ascent", "guild_credit", housing, shelter)
+	_expect(JANUARY.continue_month(state) and JANUARY.case_for(state, JANUARY.LATE_SHELTER_CASE).is_empty()
+		and not JANUARY.choose(state, JANUARY.THIRD_CASE, payday).is_empty() and JANUARY.advance(state),
+		"Повторное дело о ночлеге и порядок у причала ждут фактического расчёта третьей недели")
+	return state
+
+func _test_january_housing_return_preserves_prior_addresses() -> void:
+	for route: Array in [["", "", 0], ["keep_clinic_room", "use_market_quarters", 0],
+		["keep_clinic_room", "refit_watch_room", 1], ["missed", "refit_watch_room", 2], ["missed", "", 2]]:
+		var state := _january_last_week_fixture(route[0], route[1])
+		var need := int(route[2])
+		_expect(JANUARY_LATE_SHELTER.remaining_households(state) == need
+			and JANUARY.case_for(state, JANUARY.LATE_SHELTER_CASE).is_empty() == (need == 0),
+			"Дело появляется для одной или двух семей только при истёкшем ночлеге или пропущенной просьбе")
+		if need == 0:
+			continue
+		var former := JSON.stringify(state.facts.get(JANUARY_SHELTER.FACT, {}))
+		for order: Array in [["rent_ropeyard_rooms", 1 + need, 0, need, ""],
+			["workshop_market_place", 0, 0, need, "covered_february_stall"], ["parish_host_room", 0, 1, 1, ""]]:
+			var copy := WorldState.from_data(state.to_data())
+			var gold := int(order[1])
+			var grain := int(order[2])
+			var housed := int(order[3])
+			if gold > 0 or grain > 0:
+				copy.state_treasury = maxi(0, gold - 1)
+				copy.resources["grain"] = maxi(0, grain - 1)
+				var short := copy.to_data()
+				_expect(JANUARY.choose(copy, JANUARY.LATE_SHELTER_CASE, order[0]).is_empty()
+					and copy.to_data() == short, "Без денег или зерна новый адрес записать нельзя")
+			copy.state_treasury = gold
+			copy.resources["grain"] = grain
+			var outcome := JANUARY.choose(copy, JANUARY.LATE_SHELTER_CASE, order[0])
+			var receipt: Dictionary = copy.facts.get(JANUARY_LATE_SHELTER.FACT, {})
+			_expect(not outcome.is_empty() and copy.state_treasury == 0 and int(copy.resources["grain"]) == 0
+				and int(receipt.get("households_in_need", -1)) == need and int(receipt.get("newly_housed", -1)) == housed
+				and int(receipt.get("housed_for_winter", -1)) == 2 - need + housed
+				and int(receipt.get("remaining_households", -1)) == need - housed
+				and receipt.get("open") == (need > housed) and receipt.get("concession") == order[4]
+				and JSON.stringify(copy.facts.get(JANUARY_SHELTER.FACT, {})) == former
+				and not _dossier_entry(copy, JANUARY_LATE_SHELTER.FACT).is_empty() and not JANUARY.can_advance(copy),
+				"Новый адрес учитывает прежде устроенные семьи и оставляет неподтверждённое жильё открытым")
+			_expect(_december_obligation(copy, "Ночлег семей с севера").is_empty() == (need == housed)
+				and _december_obligation(copy, "Место на февральском торге").is_empty() == (order[4] == ""),
+				"Общий список отмечает реальное жильё и отдельное обещание места на торге")
+			var after := copy.to_data()
+			_expect(JANUARY.choose(copy, JANUARY.LATE_SHELTER_CASE, order[0]).is_empty() and copy.to_data() == after,
+				"Повторно отдать торговое место или заплатить за один адрес нельзя")
+
+func _test_january_market_closes_the_month_and_settles_receipts() -> void:
+	var endings: Array[String] = []
+	for route: Array in [["treasury_advance", 2, 3], ["trade_wharf_fodder", 3, 2], ["one_paid_shift", 3, 0]]:
+		var base := _january_last_week_fixture("keep_clinic_room", "refit_watch_room", route[0])
+		var options: Dictionary = JANUARY.case_for(base, JANUARY.LAST_CASE).get("options", {})
+		_expect(options.size() == 3 and not JANUARY.can_advance(base) and JANUARY.closing_scene(base).is_empty()
+			and JANUARY.case_for(base, JANUARY.LATE_SHELTER_CASE).has("options"),
+			"После расчёта доступны три договора о причале и отдельное дело о северной семье")
+		for order: Array in [["public_scales", route[1], 0], ["rebuild_landing", 0, 2], ["carrier_first_slot", 0, 0]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			var advances := int(route[2])
+			var earlier: Dictionary = state.facts.get(JANUARY_PAYDAY.FACT, {}).duplicate(true)
+			var previous_balance := int(earlier.get("bread_remaining", -1))
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(JANUARY.choose(state, JANUARY.LAST_CASE, order[0]).is_empty() and state.to_data() == short,
+					"При нехватке оговорённой платы договор не подписывается, расписки не исчезают")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var supply_record := _dossier_entry(state, "january_payday_receipt")
+			var signed := JANUARY.choose(state, JANUARY.LAST_CASE, order[0])
+			var result: Dictionary = state.facts.get(JANUARY_MARKET.FACT, {})
+			_expect(not signed.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and int(result.get("wage_families_settled", -1)) == 3 and int(result.get("advance_count", -1)) == advances
+				and int(result.get("wage_balance_families", -1)) == 3 - advances
+				and int(result.get("bread_repaid_at_wharf", -1)) == previous_balance
+				and int(result.get("wages_remaining", -1)) == 0 and int(result.get("bread_remaining", -1)) == 0
+				and result.get("schedule") == order[0] and result.get("through") == "first_february_week",
+				"Договор закрывает только оставшиеся долги, а плата назначает новый порядок причала")
+			_expect(state.facts.get(JANUARY_PAYDAY.FACT) == earlier and _dossier_entry(state, "january_payday_receipt") == supply_record
+				and not _dossier_entry(state, JANUARY_MARKET.FACT).is_empty()
+				and _december_obligation(state, "Расчёт на пристани").is_empty()
+				and _december_obligation(state, "Расчёт за хлеб").is_empty()
+				and not _december_obligation(state, "Порядок у причала в феврале").is_empty(),
+				"Прежние расписки остаются в досье, а завершённый расчёт уступает место новому соглашению")
+			_expect(JANUARY.can_advance(state) and JANUARY.closing_scene(state).is_empty()
+				and JANUARY.advance(state) and JANUARY.is_complete(state) and JANUARY.week(state) == JANUARY.FINAL_WEEK
+				and state.facts.get(JANUARY.FACT, {}).get("late_housing_missed", false)
+				and not state.facts.has(JANUARY_LATE_SHELTER.FACT)
+				and not _december_obligation(state, "Ночлег семей с севера").is_empty(),
+				"Итог месяца сохраняет бездействие по просроченному ночлегу и не выдумывает новый адрес")
+			var ending := JANUARY.closing_scene(state)
+			if not ending.is_empty() and not endings.has(ending):
+				endings.append(ending)
+			if route[0] == "one_paid_shift" and order[0] == "carrier_first_slot":
+				state = _reload_late_january(state, "month_end")
+				if state == null:
+					continue
+			var after := state.to_data()
+			_expect(not ending.is_empty() and JANUARY.closing_scene(state) == ending
+				and not JANUARY.can_continue(state) and not JANUARY.continue_month(state) and not JANUARY.advance(state)
+				and JANUARY.choose(state, JANUARY.LAST_CASE, order[0]).is_empty() and state.to_data() == after,
+				"Готовый январский финал переживает загрузку без повторного договора или списания")
+	_expect(endings.size() >= 3, "Порядок у причала даёт разные наблюдаемые концовки января")
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()
