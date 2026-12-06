@@ -3932,7 +3932,7 @@ func _check_december_second_week(app: Node, chapter: WorldState, earlier: String
 		or settlement.get("claim_open", true):
 		failures.append("Открытый разбор должен вернуть монету и один раз списать из казны две монеты расходов")
 	await _click_secretary_choice(body, scroll, "← К делам декабря")
-	await _click_secretary_choice(body, scroll, "Подвести итог декабря")
+	await _click_secretary_choice(body, scroll, "Подвести итог двух недель")
 	var closing := body.get_node_or_null("DecemberClosingScene") as Label
 	var final := DECEMBER_CHAPTER.closing_scene(chapter)
 	var saved := CampaignSaveService.load_campaign(autosave_path)
@@ -3943,6 +3943,128 @@ func _check_december_second_week(app: Node, chapter: WorldState, earlier: String
 		or saved == null or DECEMBER_CHAPTER.week(saved) != 2 or DECEMBER_CHAPTER.closing_scene(saved) != final \
 		or saved.state_treasury != chapter.state_treasury or DECEMBER_CHAPTER.choose(saved, "night_toll", "public_hearing") != "":
 		failures.append("Итог декабря должен пережить загрузку, сохранив летопись и защиту от повторного списания")
+		return
+	await _check_december_final_weeks(app)
+
+func _check_december_final_weeks(app: Node) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	if not bool(app.call("_on_load", autosave_path)):
+		failures.append("Последние недели декабря должны открываться из итогового сохранения второй недели")
+		return
+	var chapter := app.get("state") as WorldState
+	var winter_round := JSON.stringify(chapter.facts.get("december_winter_round", {}))
+	var night_toll := JSON.stringify(chapter.facts.get("december_night_toll", {}))
+	var gold := chapter.state_treasury
+	var supplies := chapter.resources.duplicate(true)
+	await process_frame
+	_click(cases.get_global_rect().get_center())
+	await _click_secretary_choice(body, scroll, "Перейти к третьей неделе")
+	var gate := DECEMBER_CHAPTER.case_for(chapter, DECEMBER_CHAPTER.THIRD_CASE)
+	var continued := CampaignSaveService.load_campaign(autosave_path)
+	if gate.is_empty() or not date.text.begins_with("3-я неделя декабря") or cases.text != "Дела декабря" \
+		or continued == null or DECEMBER_CHAPTER.week(continued) != 3 or DECEMBER_CHAPTER.can_continue(continued) \
+		or chapter.state_treasury != gold or chapter.resources != supplies:
+		failures.append("Загрузка и переход должны один раз открыть третью неделю без списания припасов")
+	if gate.is_empty():
+		return
+	if _find_button(body, "К четвёртой неделе декабря") != null or not DECEMBER_CHAPTER.case_for(chapter, DECEMBER_CHAPTER.SHELTER_CASE).is_empty():
+		failures.append("На третьей неделе не должно быть перехода до приказа и повторной просьбы уже устроенных семей")
+	await _click_secretary_choice(body, scroll, str(gate["title"]))
+	_check_december_panel_fit(app, str(gate["title"]))
+	await _check_december_daren(app, chapter)
+	gate = DECEMBER_CHAPTER.case_for(chapter, DECEMBER_CHAPTER.THIRD_CASE)
+	var wicket: Dictionary = gate.get("options", {}).get("pedestrian_wicket", {})
+	if not wicket.get("enabled", false):
+		failures.append("Разговор в казармах должен открыть бесплатный проход для пеших через калитку")
+		return
+	await _click_secretary_choice(body, scroll, str(wicket["title"]))
+	_check_december_case_result(body, chapter, DECEMBER_CHAPTER.THIRD_CASE, "pedestrian_wicket", gate)
+	var signed := CampaignSaveService.load_campaign(autosave_path)
+	if signed == null or not DECEMBER_CHAPTER.can_advance(signed) or chapter.state_treasury != gold or chapter.resources != supplies:
+		failures.append("Бесплатный приказ о передаче ключа должен сохраниться без расходов и разрешить смену недели")
+	await _click_secretary_choice(body, scroll, "← К делам декабря")
+	await _click_secretary_choice(body, scroll, "К четвёртой неделе декабря")
+	await _check_december_final_case(app, chapter, winter_round, night_toll)
+
+func _check_december_daren(app: Node, chapter: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	if DECEMBER_CHAPTER.case_for(chapter, DECEMBER_CHAPTER.THIRD_CASE).get("options", {}).has("pedestrian_wicket"):
+		failures.append("Вариант с калиткой должен появляться после разговора с Дареном")
+	await _click_secretary_choice(body, scroll, "Спросить Дарена в казармах")
+	var location := app.get("location_scene") as Control
+	var dialogue := location.get("dialogue_scroll") as ScrollContainer
+	var options := location.get("dialogue_options") as Control
+	var panel := location.get("dialogue_panel") as Control
+	if not location.visible or location.get("location_id") != "barracks" or location.get("active_person") != "daren" \
+		or not DECEMBER_CHAPTER.daren_note(chapter).is_empty() \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()) or dialogue.get_h_scroll_bar().visible:
+		failures.append("Кнопка встречи должна открыть Дарена в казармах до получения сведений")
+	await _click_secretary_choice(options, dialogue, "Разобрать смену у ворот")
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	var note := DECEMBER_CHAPTER.daren_note(chapter)
+	var answer := location.get("dialogue_answer") as Label
+	if note.is_empty() or not answer.is_visible_in_tree() or answer.text != note or saved == null \
+		or DECEMBER_CHAPTER.daren_note(saved) != note:
+		failures.append("Сведения о калитке должны прозвучать в разговоре и сохраниться")
+	await _click_secretary_choice(options, dialogue, "Вернуться к делу о ключе")
+	if location.visible or not (app.get("secretary_panel") as Control).visible:
+		failures.append("Выход из казарм должен возвращать к тому же делу о ключе")
+
+func _check_december_final_case(app: Node, chapter: WorldState, winter_round: String, night_toll: String) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var title := app.get("secretary_title") as Label
+	var final_case := DECEMBER_CHAPTER.case_for(chapter, DECEMBER_CHAPTER.FINAL_CASE)
+	if final_case.is_empty() or not date.text.begins_with("4-я неделя декабря") \
+		or _find_button(body, "Подвести итоги декабря") != null:
+		failures.append("Четвёртая неделя должна открывать новое дело прежде итогов месяца")
+		return
+	await _click_secretary_choice(body, scroll, str(final_case["title"]))
+	_check_december_panel_fit(app, str(final_case["title"]))
+	var morning: Dictionary = final_case["options"].get("morning_deliveries", {})
+	if not morning.get("enabled", false):
+		failures.append("В последнем деле должна быть доступна бесплатная утренняя доставка")
+		return
+	await _click_secretary_choice(body, scroll, str(morning["title"]))
+	_check_december_case_result(body, chapter, DECEMBER_CHAPTER.FINAL_CASE, "morning_deliveries", final_case)
+	await _click_secretary_choice(body, scroll, "← К делам декабря")
+	await _click_secretary_choice(body, scroll, "Подвести итоги декабря")
+	_check_december_panel_fit(app, "итоги декабря")
+	var closing := body.get_node_or_null("DecemberClosingScene") as Label
+	var final := DECEMBER_CHAPTER.closing_scene(chapter)
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	if title.text != "Итоги декабря" or closing == null or closing.text != final or final.is_empty() \
+		or saved == null or not DECEMBER_CHAPTER.is_complete(saved) or DECEMBER_CHAPTER.week(saved) != 4 \
+		or DECEMBER_CHAPTER.closing_scene(saved) != final or DECEMBER_CHAPTER.can_advance(saved) or DECEMBER_CHAPTER.can_continue(saved) \
+		or JSON.stringify(saved.facts.get("december_winter_round", {})) != winter_round \
+		or JSON.stringify(saved.facts.get("december_night_toll", {})) != night_toll \
+		or DECEMBER_CHAPTER.choose(saved, DECEMBER_CHAPTER.FINAL_CASE, "morning_deliveries") != "":
+		failures.append("Итоги месяца должны сохраниться вместе с прежними донесениями, без повтора приказа")
+
+func _check_december_panel_fit(app: Node, caption: String) -> void:
+	var panel := app.get("secretary_panel") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var body := app.get("secretary_case_body") as Control
+	var title := app.get("secretary_title") as Label
+	var close := app.get("secretary_close_button") as Button
+	var content := scroll.get_global_rect()
+	if not root.get_visible_rect().encloses(panel.get_global_rect()) or scroll.get_h_scroll_bar().visible \
+		or title.get_global_rect().intersects(close.get_global_rect()) or content.intersects(close.get_global_rect()):
+		failures.append("Карточка «%s» должна помещаться в окно без горизонтальной прокрутки" % caption)
+	var bottom := -INF
+	for control: Control in body.get_children():
+		if not control.visible:
+			continue
+		var bounds := control.get_global_rect()
+		if bounds.position.y < bottom - 0.5 or bounds.position.x < content.position.x - 0.5 or bounds.end.x > content.end.x + 0.5:
+			failures.append("Элементы карточки «%s» перекрываются или выходят за её ширину" % caption)
+			return
+		bottom = bounds.end.y
 
 func _check_december_case_result(body: Control, chapter: WorldState, case_id: String, choice: String, source: Dictionary) -> void:
 	var record: Dictionary = DECEMBER_CHAPTER.case_for(chapter, case_id).get("record", {})

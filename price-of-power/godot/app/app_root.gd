@@ -52,6 +52,9 @@ const CASE_RECORD_LINKS := {
 	"november_night_receipt": {"id": "november_night_receipt", "caption": "Открыть донесение караула"},
 	DECEMBER_CHAPTER.FIRST_CASE: {"id": "december_winter_round", "caption": "Открыть приказ об обходе"},
 	DECEMBER_CHAPTER.SECOND_CASE: {"id": "december_night_toll", "caption": "Открыть запись о ночной плате"},
+	DECEMBER_CHAPTER.THIRD_CASE: {"id": "december_gate_handover", "caption": "Открыть распоряжение о воротах"},
+	DECEMBER_CHAPTER.SHELTER_CASE: {"id": "december_shelter_after_drying", "caption": "Открыть запись о новом ночлеге"},
+	DECEMBER_CHAPTER.FINAL_CASE: {"id": "december_winter_reserve", "caption": "Открыть распоряжение о запасе"},
 	"winter_guarantors": {"id": "december_winter_guarantors", "caption": "Открыть запись о зимнем жилье"},
 	"december_round_receipt": {"id": "december_round_receipt", "caption": "Открыть донесение лекарки"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
@@ -81,6 +84,11 @@ const CHAPTER_VISITS := {
 		"location": "temple", "person": "chaplain", "title": "Слова о ночном проходе",
 		"caption": "К Луке в храм", "action": "Поговорить о ночном проходе",
 		"brief": "Лука убирает свечу с края стола. «Заречные пришли утром. Рассказали, где можно пройти и что спрашивают у ворот. Садитесь, повторю по порядку»."
+	},
+	DECEMBER_CHAPTER.THIRD_CASE: {
+		"location": "barracks", "person": "daren", "title": "Как караул передаёт ключ",
+		"caption": "Спросить Дарена в казармах", "action": "Разобрать смену у ворот",
+		"brief": "Дарен вешает плащ к печи. «Я сам сходил к речным воротам к смене. Вот где мы теряем время»."
 	}
 }
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
@@ -2350,6 +2358,7 @@ func _chapter_visit_available(case_id: String) -> bool:
 		NOVEMBER_CHAPTER.FIRST_CASE: return NOVEMBER_CHAPTER.can_visit_castle(state)
 		NOVEMBER_CHAPTER.THIRD_CASE: return NOVEMBER_CHAPTER.can_visit_barracks(state)
 		DECEMBER_CHAPTER.FIRST_CASE: return DECEMBER_CHAPTER.can_visit_temple(state)
+		DECEMBER_CHAPTER.THIRD_CASE: return DECEMBER_CHAPTER.can_visit_barracks(state)
 	return false
 
 func _visit_chapter_contact(case_id: String) -> void:
@@ -2371,12 +2380,14 @@ func _show_chapter_contact(case_id: String) -> void:
 		NOVEMBER_CHAPTER.FIRST_CASE: note = NOVEMBER_CHAPTER.lada_note(state)
 		NOVEMBER_CHAPTER.THIRD_CASE: note = NOVEMBER_CHAPTER.daren_note(state)
 		DECEMBER_CHAPTER.FIRST_CASE: note = DECEMBER_CHAPTER.luka_note(state)
+		DECEMBER_CHAPTER.THIRD_CASE: note = DECEMBER_CHAPTER.daren_note(state)
 	var next_action := {"caption": visit["action"], "callback": _inspect_chapter_evidence.bind(case_id)}
 	if not note.is_empty():
 		var caption: String = {
 			NOVEMBER_CHAPTER.FIRST_CASE: "Вернуться к делу о Затоне",
 			NOVEMBER_CHAPTER.THIRD_CASE: "Вернуться к делу о проходе",
-			DECEMBER_CHAPTER.FIRST_CASE: "Вернуться к делу о лекарке"
+			DECEMBER_CHAPTER.FIRST_CASE: "Вернуться к делу о лекарке",
+			DECEMBER_CHAPTER.THIRD_CASE: "Вернуться к делу о ключе"
 		}.get(case_id, "Вернуться к делу о переправе")
 		next_action = {"caption": caption, "callback": _return_from_chapter_contact.bind(case_id)}
 	location_scene.show_dialogue(person_id, character, profile, {
@@ -2392,6 +2403,7 @@ func _inspect_chapter_evidence(case_id: String) -> void:
 		NOVEMBER_CHAPTER.FIRST_CASE: note = NOVEMBER_CHAPTER.visit_castle(state)
 		NOVEMBER_CHAPTER.THIRD_CASE: note = NOVEMBER_CHAPTER.visit_barracks(state)
 		DECEMBER_CHAPTER.FIRST_CASE: note = DECEMBER_CHAPTER.visit_temple(state)
+		DECEMBER_CHAPTER.THIRD_CASE: note = DECEMBER_CHAPTER.visit_barracks(state)
 	if note.is_empty():
 		return
 	_autosave_with_notice("Запись приложена к делу.")
@@ -2399,7 +2411,7 @@ func _inspect_chapter_evidence(case_id: String) -> void:
 
 func _return_from_chapter_contact(case_id: String) -> void:
 	_close_location_scene()
-	if case_id == DECEMBER_CHAPTER.FIRST_CASE:
+	if case_id in [DECEMBER_CHAPTER.FIRST_CASE, DECEMBER_CHAPTER.THIRD_CASE]:
 		_open_december_case(case_id)
 	elif case_id in [NOVEMBER_CHAPTER.FIRST_CASE, NOVEMBER_CHAPTER.THIRD_CASE]:
 		_open_november_case(case_id)
@@ -2539,17 +2551,22 @@ func _begin_december_chapter() -> void:
 func _add_december_chapter() -> void:
 	var complete := DECEMBER_CHAPTER.is_complete(state)
 	var current_week := DECEMBER_CHAPTER.week(state)
-	secretary_title.text = "Итог первых недель декабря" if complete else DECEMBER_CHAPTER.TITLE
+	secretary_title.text = DECEMBER_CHAPTER.TITLE
+	if complete:
+		secretary_title.text = "Итоги декабря" if current_week == DECEMBER_CHAPTER.FINAL_WEEK else "Итог первых недель декабря"
 	secretary_introduction.text = DECEMBER_CHAPTER.date_caption(state)
 	resolve_opening_button.hide()
 	if complete:
 		_add_secretary_text(DECEMBER_CHAPTER.closing_scene(state)).name = "DecemberClosingScene"
-	var arrival := DECEMBER_CHAPTER.round_arrival(state)
-	if not complete and not arrival.is_empty():
-		_add_secretary_text(arrival).name = "DecemberArrival"
-	var receipt := _available_record_link("december_round_receipt")
-	if not receipt.is_empty():
-		_add_secretary_button(receipt["caption"], _set_seal_dossier.bind(true, "december_chapter", receipt["id"]))
+		if DECEMBER_CHAPTER.can_continue(state):
+			_add_secretary_button("Перейти к третьей неделе", _continue_december_chapter).name = "DecemberContinue"
+	elif current_week == 2:
+		var arrival := DECEMBER_CHAPTER.round_arrival(state)
+		if not arrival.is_empty():
+			_add_secretary_text(arrival).name = "DecemberArrival"
+		var receipt := _available_record_link("december_round_receipt")
+		if not receipt.is_empty():
+			_add_secretary_button(receipt["caption"], _set_seal_dossier.bind(true, "december_chapter", receipt["id"]))
 	var previous_cases: Array[Dictionary] = []
 	var optional_pending := false
 	for entry: Dictionary in DECEMBER_CHAPTER.entries(state):
@@ -2560,9 +2577,16 @@ func _add_december_chapter() -> void:
 			optional_pending = optional_pending or entry["id"] != DECEMBER_CHAPTER.current_case_id(state)
 	if DECEMBER_CHAPTER.can_advance(state):
 		if optional_pending:
-			_add_secretary_text("Семьи у сушильни ещё ждут решения о зимнем жилье.", Color("d9bd72"))
-		var caption := "К следующей неделе декабря" if current_week == 1 else "Подвести итог декабря"
-		_add_secretary_button(caption, _advance_december_chapter)
+			var pending_text := "Семьи у сушильни ещё ждут решения о зимнем жилье."
+			if current_week == 3:
+				pending_text = "Семьи уходят из сушильни. Если перейти к следующей неделе сейчас, зимнего жилья у них ещё не будет."
+			_add_secretary_text(pending_text, Color("d9bd72"))
+		var caption: String = {
+			2: "Подвести итог двух недель",
+			3: "К четвёртой неделе декабря",
+			DECEMBER_CHAPTER.FINAL_WEEK: "Подвести итоги декабря"
+		}.get(current_week, "К следующей неделе декабря")
+		_add_secretary_button(caption, _advance_december_chapter).name = "DecemberAdvance"
 	_add_chapter_history(previous_cases, _open_december_case)
 	var obligations := CHAPTER_OBLIGATIONS.entries(state)
 	if not obligations.is_empty():
@@ -2580,6 +2604,8 @@ func _add_december_case() -> void:
 		return
 	if december_case_id in [DECEMBER_CHAPTER.FIRST_CASE, DECEMBER_CHAPTER.SECOND_CASE] and not DECEMBER_CHAPTER.luka_note(state).is_empty():
 		_add_secretary_button("Открыть запись разговора с Лукой", _set_seal_dossier.bind(true, "december_case", "december_luka_note"))
+	if december_case_id == DECEMBER_CHAPTER.THIRD_CASE and not DECEMBER_CHAPTER.daren_note(state).is_empty():
+		_add_secretary_button("Открыть запись разговора с Дареном", _set_seal_dossier.bind(true, "december_case", "december_daren_note"))
 
 func _choose_december_option(choice_id: String) -> void:
 	if DECEMBER_CHAPTER.choose(state, december_case_id, choice_id).is_empty():
@@ -2593,6 +2619,13 @@ func _advance_december_chapter() -> void:
 		return
 	_play_ui_sound("period")
 	_autosave_with_notice("Итог внесён в летопись." if DECEMBER_CHAPTER.is_complete(state) else DECEMBER_CHAPTER.date_caption(state))
+	_set_secretary_page("december_chapter")
+
+func _continue_december_chapter() -> void:
+	if not DECEMBER_CHAPTER.continue_month(state):
+		return
+	_play_ui_sound("period")
+	_autosave_with_notice(DECEMBER_CHAPTER.date_caption(state))
 	_set_secretary_page("december_chapter")
 
 func _autosave_with_notice(notice: String) -> void:
@@ -4317,11 +4350,20 @@ func _current_month_case_id() -> String:
 	return OCTOBER_CHAPTER.current_case_id(state)
 
 func _campaign_map_step() -> Dictionary:
-	if DECEMBER_CHAPTER.is_started(state) and not DECEMBER_CHAPTER.is_complete(state):
+	if DECEMBER_CHAPTER.is_started(state):
+		if DECEMBER_CHAPTER.can_continue(state):
+			return {"text": "У ворот сменился караул.", "caption": "Продолжить декабрь", "action": "december_chapter"}
+		if DECEMBER_CHAPTER.is_complete(state):
+			return {"text": "Декабрь завершён.", "caption": "К итогам декабря", "action": "december_chapter"}
 		var main_case := DECEMBER_CHAPTER.current_case_id(state)
 		var entry := DECEMBER_CHAPTER.case_for(state, main_case)
 		if entry.has("options"):
-			var caption := "К делу о лекарке" if main_case == DECEMBER_CHAPTER.FIRST_CASE else "К делу о ночной плате"
+			var caption: String = {
+				DECEMBER_CHAPTER.FIRST_CASE: "К делу о лекарке",
+				DECEMBER_CHAPTER.SECOND_CASE: "К делу о ночной плате",
+				DECEMBER_CHAPTER.THIRD_CASE: "К делу о ключе",
+				DECEMBER_CHAPTER.FINAL_CASE: "К делу о запасе"
+			}[main_case]
 			return {"text": entry["title"], "caption": caption, "action": "december_case", "case": main_case}
 		return {"text": "Распоряжение записано.", "caption": "К делам недели", "action": "december_chapter"}
 	if DECEMBER_CHAPTER.can_begin(state):

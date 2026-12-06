@@ -141,9 +141,14 @@ func _initialize() -> void:
 	_test_december_round_depends_on_actual_road_and_visit()
 	_test_december_toll_distinguishes_evidence_and_refunds()
 	_test_december_guarantors_require_unresolved_housing()
+	_test_late_december_resumes_the_old_checkpoint()
+	_test_december_key_handover_preserves_the_toll_evidence()
+	_test_december_pedestrian_gate_requires_daren_visit()
+	_test_december_shelter_records_actual_winter_addresses()
+	_test_december_reserve_depends_on_gate_access_and_closes_once()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 117 checks")
+		print("PASS Godot foundation: 122 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -1411,6 +1416,283 @@ func _test_december_guarantors_require_unresolved_housing() -> void:
 			and rural.disposition == maxi(-100, disposition - 2)
 			and state.state_treasury == gold and state.resources == stock,
 			"Пропуск нового дела ухудшает доверие, а казна не платит за выдуманный ночлег")
+
+func _december_checkpoint_fixture(toll: String = "suspend_fee", visited: bool = false,
+		families: bool = false, lodging: String = "") -> WorldState:
+	var state := _december_ready_fixture("morning_opening", "outer_yard" if families else "")
+	_expect(DECEMBER.begin(state), "Проверка конца декабря начинается с пройденного ноября")
+	if visited:
+		_expect(not DECEMBER.visit_temple(state).is_empty(), "Записку нужно получить в разговоре с Лукой")
+	_expect(not DECEMBER.choose(state, DECEMBER.FIRST_CASE, "dawn_round").is_empty() and DECEMBER.advance(state),
+		"Перед разбором жителям действительно оказали помощь")
+	if not lodging.is_empty():
+		_expect(not DECEMBER.choose(state, "winter_guarantors", lodging).is_empty(),
+			"Предыдущее решение о семьях принимают до завершения второй недели")
+	_expect(not DECEMBER.choose(state, DECEMBER.SECOND_CASE, toll).is_empty() and DECEMBER.advance(state),
+		"Сохранение прежней версии завершается после решения о ночной плате")
+	return state
+
+func _test_late_december_resumes_the_old_checkpoint() -> void:
+	var state := _december_checkpoint_fixture("suspend_fee", true, true)
+	var halfway_scene := DECEMBER.closing_scene(state)
+	var path := "user://test_december_checkpoint_%d.json" % OS.get_process_id()
+	_expect(CampaignSaveService.save_campaign(state, path) == OK, "Старый итог декабря записывается в обычный слот")
+	var loaded := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if loaded == null:
+		_expect(false, "Старый итог декабря открывается из файла")
+		return
+	var history := loaded.to_data()
+	var december: Dictionary = history["facts"]["december_chapter"].duplicate(true)
+	var gate_record := _dossier_entry(loaded, "december_night_toll")
+	_expect(DECEMBER.week(loaded) == 2 and DECEMBER.is_complete(loaded) and DECEMBER.can_continue(loaded)
+		and not halfway_scene.is_empty() and DECEMBER.closing_scene(loaded) == halfway_scene
+		and DECEMBER.case_for(loaded, DECEMBER.THIRD_CASE).is_empty()
+		and DECEMBER.case_for(loaded, DECEMBER.FINAL_CASE).is_empty()
+		and not DECEMBER.advance(loaded) and loaded.to_data() == history,
+		"Итог из старой версии остаётся доступен, пока игрок не начал третью неделю")
+	_expect(DECEMBER.continue_month(loaded) and DECEMBER.week(loaded) == 3 and not DECEMBER.is_complete(loaded)
+		and DECEMBER.date_caption(loaded) == "3-я неделя декабря"
+		and DECEMBER.current_case_id(loaded) == DECEMBER.THIRD_CASE
+		and DECEMBER.case_for(loaded, DECEMBER.SHELTER_CASE).has("options"),
+		"Продолжение открывает актуальное происшествие у ворот и пропущенное дело о семьях")
+	var continued := loaded.to_data()
+	var progress: Dictionary = continued["facts"]["december_chapter"]
+	_expect(progress.get("records") == december.get("records")
+		and progress.get("luka_note") == december.get("luka_note")
+		and progress.get("guarantors_missed") == december.get("guarantors_missed")
+		and _dossier_entry(loaded, "december_night_toll") == gate_record,
+		"Смена недели хранит старые решения, записку Луки и запись о пропущенной просьбе")
+	continued["facts"]["december_chapter"] = december
+	_expect(continued == history, "Возобновление не пересчитывает траты и никогда не переписывает факты других дел")
+	var after := loaded.to_data()
+	_expect(not DECEMBER.can_continue(loaded) and not DECEMBER.continue_month(loaded)
+		and not DECEMBER.can_advance(loaded) and not DECEMBER.advance(loaded)
+		and DECEMBER.choose(loaded, DECEMBER.FINAL_CASE, "morning_deliveries").is_empty()
+		and DECEMBER.closing_scene(loaded).is_empty() and loaded.to_data() == after,
+		"Продолжение нельзя открыть повторно, а дело четвёртой недели пока закрыто")
+
+func _test_december_key_handover_preserves_the_toll_evidence() -> void:
+	var contexts: Array[String] = []
+	for rule: Array in [["public_hearing", true, "payer_slip", false],
+		["suspend_fee", false, "neighbor_heard_lantern", true],
+		["contract_escort", false, "verbal_claim", true]]:
+		var state := _december_checkpoint_fixture(rule[0], rule[1])
+		_expect(DECEMBER.continue_month(state), "Три решения о плате позволяют продолжить историю у ворот")
+		var entry := DECEMBER.case_for(state, DECEMBER.THIRD_CASE)
+		var context: String = entry.get("context", "")
+		if not context.is_empty() and not contexts.has(context):
+			contexts.append(context)
+		var before := state.to_data()
+		var old_toll: Dictionary = state.facts.get("december_night_toll", {}).duplicate(true)
+		var former_dossier := _dossier_entry(state, "december_night_toll")
+		for order: Array in [["extend_watch", 2, "late_service", "gate_watch"],
+			["handover_at_gate", 0, "until_bell", "gate_watch"],
+			["emergency_bell", 0, "emergency_only", "guardhouse_watch"]]:
+			var branch := WorldState.from_data(before)
+			var cost := int(order[1])
+			if cost > 0:
+				branch.state_treasury = cost - 1
+				var short := branch.to_data()
+				_expect(DECEMBER.choose(branch, DECEMBER.THIRD_CASE, order[0]).is_empty() and branch.to_data() == short,
+					"Продление караула требует всей суммы и не меняет ничего при отказе")
+			branch.state_treasury = cost
+			var stock := branch.resources.duplicate(true)
+			_expect(not DECEMBER.choose(branch, DECEMBER.THIRD_CASE, order[0]).is_empty()
+				and branch.state_treasury == 0 and branch.resources == stock and DECEMBER.can_advance(branch),
+				"Режим дежурства действует сразу и списывает только указанную сумму")
+			var receipt: Dictionary = branch.facts.get("december_gate_handover", {})
+			_expect(receipt.get("access") == order[2] and receipt.get("key_keeper") == order[3]
+				and int(receipt.get("gold_spent", -1)) == cost and receipt.get("claim_open") == rule[3]
+				and receipt.get("claim_evidence") == rule[2] and branch.facts.get("december_night_toll") == old_toll
+				and _dossier_entry(branch, "december_night_toll") == former_dossier
+				and not _dossier_entry(branch, "december_gate_handover").is_empty(),
+				"График дежурства, показания и старая выплата фиксируются раздельно")
+			var pending := _december_obligation(branch, "Жалоба на ночной сбор")
+			_expect(pending.is_empty() == (not rule[3])
+				and (rule[0] != "suspend_fee" or pending.contains("Кому отдали монету, она не видела")),
+				"Выплаченная монета закрывает прежнюю просьбу, а новая свидетельница не опознаёт получателя")
+			var after := branch.to_data()
+			_expect(DECEMBER.choose(branch, DECEMBER.THIRD_CASE, order[0]).is_empty() and branch.to_data() == after,
+				"Подписанный приказ о ключе нельзя подписать снова")
+	_expect(contexts.size() == 3, "После разных решений о плате Марек объясняет, что известно по каждому делу")
+
+func _test_december_pedestrian_gate_requires_daren_visit() -> void:
+	var state := _december_checkpoint_fixture()
+	var before := state.to_data()
+	_expect(not DECEMBER.can_visit_barracks(state) and DECEMBER.visit_barracks(state).is_empty()
+		and state.to_data() == before and DECEMBER.continue_month(state),
+		"Разговор в казармах открывается только на третьей неделе")
+	before = state.to_data()
+	_expect(DECEMBER.can_visit_barracks(state)
+		and not DECEMBER.case_for(state, DECEMBER.THIRD_CASE).get("options", {}).has("pedestrian_wicket")
+		and DECEMBER.choose(state, DECEMBER.THIRD_CASE, "pedestrian_wicket").is_empty()
+		and _dossier_entry(state, "december_daren_note").is_empty() and state.to_data() == before,
+		"До разговора нельзя подписать приказ о калитке, подсказки ещё нет в досье")
+	var detained := WorldState.from_data(before)
+	var authority: Dictionary = detained.facts.get("court_authority", {})
+	authority["daren"] = {"status": "detained"}
+	detained.facts["court_authority"] = authority
+	var detained_before := detained.to_data()
+	var absent := WorldState.from_data(before)
+	absent.characters.erase("daren")
+	_expect(not DECEMBER.can_visit_barracks(detained) and DECEMBER.visit_barracks(detained).is_empty()
+		and detained.to_data() == detained_before and not DECEMBER.can_visit_barracks(absent)
+		and DECEMBER.visit_barracks(absent).is_empty(),
+		"При недоступном Дарене совет получить нельзя, остаются карты дежурства")
+	var note := DECEMBER.visit_barracks(state)
+	_expect(not note.is_empty() and DECEMBER.daren_note(state) == note
+		and _dossier_entry(state, "december_daren_note").get("text") == note
+		and DECEMBER.case_for(state, DECEMBER.THIRD_CASE).get("options", {}).has("pedestrian_wicket")
+		and state.state_treasury == before.get("state_treasury") and state.resources == before.get("resources"),
+		"Личный разговор сохраняет подсказку и открывает бесплатный пеший проход")
+	var visited := state.to_data()
+	state = WorldState.from_data(visited)
+	_expect(not DECEMBER.can_visit_barracks(state) and DECEMBER.visit_barracks(state).is_empty()
+		and DECEMBER.daren_note(state) == note and state.to_data() == visited
+		and not DECEMBER.choose(state, DECEMBER.THIRD_CASE, "pedestrian_wicket").is_empty()
+		and state.facts.get("december_gate_handover", {}).get("access") == "late_foot"
+		and state.state_treasury == visited.get("state_treasury"),
+		"Сохранённый разговор не проигрывается второй раз, калитка открывается без оплаты")
+
+func _test_december_shelter_records_actual_winter_addresses() -> void:
+	for route: Array in [[false, ""], [true, "sponsor_shifts"], [true, ""]]:
+		var state := _december_checkpoint_fixture("suspend_fee", false, route[0], route[1])
+		_expect(not DECEMBER.case_for(state, DECEMBER.SHELTER_CASE).has("options") and DECEMBER.continue_month(state),
+			"Сушильня закрывается только после перехода к третьей неделе")
+		if not route[0] or not route[1].is_empty():
+			_expect(DECEMBER.case_for(state, DECEMBER.SHELTER_CASE).is_empty(),
+				"Новое дело не выдумывает семьи и не повторяет уже назначенное жильё")
+			continue
+		_expect(DECEMBER.case_for(state, DECEMBER.SHELTER_CASE).has("options") and not DECEMBER.can_advance(state),
+			"Семьям можно помочь до решения основного дела, но это не заменяет приказ о воротах")
+		var before := state.to_data()
+		for option: Array in [["rent_dyers_house", 3, 0, 2], ["repair_old_guardroom", 0, 2, 2], ["keep_clinic_room", 0, 0, 1]]:
+			var branch := WorldState.from_data(before)
+			var gold := int(option[1])
+			var wood := int(option[2])
+			branch.state_treasury = maxi(0, gold - 1)
+			branch.resources["wood"] = maxi(0, wood - 1)
+			if gold > 0 or wood > 0:
+				var short := branch.to_data()
+				_expect(DECEMBER.choose(branch, DECEMBER.SHELTER_CASE, option[0]).is_empty() and branch.to_data() == short,
+					"При нехватке ресурса жильё ещё не записывают и ничего не списывают")
+			branch.state_treasury = gold
+			branch.resources["wood"] = wood
+			var grain := int(branch.resources["grain"])
+			_expect(not DECEMBER.choose(branch, DECEMBER.SHELTER_CASE, option[0]).is_empty()
+				and branch.state_treasury == 0 and int(branch.resources["wood"]) == 0
+				and int(branch.resources["grain"]) == grain and not DECEMBER.can_advance(branch),
+				"Каждое устройство жилья расходует только названный ресурс")
+			var receipt: Dictionary = branch.facts.get("december_shelter_after_drying", {})
+			var housed := int(option[3])
+			_expect(receipt.get("choice") == option[0] and int(receipt.get("housed_for_winter", 0)) == housed
+				and int(receipt.get("households_total", 0)) == 2
+				and receipt.get("temporary_until") == ("new_year" if housed == 1 else "")
+				and not branch.facts.has("december_household_order")
+				and not _dossier_entry(branch, "december_shelter_after_drying").is_empty(),
+				"Запись различает жильё до весны и временный ночлег, сохраняя прежний пропуск")
+			var pending := _december_obligation(branch, "Ночлег семей с севера")
+			_expect(pending.is_empty() if housed == 2 else pending.contains("Другую приняли до Нового года"),
+				"В списке остаётся ровно та просьба о жилье, которой ещё нужно решение")
+			var after := branch.to_data()
+			_expect(DECEMBER.choose(branch, DECEMBER.SHELTER_CASE, option[0]).is_empty() and branch.to_data() == after,
+				"Договор жилья и расходы записываются один раз")
+		_expect(not DECEMBER.choose(state, DECEMBER.THIRD_CASE, "handover_at_gate").is_empty(),
+			"Дежурство можно назначить независимо от просьбы о жилье")
+		var treasury := state.state_treasury
+		var stock := state.resources.duplicate(true)
+		var rural := state.factions["rural"] as FactionState
+		var disposition := rural.disposition
+		_expect(DECEMBER.advance(state) and DECEMBER.week(state) == 4
+			and state.facts.get("december_chapter", {}).get("shelter_missed", false)
+			and not state.facts.has("december_shelter_after_drying") and rural.disposition < disposition
+			and _december_obligation(state, "Ночлег семей с севера").contains("Сушильня теперь работает по ночам")
+			and state.state_treasury == treasury and state.resources == stock,
+			"При пропуске жилья открывается последняя неделя с ухудшением доверия и без выдуманной оплаты")
+		var after := state.to_data()
+		_expect(not DECEMBER.advance(state) and DECEMBER.choose(state, DECEMBER.SHELTER_CASE, "keep_clinic_room").is_empty()
+			and state.to_data() == after,
+			"Пропуск закрывает прошение и не применяет санкцию повторно")
+
+func _test_december_reserve_depends_on_gate_access_and_closes_once() -> void:
+	var endings: Array[String] = []
+	for route: Array in [["extend_watch", "late_service", 2], ["handover_at_gate", "until_bell", 3],
+		["emergency_bell", "emergency_only", 3], ["pedestrian_wicket", "late_foot", 3]]:
+		var state := _december_checkpoint_fixture("suspend_fee")
+		_expect(DECEMBER.continue_month(state), "Проверка зимнего запаса начинает третью неделю")
+		if route[0] == "pedestrian_wicket":
+			_expect(not DECEMBER.visit_barracks(state).is_empty(), "Пеший проход требует состоявшегося разговора")
+		_expect(not DECEMBER.choose(state, DECEMBER.THIRD_CASE, route[0]).is_empty()
+			and DECEMBER.advance(state) and DECEMBER.week(state) == DECEMBER.FINAL_WEEK,
+			"Размещение зимнего запаса открывается после фактического решения о ночном карауле")
+		var before := state.to_data()
+		var gate_record: Dictionary = state.facts.get("december_gate_handover", {}).duplicate(true)
+		var winter_round: Dictionary = state.facts.get("december_winter_round", {}).duplicate(true)
+		var toll: Dictionary = state.facts.get("december_night_toll", {}).duplicate(true)
+		for order: Array in [["rent_storehouse", route[2], 0, "relief_and_baker"],
+			["parish_reserve", 0, 3, "relief_only"], ["morning_deliveries", 0, 0, "daylight_deliveries"]]:
+			var branch := WorldState.from_data(before)
+			var gold := int(order[1])
+			var grain := int(order[2])
+			branch.state_treasury = maxi(0, gold - 1)
+			branch.resources["grain"] = maxi(0, grain - 1)
+			if gold > 0 or grain > 0:
+				var short := branch.to_data()
+				_expect(DECEMBER.choose(branch, DECEMBER.FINAL_CASE, order[0]).is_empty() and branch.to_data() == short,
+					"Зимний запас нельзя утвердить при недостаче объявленных денег или зерна")
+			branch.state_treasury = gold
+			branch.resources["grain"] = grain
+			var wood := int(branch.resources["wood"])
+			_expect(not DECEMBER.choose(branch, DECEMBER.FINAL_CASE, order[0]).is_empty()
+				and branch.state_treasury == 0 and int(branch.resources["grain"]) == 0
+				and int(branch.resources["wood"]) == wood and DECEMBER.can_advance(branch)
+				and DECEMBER.closing_scene(branch).is_empty(),
+				"Зимний запас списывает точную цену после выбора, а сцена ждёт окончания недели")
+			var receipt: Dictionary = branch.facts.get("december_winter_reserve", {})
+			_expect(receipt.get("choice") == order[0] and receipt.get("gate_access") == route[1]
+				and receipt.get("supply_access") == order[3] and receipt.get("through") == "first_january_week"
+				and branch.facts.get("december_gate_handover") == gate_record
+				and branch.facts.get("december_winter_round") == winter_round
+				and branch.facts.get("december_night_toll") == toll
+				and _december_obligation(branch, "Снабжение другого берега").contains("конца первой недели января")
+				and not _dossier_entry(branch, "december_winter_reserve").is_empty(),
+				"Январский запас хранит условия осмысленного выбора, не изменяя прошлые записи")
+			if order[0] == "parish_reserve" and route[1] == "until_bell":
+				var path := "user://test_december_reserve_%d.json" % OS.get_process_id()
+				_expect(CampaignSaveService.save_campaign(branch, path) == OK,
+					"Подписанное последнее распоряжение сохраняется до подведения итогов")
+				var loaded := CampaignSaveService.load_campaign(path)
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+				if loaded == null:
+					_expect(false, "Загрузка в конце декабря открывает незавершённую неделю")
+					continue
+				branch = loaded
+				_expect(DECEMBER.week(branch) == DECEMBER.FINAL_WEEK and DECEMBER.can_advance(branch)
+					and DECEMBER.closing_scene(branch).is_empty() and branch.state_treasury == 0
+					and int(branch.resources["grain"]) == 0
+					and branch.facts.get("december_winter_reserve") == JSON.parse_string(JSON.stringify(receipt)),
+					"Загрузка не списывает ресурсы повторно и хранит подготовленный запас")
+			_expect(DECEMBER.advance(branch) and DECEMBER.is_complete(branch) and DECEMBER.week(branch) == 4,
+				"После последнего распоряжения конец декабря достигается обычным ходом")
+			var scene := DECEMBER.closing_scene(branch)
+			if not scene.is_empty() and not endings.has(scene):
+				endings.append(scene)
+			var after := branch.to_data()
+			var restored := WorldState.from_data(after)
+			_expect(not scene.is_empty() and DECEMBER.closing_scene(restored) == scene
+				and not DECEMBER.can_continue(restored) and not DECEMBER.continue_month(restored)
+				and not DECEMBER.can_advance(restored) and not DECEMBER.advance(restored)
+				and DECEMBER.choose(restored, DECEMBER.FINAL_CASE, order[0]).is_empty()
+				and restored.to_data() == after,
+				"Эпилог переживает загрузку, не открывает пройденные дела и не берёт оплату снова")
+	_expect(endings.size() >= 3, "Три способа обеспечить жителей дают разные наблюдаемые развязки месяца")
+
+func _december_obligation(state: WorldState, title: String) -> String:
+	for entry: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
+		if entry.get("title") == title:
+			return str(entry.get("text", ""))
+	return ""
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()

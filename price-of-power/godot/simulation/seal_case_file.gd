@@ -12,6 +12,9 @@ const NOVEMBER_LODGING := preload("res://simulation/november_lodging_register.gd
 const DECEMBER_GATE := preload("res://simulation/december_gate.gd")
 const DECEMBER_HEARING := preload("res://simulation/december_hearing.gd")
 const DECEMBER_HOUSEHOLDS := preload("res://simulation/december_households.gd")
+const DECEMBER_GATE_REVIEW := preload("res://simulation/december_gate_review.gd")
+const DECEMBER_SHELTER := preload("res://simulation/december_shelter.gd")
+const DECEMBER_WINTER_WATCH := preload("res://simulation/december_winter_watch.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -164,12 +167,29 @@ static func _add_december_records(result: Array[Dictionary], state: WorldState) 
 		var arrival := str(receipt.get("arrival_text", ""))
 		if receipt.get("finished", false) and not arrival.is_empty():
 			result.append(_entry("Отчёт о декабрьской помощи", "Помощь подтверждена", arrival, "december_round_receipt"))
-	var toll: Dictionary = records.get(DECEMBER_HEARING.CASE_ID, {})
-	if not toll.is_empty():
-		result.append(_entry(str(toll["title"]), "Решение о ночном проходе", str(toll["outcome"]), "december_night_toll"))
-	var lodging: Dictionary = records.get(DECEMBER_HOUSEHOLDS.CASE_ID, {})
-	if not lodging.is_empty():
-		result.append(_entry(str(lodging["title"]), "Назначено место ночлега", str(lodging["outcome"]), "december_winter_guarantors"))
+	_add_december_record(result, records, DECEMBER_HEARING.CASE_ID, DECEMBER_HEARING.FACT, "Решение о ночном проходе")
+	_add_december_record(result, records, DECEMBER_HOUSEHOLDS.CASE_ID, "december_winter_guarantors", "Назначено место ночлега")
+	var daren_note := str(chapter.get("daren_note", ""))
+	if not daren_note.is_empty():
+		result.append(_entry("Записка Дарена о речных воротах", "Записано после разговора", daren_note, "december_daren_note"))
+	var gate_order: Dictionary = records.get(DECEMBER_GATE_REVIEW.CASE_ID, {})
+	if not gate_order.is_empty():
+		var finding := str(gate_order["outcome"])
+		var handover: Dictionary = state.facts.get(DECEMBER_GATE_REVIEW.FACT, {})
+		if handover.get("claim_evidence") == "neighbor_heard_lantern":
+			finding += "\n\nМарек записал показание соседки о старом сборе. Она слышала слова «за фонарь». Кому отдали монету, она не видела."
+		result.append(_entry(str(gate_order["title"]), "Установлен порядок передачи ключа", finding, DECEMBER_GATE_REVIEW.FACT))
+	var shelter: Dictionary = state.facts.get(DECEMBER_SHELTER.FACT, {})
+	var shelter_status := "Жильё закреплено до весны"
+	if shelter.get("temporary_until") == "new_year":
+		shelter_status = "Одной семье ещё нужен зимний адрес"
+	_add_december_record(result, records, DECEMBER_SHELTER.CASE_ID, DECEMBER_SHELTER.FACT, shelter_status)
+	_add_december_record(result, records, DECEMBER_WINTER_WATCH.CASE_ID, DECEMBER_WINTER_WATCH.FACT, "Назначен порядок снабжения")
+
+static func _add_december_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
+	var record: Dictionary = records.get(case_id, {})
+	if not record.is_empty():
+		result.append(_entry(str(record["title"]), status, str(record["outcome"]), entry_id))
 
 static func _add_november_records(result: Array[Dictionary], state: WorldState) -> void:
 	var chapter: Dictionary = state.facts.get("november_chapter", {})
