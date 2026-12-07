@@ -20,7 +20,7 @@ func available_workers() -> int:
 	return maxi(0, workforce_total - assigned)
 
 func can_start(state: WorldState, project_id: String) -> bool:
-	if not state.can_govern() or not PROJECTS.has(project_id) or active_projects.has(project_id): return false
+	if not state.can_govern() or not state.can_start_long_term_work() or not PROJECTS.has(project_id) or active_projects.has(project_id): return false
 	var project: Dictionary = PROJECTS[project_id]
 	return state.state_treasury >= int(project["gold"]) and int(state.resources.get("wood", 0)) >= int(project["wood"]) and int(state.resources.get("stone", 0)) >= int(project["stone"])
 

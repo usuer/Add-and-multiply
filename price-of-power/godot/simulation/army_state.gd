@@ -8,6 +8,7 @@ const BROKEN_MORALE: int = 24
 const BROKEN_UNITS_TO_WIN: int = 2
 const DEFENCE_ROUNDS_TO_WIN: int = 4
 const SURVIVING_DEFENDERS: int = 12
+const ENEMY_TARGET_ORDER := ["spears", "raiders", "bows"]
 
 const UNIT_NAMES: Dictionary = {"retinue": "Княжеская дружина", "archers": "Стрелки перевала", "cavalry": "Конные дозорные"}
 const ORDERS: Dictionary = {
@@ -100,7 +101,7 @@ func order_forecast(unit_id: String, order_id: String = "") -> Dictionary:
 	if not _can_order(unit_id, order):
 		return {}
 	var forecast: Dictionary = ORDER_FORECASTS[order]
-	var target_id := order_target_id(order)
+	var target_id := _active_order_target(order)
 	var target: Dictionary = enemy.get(target_id, {})
 	return {
 		"title": ORDERS[unit_id][order],
@@ -114,6 +115,15 @@ func order_forecast(unit_id: String, order_id: String = "") -> Dictionary:
 static func order_target_id(order_id: String) -> String:
 	var forecast: Dictionary = ORDER_FORECASTS.get(order_id, {})
 	return str(forecast.get("target_id", ""))
+
+func _active_order_target(order_id: String) -> String:
+	var preferred := order_target_id(order_id)
+	if preferred.is_empty() or _active_enemy_count(preferred) > 0:
+		return preferred
+	for unit_id: String in ENEMY_TARGET_ORDER:
+		if _active_enemy_count(unit_id) > 0:
+			return unit_id
+	return ""
 
 func ready_to_resolve() -> bool:
 	return status == BattleStatus.FIGHTING and waiting_unit_ids().is_empty()
@@ -137,7 +147,10 @@ func resolve_turn() -> bool:
 	if not ready_to_resolve(): return false
 	var enemy_losses := {"spears": 0, "raiders": 0, "bows": 0}
 	var friendly_losses := {"retinue": 0, "archers": 0, "cavalry": 0}
-	_apply_friendly_orders(enemy_losses, friendly_losses)
+	var order_targets := {}
+	for unit_id: String in pending_orders:
+		order_targets[unit_id] = _active_order_target(str(pending_orders[unit_id]))
+	_apply_friendly_orders(enemy_losses, friendly_losses, order_targets)
 	_apply_enemy_response(friendly_losses)
 	for unit_id: String in friendly:
 		friendly_losses[unit_id] = mini(int(friendly[unit_id]["count"]), int(friendly_losses[unit_id]))
@@ -157,7 +170,8 @@ func resolve_turn() -> bool:
 	supplies = maxi(0, supplies - 8)
 	battle_log.append({
 		"turn": turn, "friendly_losses": friendly_losses.duplicate(), "enemy_losses": enemy_losses.duplicate(),
-		"orders": pending_orders.duplicate(), "enemy_broken": broken_enemy_units(), "defence_rounds": defence_rounds
+		"orders": pending_orders.duplicate(), "order_targets": order_targets,
+		"enemy_broken": broken_enemy_units(), "defence_rounds": defence_rounds
 	})
 	pending_orders.clear()
 	if _total(friendly) <= 0 or _average_morale() <= 18:
@@ -174,11 +188,13 @@ func resolve_turn() -> bool:
 		turn += 1
 	return true
 
-func _apply_friendly_orders(enemy_losses: Dictionary, friendly_losses: Dictionary) -> void:
+func _apply_friendly_orders(enemy_losses: Dictionary, friendly_losses: Dictionary, order_targets: Dictionary) -> void:
 	for unit_id: String in pending_orders:
 		var order := str(pending_orders[unit_id])
 		var count := int(friendly[unit_id]["count"])
-		var target := order_target_id(order)
+		var target: String = order_targets[unit_id]
+		if target.is_empty() and not order_target_id(order).is_empty():
+			continue
 		match "%s:%s" % [unit_id, order]:
 			"retinue:shield": friendly_losses["retinue"] = maxi(0, int(friendly_losses["retinue"]) - 2)
 			"retinue:advance": enemy_losses[target] += maxi(2, count / 9)
@@ -203,8 +219,8 @@ func _apply_enemy_response(friendly_losses: Dictionary) -> void:
 	friendly_losses["cavalry"] += maxi(0, bow_pressure - 1)
 
 func _active_enemy_count(unit_id: String) -> int:
-	var unit: Dictionary = enemy[unit_id]
-	return int(unit["count"]) if int(unit["morale"]) > BROKEN_MORALE else 0
+	var unit: Dictionary = enemy.get(unit_id, {})
+	return int(unit.get("count", 0)) if int(unit.get("morale", 0)) > BROKEN_MORALE else 0
 
 func _has_defence_orders(orders: Dictionary) -> bool:
 	return (

@@ -131,6 +131,7 @@ static func can_advance(state: WorldState) -> bool:
 static func advance(state: WorldState) -> bool:
 	if not can_advance(state):
 		return false
+	state.finish_story_week()
 	var progress := _progress(state)
 	match week(state):
 		1:
@@ -155,6 +156,7 @@ static func advance(state: WorldState) -> bool:
 			if case_for(state, LATE_SHELTER_CASE).has("options"):
 				progress["late_housing_missed"] = true
 				_react_rural(state, -2, "Семьи снова встретили конец месяца без зимнего адреса.")
+			state.finish_story_month("january")
 			progress["finished"] = true
 	return true
 

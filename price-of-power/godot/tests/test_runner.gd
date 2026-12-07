@@ -201,9 +201,11 @@ func _initialize() -> void:
 	_test_may_sowing_waits_for_a_completed_april_and_real_work()
 	_test_may_boundary_visit_unlocks_an_agreement_without_inventing_title()
 	_test_may_work_and_settlement_preserve_the_spring_record()
+	_test_end_to_end_when_resources_run_out()
+	_test_city_work_resumes_on_actual_story_months()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 149 checks")
+		print("PASS Godot foundation: 151 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -5750,6 +5752,17 @@ func _test_army_uses_unit_specific_simultaneous_orders() -> void:
 	_expect(state.army.battle_log.size() == 1, "Ход должен оставлять понятный журнал потерь и приказов")
 	var restored := WorldState.from_data(state.to_data())
 	_expect(restored.army.battle_log.size() == 1, "Состояние незавершённого боя должно сохраняться")
+	_expect(restored.army.order_forecast("archers", "suppress").get("target_id") == "bows"
+		and int(restored.army.enemy["bows"]["count"]) > 0, "Пока вражеские стрелки держат строй, они остаются целью лучников")
+	restored.army.enemy["bows"]["morale"] = 10
+	var target: Variant = restored.army.order_forecast("archers", "suppress").get("target_id")
+	_expect(target == "spears", "После бегства вражеских стрелков прицел должен перейти на отряд в строю")
+	_expect(restored.army.issue_order("archers", "suppress") and restored.army.issue_order("retinue", "shield")
+		and restored.army.issue_order("cavalry", "flank") and restored.army.resolve_turn(),
+		"Перенос цели не отменяет исполнение одновременных приказов")
+	var round_report: Dictionary = restored.army.battle_log.back()
+	_expect(round_report["order_targets"].get("archers") == target and round_report["enemy_losses"].get("bows") == 0
+		and int(round_report["enemy_losses"].get(target, 0)) > 0, "Подсказка, анимация и журнал должны указывать на отряд, получивший залп")
 
 func _test_campaign_guide_tracks_real_actions() -> void:
 	var state := WorldState.new()
@@ -5881,10 +5894,20 @@ func _test_latest_save_preserves_the_manual_slot() -> void:
 	if damaged != null:
 		damaged.store_string("incomplete")
 		damaged.close()
+	_expect(CampaignSaveService.latest_save_path(manual_path, auto_path) == auto_path,
+		"Незавершённая запись не должна перекрывать рабочее старое сохранение")
+	damaged = FileAccess.open(manual_path, FileAccess.WRITE)
+	if damaged != null:
+		var damaged_data := earlier_branch.to_data()
+		damaged_data["calendar"] = "incomplete"
+		damaged_data[CampaignSaveService.SAVE_TIME_KEY] = str(int(Time.get_unix_time_from_system() * 1000000.0))
+		damaged.store_string(JSON.stringify(damaged_data))
+		damaged.close()
 	latest = CampaignSaveService.load_latest(manual_path, auto_path)
-	_expect(CampaignSaveService.latest_save_path(manual_path, auto_path) == auto_path
+	_expect(CampaignSaveService.load_campaign(manual_path) == null
+		and CampaignSaveService.latest_save_path(manual_path, auto_path) == auto_path
 		and latest != null and latest.state_treasury == 79,
-		"Повреждённый новый слот не должен перекрывать рабочее старое сохранение")
+		"Свежий слот с повреждённым календарём не должен перекрывать рабочее старое сохранение")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_path))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(auto_path))
 
@@ -5943,6 +5966,114 @@ func _spring_start_after_march(schedule: String = "carrier_survey", cart: String
 		and not MARCH.choose(state, MARCH.FINAL_CASE, schedule).is_empty(),
 		"Апрельская проверка начинает с действительно подписанного мартовского договора")
 	return state
+
+func _test_end_to_end_when_resources_run_out() -> void:
+	var state := WorldState.new()
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("partial")
+	_expect(state.opening_decision.resolve(state), "Кампания должна начинаться с обычного первого распоряжения")
+	while state.advance_period():
+		pass
+	state.state_treasury = 0
+	state.resources["grain"] = 0
+	state.resources["wood"] = 0
+
+	var autumn_steps := 0
+	while AUTUMN_COUNCIL.has_pending_business(state) and autumn_steps < 12:
+		var resolved := false
+		for entry: Dictionary in AUTUMN_COUNCIL.entries(state):
+			var choice := _first_available_choice(entry)
+			if not choice.is_empty():
+				resolved = not AUTUMN_COUNCIL.choose(state, entry["id"], choice).is_empty() or resolved
+		if not resolved and not AUTUMN_COUNCIL.advance_week(state):
+			break
+		autumn_steps += 1
+	if AUTUMN_COUNCIL.has_pending_business(state):
+		_expect(false, "С пустой казной должно оставаться решение для каждого сентябрьского дела")
+		return
+
+	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY]:
+		if not chapter.begin(state):
+			_expect(false, "После сохранения предыдущего месяца должна открываться глава «%s»" % chapter.TITLE)
+			return
+		for week_number in range(1, 5):
+			var case_id: String = chapter.current_case_id(state)
+			var choice := _first_available_choice(chapter.case_for(state, case_id))
+			if choice.is_empty() or chapter.choose(state, case_id, choice).is_empty() or not chapter.advance(state):
+				_expect(false, "Глава «%s», неделя %d требует недоступного распоряжения" % [chapter.TITLE, week_number])
+				return
+			if week_number == 2 and chapter in [OCTOBER, NOVEMBER, DECEMBER, JANUARY]:
+				var continued: bool = chapter.extend(state) if chapter in [OCTOBER, NOVEMBER] else chapter.continue_month(state)
+				if not continued:
+					_expect(false, "Середина главы «%s» должна позволять открыть третью неделю" % chapter.TITLE)
+					return
+		var closing: String = chapter.closing_scene(state)
+		state = _spring_reload(state, "full_campaign_%s" % chapter.FACT)
+		if state == null:
+			return
+		_expect(chapter.is_complete(state) and not closing.is_empty() and chapter.closing_scene(state) == closing,
+			"Загрузка сохраняет завершённую главу «%s»" % chapter.TITLE)
+	_expect(MAY.is_complete(state) and MAY.week(state) == 4 and MAY.year(state) == 1249 and not MAY.can_advance(state),
+		"Игрок может дойти от пролога до сохранённых итогов мая при пустой казне после лета")
+	state.state_treasury = 100
+	state.resources["wood"] = 100
+	state.resources["stone"] = 100
+	var finished := state.to_data()
+	_expect(not state.can_start_long_term_work() and not state.development.start(state, "school")
+		and not state.technology.start(state, "crop_rotation") and state.to_data() == finished,
+		"После окончания мая свободные деньги и материалы нельзя потратить на проекты без следующего хода")
+
+func _test_city_work_resumes_on_actual_story_months() -> void:
+	var state := WorldState.new()
+	state.opening_decision.choose_funeral("modest")
+	state.opening_decision.choose_grain("partial")
+	state.opening_decision.resolve(state)
+	while state.advance_period():
+		pass
+	_expect(not AUTUMN_COUNCIL.choose(state, "court", "copy_shift_orders").is_empty(),
+		"Строительство и исследование продолжаются после реальных летних решений")
+	if not state.development.start(state, "school") or not state.development.change_workers("school", 25) \
+			or not state.technology.start(state, "crop_rotation") or not OCTOBER.begin(state):
+		_expect(false, "Перед открытием октября должны быть доступны стройка, рабочие и исследование")
+		return
+	var september := state.city_work_report("september").duplicate()
+	var september_research := state.technology.progress
+	_expect(september.size() == 2 and int(state.development.active_projects["school"]["progress"]) == 35
+		and september_research == state.technology.monthly_output(state) and not OCTOBER.begin(state),
+		"Переход из сентября один раз учитывает рабочих и продвижение исследования")
+	state.incapacitated_periods = 2
+	state.ruler_fatigue = 95
+	state.ruler_health = 35
+	_play_october_first_half(state, "double_sign")
+	state = _spring_reload(state, "october_work_midpoint")
+	if state == null:
+		return
+	_expect(state.can_govern() and state.ruler_health > 35 and state.ruler_fatigue < 95,
+		"Две обычные сюжетные недели дают больному князю восстановиться и вернуться к личным решениям")
+	_expect(state.city_work_report("september") == september and state.city_work_report("october").is_empty()
+		and int(state.development.active_projects["school"]["progress"]) == 35 and state.technology.progress == september_research,
+		"Середина октября и загрузка сохраняют прежний прогресс, до конца месяца нового начисления нет")
+	if not OCTOBER.extend(state) or not _spring_complete_week(OCTOBER, state, "rotation") \
+			or not _spring_complete_week(OCTOBER, state, "guard_reserve"):
+		_expect(false, "Ежемесячный отчёт должен появляться после обычных решений третьей и четвёртой недель")
+		return
+	var october := state.city_work_report("october").duplicate()
+	var october_research := state.technology.progress
+	_expect(october.size() == 2 and not state.development.active_projects.has("school")
+		and int(state.development.levels["school"]) == 1 and october_research > september_research,
+		"Полное завершение октября заканчивает школу и продвигает исследование")
+	state = _spring_reload(state, "october_work_finished")
+	if state == null:
+		return
+	_expect(not OCTOBER.advance(state) and state.city_work_report("october") == october
+		and state.development.completed_history.size() == 1 and state.technology.progress == october_research,
+		"Загрузка конца октября не тратит второй месяц на ту же стройку и исследование")
+
+func _first_available_choice(entry: Dictionary) -> String:
+	for choice: String in entry.get("options", {}):
+		if entry["options"][choice].get("enabled", true):
+			return choice
+	return ""
 
 func _spring_complete_week(chapter: GDScript, state: WorldState, choice_id: String) -> bool:
 	var case_id: String = chapter.current_case_id(state)
@@ -6216,6 +6347,10 @@ func _test_may_boundary_visit_unlocks_an_agreement_without_inventing_title() -> 
 func _test_may_work_and_settlement_preserve_the_spring_record() -> void:
 	var source := _spring_may_at_boundary()
 	var archive := _spring_archive(source, true)
+	var open_housing := CHAPTER_OBLIGATIONS.entries(source).filter(
+		func(entry: Dictionary) -> bool: return entry.get("title") == "Второй дом на Речной улице")
+	_expect(open_housing.size() == 1 and str(open_housing[0]["text"]).contains("до конца мая"),
+		"Пока май продолжается, временная комната остаётся у семьи до конца месяца")
 	for land_option: String in ["restore_old_line", "witness_line_agreement"]:
 		var land_state := WorldState.from_data(source.to_data())
 		if land_option == "witness_line_agreement":
@@ -6253,6 +6388,19 @@ func _test_may_work_and_settlement_preserve_the_spring_record() -> void:
 					branch = _spring_reload(branch, "may_ending")
 					if branch == null:
 						continue
+				var obligations := CHAPTER_OBLIGATIONS.entries(branch)
+				var expired_housing := obligations.filter(
+					func(entry: Dictionary) -> bool: return entry.get("title") == "Второй дом на Речной улице")
+				_expect(expired_housing.size() == 1 and str(expired_housing[0]["text"]).contains("закончились")
+					and str(expired_housing[0]["text"]).contains("Новый ночлег семье не подтвердили"),
+					"После окончания мая в обязательствах виден истёкший срок, пока у семьи нет нового адреса")
+				if land_option == "restore_old_line":
+					var land_review := obligations.filter(func(entry: Dictionary) -> bool:
+						return entry.get("title") in ["Граница пашни", "Временное пользование полосой"])
+					_expect(land_review.size() == 1 and land_review[0]["title"] == "Граница пашни"
+						and str(land_review[0]["text"]).contains("вторую неделю июня")
+						and _dossier_entry(branch, MAY_RIGHTS.FACT).get("status") == "Разбор назначили на вторую неделю июня",
+						"Одно июньское разбирательство должно быть одним обязательством с тем же сроком в досье")
 				var after := branch.to_data()
 				_expect(not ending.is_empty() and MAY.closing_scene(branch) == ending and MAY.week(branch) == MAY.FINAL_WEEK
 					and MAY.entries(branch).size() == 4 and not MAY.begin(branch) and not MAY.advance(branch)

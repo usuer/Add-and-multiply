@@ -111,12 +111,13 @@ func refresh(army: ArmyState, selected_unit: String = "") -> void:
 func play_turn(turn_record: Dictionary) -> void:
 	if _army == null: return
 	var orders: Dictionary = turn_record.get("orders", {})
+	var targets: Dictionary = turn_record.get("order_targets", {})
 	for unit_id: String in orders:
 		var order := str(orders[unit_id])
 		if order in ["advance", "flank", "charge"]:
 			_animate_movement(unit_id, order)
 		elif unit_id == "archers" and order in ["volley", "suppress"]:
-			_animate_arrows(ArmyState.order_target_id(order))
+			_animate_arrows(str(targets.get(unit_id, ArmyState.order_target_id(order))))
 	var friendly_losses: Dictionary = turn_record.get("friendly_losses", {})
 	for unit_id: String in friendly_losses:
 		if int(friendly_losses[unit_id]) > 0: _flash_casualties(_friendly_buttons.get(unit_id))
@@ -147,7 +148,8 @@ func _movement_offset(group: Control, kind: String) -> Vector2:
 func _animate_arrows(target_id: String) -> void:
 	var source: TextureButton = _friendly_buttons.get("archers")
 	var target: Control = _enemy_sprites.get(target_id)
-	if source == null or target == null or not source.visible or not target.visible: return
+	if source == null or target == null or source.size.x <= 0.0 or target.size.x <= 0.0:
+		return
 	var start := source.position + Vector2(source.size.x, source.size.y - CAPTION_HEIGHT) * 0.5
 	var finish := target.position + Vector2(target.size.x, target.size.y - CAPTION_HEIGHT) * 0.5
 	for index in range(7):
@@ -206,7 +208,11 @@ func _layout_units() -> void:
 		var label: Label = _enemy_labels[unit_id]
 		var count := int(unit.get("count", 0))
 		_layout_group(sprite, label, unit_id, count, 3, column, false)
-		label.text = "%s\nБойцов: %d" % [unit.get("name", unit_id), count]
+		var routed := int(unit.get("morale", 0)) <= ArmyState.BROKEN_MORALE
+		var detail := "Вышли из боя" if routed else "Бойцов: %d" % count
+		label.text = "%s\n%s" % [unit.get("name", unit_id), detail]
+		var figures: Control = _figure_layers[unit_id]
+		figures.modulate.a = 0.42 if routed else 1.0
 		_set_caption_style(label, Color("662e26"), Color("cc8570"))
 		column += 1
 	_update_order_forecast()

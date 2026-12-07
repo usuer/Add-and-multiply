@@ -27,6 +27,8 @@ static func can_begin(state: WorldState) -> bool:
 static func begin(state: WorldState) -> bool:
 	if not can_begin(state):
 		return false
+	state.finish_story_week()
+	state.finish_story_month("september")
 	state.facts[FACT] = {"week": 1, "records": {}}
 	return true
 
@@ -172,6 +174,7 @@ static func can_advance(state: WorldState) -> bool:
 static func advance(state: WorldState) -> bool:
 	if not can_advance(state):
 		return false
+	state.finish_story_week()
 	var progress := _progress(state)
 	match week(state):
 		1:
@@ -194,6 +197,7 @@ static func advance(state: WorldState) -> bool:
 			progress["week"] = FINAL_WEEK
 		FINAL_WEEK:
 			WINTER_STORE.finish(state)
+			state.finish_story_month("october")
 			progress["finished"] = true
 	return true
 

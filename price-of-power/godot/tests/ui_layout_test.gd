@@ -187,7 +187,8 @@ func _run() -> void:
 	await _check_october_opening(app, state)
 	app.call("_open_secretary")
 	await _check_common_desktop_sizes(app)
-	_check_exit_confirmation(app)
+	await _check_exit_confirmation(app)
+	await _check_new_campaign_confirmation(app)
 	app.call("_on_illustrated_building_selected", &"castle")
 	app.call("_open_character_dialogue", "spouse")
 	app.call("_on_new_campaign")
@@ -4425,6 +4426,9 @@ func _check_spring_chapters(app: Node, state: WorldState, year: int) -> void:
 	_check_december_panel_fit(app, "итоги мая")
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("MayClosingScene") as Label
+	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
+	if end_notice == null or not end_notice.text.contains("завершает доступную часть летописи"):
+		failures.append("В итогах мая должно быть видно, где заканчивается доступная часть игры")
 	if closing == null or closing.text != finale or not MAY_CHAPTER.is_complete(loaded) or MAY_CHAPTER.can_advance(loaded) \
 		or date.text != "4-я неделя мая · %d" % year or cases.text != "Дела мая" \
 		or JSON.stringify([loaded.facts["march_chapter"], loaded.facts["march_crossing_agreement"]]) != march \
@@ -4439,6 +4443,48 @@ func _check_spring_chapters(app: Node, state: WorldState, year: int) -> void:
 		var introduction := app.get("secretary_introduction") as Label
 		if introduction.text != "4-я неделя %s · %d" % [page[1], year] or date.text != "4-я неделя мая · %d" % year:
 			failures.append("Архив за %s должен показать собственную дату, сохранив текущий месяц на карте" % page[1])
+	await _check_may_archive_management(app, loaded)
+
+func _check_may_archive_management(app: Node, campaign: WorldState) -> void:
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var map := app.get("illustrated_map") as Control
+	var school: Button = (map.get("_markers") as Dictionary).get("school")
+	if school == null or school.disabled:
+		failures.append("После итогов мая игрок должен по-прежнему иметь доступ к школе с карты")
+		return
+	var before := campaign.to_data()
+	_click(school.get_global_rect().get_center())
+	await process_frame
+	await process_frame
+	var location := app.get("location_scene") as Control
+	if not location.visible or location.get("location_id") != "school":
+		failures.append("Завершённая глава должна сохранять привычный переход с карты к школе")
+		return
+	var manage := _find_button(location, "Управление местом")
+	if manage == null or not manage.is_visible_in_tree() or manage.disabled:
+		failures.append("После итогов мая сведения о школе должны оставаться доступны")
+		return
+	_click(manage.get_global_rect().get_center())
+	await process_frame
+	if not (app.get("building_panel") as Control).visible:
+		failures.append("Просмотр сведений о школе должен открывать панель управления")
+	var actions := app.get("building_actions") as Control
+	for caption in ["Начать строительство", "Исследовать", "Осмотреть объект"]:
+		var button := _find_button(actions, caption)
+		if button != null and button.is_visible_in_tree() and not button.disabled:
+			failures.append("После итогов мая действие «%s» не должно менять итоговую кампанию" % caption)
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if campaign.to_data() != before:
+		failures.append("Просмотр городской локации после мая не должен менять состояние кампании")
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	_click((app.get("cases_button") as Button).get_global_rect().get_center())
+	await process_frame
 
 func _begin_spring_month(app: Node, state: WorldState, chapter: GDScript, key: String, month: String, genitive: String, year: int) -> bool:
 	var body := app.get("secretary_case_body") as Control
@@ -4983,6 +5029,45 @@ func _check_exit_confirmation(app: Node) -> void:
 	app.call("_cancel_exit_confirmation")
 	if bool(app.get("exit_confirmation")) or button.text != "Выход":
 		failures.append("Отмена подтверждения должна возвращать обычную кнопку выхода")
+	app.call("_on_exit_requested")
+	await create_timer(1.6).timeout
+	app.call("_cancel_exit_confirmation")
+	app.call("_on_exit_requested")
+	await create_timer(2.6).timeout
+	if not bool(app.get("exit_confirmation")):
+		failures.append("Истёкшее подтверждение выхода не должно отменять следующее раньше срока")
+	app.call("_cancel_exit_confirmation")
+
+func _check_new_campaign_confirmation(app: Node) -> void:
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var new_button := _find_button(app, "Новая")
+	if new_button == null or not new_button.is_visible_in_tree():
+		failures.append("Кнопка новой кампании должна быть доступна на карте")
+		return
+	var old := app.get("state") as WorldState
+	_click(new_button.get_global_rect().get_center())
+	await process_frame
+	if not bool(app.get("new_campaign_confirmation")) or app.get("state") != old:
+		failures.append("Первое нажатие новой кампании должно ждать подтверждения")
+		return
+	_click((app.get("menu_button") as Button).get_global_rect().get_center())
+	await process_frame
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if bool(app.get("new_campaign_confirmation")):
+		failures.append("После открытия другого меню подтверждение новой кампании должно отменяться")
+	_click(new_button.get_global_rect().get_center())
+	await process_frame
+	if app.get("state") != old or not bool(app.get("new_campaign_confirmation")):
+		failures.append("После возврата из меню первое нажатие новой кампании не должно начинать заново")
+		return
+	_click(new_button.get_global_rect().get_center())
+	await process_frame
+	if app.get("state") == old or not (app.get("intro_overlay") as Control).visible:
+		failures.append("Два последовательных нажатия должны открывать пролог новой кампании")
 
 func _check_pause_menu(app: Node) -> void:
 	var overlay := app.get("pause_overlay") as Control

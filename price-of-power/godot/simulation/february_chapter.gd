@@ -110,6 +110,7 @@ static func can_advance(state: WorldState) -> bool:
 static func advance(state: WorldState) -> bool:
 	if not can_advance(state):
 		return false
+	state.finish_story_week()
 	var progress := _progress(state)
 	var current_week := week(state)
 	if current_week == 1:
@@ -117,6 +118,7 @@ static func advance(state: WorldState) -> bool:
 		TRIAL.finish(state)
 		progress["trial_changes"] = _changes_since(state, before)
 	if current_week == FINAL_WEEK:
+		state.finish_story_month("february")
 		progress["finished"] = true
 	else:
 		progress["week"] = current_week + 1

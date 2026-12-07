@@ -17,10 +17,16 @@ mkdir -p "$build_dir"
 release_dir="$(mktemp -d "$build_dir/.release.XXXXXX")"
 trap 'rm -rf -- "$release_dir"' EXIT
 
+run_isolated_godot() {
+  local profile
+  profile="$(mktemp -d "$release_dir/profile.XXXXXX")" || return 1
+  XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache" XDG_DATA_HOME="$profile/data" godot "$@"
+}
+
 godot --headless --path "$project_dir" --import
 for suite in test_runner ui_layout_test; do
   suite_log="$release_dir/$suite.log"
-  if ! godot --headless --path "$project_dir" --script "res://tests/$suite.gd" > "$suite_log" 2>&1 ||
+  if ! run_isolated_godot --headless --path "$project_dir" --script "res://tests/$suite.gd" > "$suite_log" 2>&1 ||
      grep -Eq '^SCRIPT ERROR:|Parse Error:' "$suite_log"; then
     cat "$suite_log" >&2
     exit 1
@@ -30,7 +36,7 @@ done
 
 check_launch() {
   local log="$release_dir/launch.log"
-  if ! (cd "$release_dir" && godot --headless --verbose --quit-after 10 "$@") > "$log" 2>&1 ||
+  if ! (cd "$release_dir" && run_isolated_godot --headless --verbose --quit-after 10 "$@") > "$log" 2>&1 ||
      ! grep -Eq 'Loading resource: res://app/app_root\.(gdc?|tscn)$' "$log" ||
      grep -Eq '^(ERROR|SCRIPT ERROR):' "$log"; then
     cat "$log" >&2
@@ -39,6 +45,8 @@ check_launch() {
 }
 
 build_windows() {
+  local archive="$release_dir/Price-of-Power-Windows.zip"
+  local extracted="$release_dir/Цена власти Windows"
   if ! godot --headless --path "$project_dir" --export-release "Windows" "$release_dir/Price-of-Power.exe"; then
     printf 'Windows export failed. Check whether the templates for this Godot version are installed.\n' >&2
     return 1
@@ -47,7 +55,6 @@ build_windows() {
     printf 'Windows export did not produce both the executable and the resource pack.\n' >&2
     return 1
   fi
-  check_launch --main-pack "$release_dir/Price-of-Power.pck" || return 1
   printf '%s\n' \
     'ЦЕНА ВЛАСТИ — WINDOWS' \
     '' \
@@ -55,14 +62,19 @@ build_windows() {
     'Требуется Windows 10/11 x64. Интернет не нужен.' > "$release_dir/README-RU.txt" || return 1
   (
     cd "$release_dir" &&
-    zip -q -9 Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt &&
-    unzip -tq Price-of-Power-Windows.zip
-  )
+    zip -q -9 "$archive" Price-of-Power.exe Price-of-Power.pck README-RU.txt
+  ) || return 1
+  unzip -tq "$archive" && unzip -q "$archive" -d "$extracted" || return 1
+  if [[ ! -s "$extracted/Price-of-Power.exe" || ! -s "$extracted/Price-of-Power.pck" ]]; then
+    printf 'The Windows archive is missing the executable or the resource pack.\n' >&2
+    return 1
+  fi
+  check_launch --main-pack "$extracted/Price-of-Power.pck"
 }
 
 build_project_zip() {
   local archive="$release_dir/Price-of-Power-Godot-Project.zip"
-  local extracted="$release_dir/imported-project"
+  local extracted="$release_dir/Цена власти Godot"
   (
     cd "$project_dir"
     zip -q -r -9 "$archive" .gitignore project.godot export_presets.cfg README.md app assets persistence simulation tests world

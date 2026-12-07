@@ -166,6 +166,7 @@ static func can_advance(state: WorldState) -> bool:
 static func advance(state: WorldState) -> bool:
 	if not can_advance(state):
 		return false
+	state.finish_story_week()
 	var progress := _progress(state)
 	match week(state):
 		1:
@@ -185,6 +186,7 @@ static func advance(state: WorldState) -> bool:
 				progress["lodging_missed"] = true
 				(state.factions["rural"] as FactionState).react(state.calendar.cycle, -2,
 					"У ворот ждали решения о поручителях. Без него предложенные комнаты отдали другим.")
+			state.finish_story_month("november")
 			progress["finished"] = true
 	return true
 

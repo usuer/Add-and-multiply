@@ -316,7 +316,7 @@ static func _add_april_records(result: Array[Dictionary], state: WorldState) -> 
 	var homes: Dictionary = state.facts.get(APRIL_RIVER_HOMES.FACT, {})
 	var homes_status := "Обе семьи вернулись в свои дома"
 	if int(homes.get("repair_pending", 0)) > 0:
-		homes_status = "Одна семья остаётся во временной комнате"
+		homes_status = "Одной семье дали временную комнату"
 	_add_chapter_record(result, records, APRIL_RIVER_HOMES.CASE_ID, APRIL_RIVER_HOMES.FACT, homes_status)
 	_add_chapter_record(result, records, APRIL_SOWING_PACT.CASE_ID, APRIL_SOWING_PACT.FACT, "Условия начала сева согласовали")
 
@@ -335,8 +335,10 @@ static func _add_may_records(result: Array[Dictionary], state: WorldState) -> vo
 	var land_status := "Условия пользования землёй записали"
 	if land.get("boundary_confirmed", false):
 		land_status = "Границу подтвердили"
+	elif land.get("rule") == "restore_old_line" and land.get("temporary_until") == "second_june_week":
+		land_status = "Разбор назначили на вторую неделю июня"
 	elif land.get("temporary_until") == "second_june_week":
-		land_status = "Заключили временное соглашение до июня"
+		land_status = "Записали срок временного порядка до конца второй недели июня"
 	_add_chapter_record(result, records, MAY_LAND_RIGHTS.CASE_ID, MAY_LAND_RIGHTS.FACT, land_status)
 	_add_chapter_record(result, records, MAY_COMMON_WORK.CASE_ID, MAY_COMMON_WORK.FACT, "Общие работы подтвердили")
 	_add_chapter_record(result, records, MAY_SETTLEMENT.CASE_ID, MAY_SETTLEMENT.FACT, "Срок содержания полевой дороги записали")

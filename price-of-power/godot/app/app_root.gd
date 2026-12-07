@@ -305,9 +305,13 @@ var interface_root: VBoxContainer
 var modal_shade: ColorRect
 var panel_tween: Tween
 var selected_army_unit: String = "retinue"
+var new_campaign_button: Button
+var confirmation_timer: Timer
 var new_campaign_confirmation: bool = false
 var exit_confirmation: bool = false
+var exit_confirmation_message: String = ""
 
+const NEW_CAMPAIGN_PROMPT := "Нажмите ещё раз, чтобы начать новую кампанию. Ручное сохранение останется доступно."
 const PEOPLE_ORDER: Array[String] = ["spouse", "sister", "secretary", "radomir", "daren", "borin", "zlata", "miron", "aglaia", "tikhon", "savva", "vardan"]
 const PEOPLE_ROLES: Dictionary = {
 	"spouse": "Княгиня, жена и распорядительница семейного двора",
@@ -326,6 +330,11 @@ const PEOPLE_ROLES: Dictionary = {
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	confirmation_timer = Timer.new()
+	confirmation_timer.one_shot = true
+	confirmation_timer.wait_time = 4.0
+	confirmation_timer.timeout.connect(_cancel_confirmations)
+	add_child(confirmation_timer)
 	_create_audio_feedback()
 	_create_environment()
 	_create_capital_placeholder()
@@ -337,6 +346,16 @@ func _ready() -> void:
 		_show_pause_menu()
 	elif not state.guide.prologue_seen or not state.guide.intro_seen:
 		_show_intro()
+
+func _input(event: InputEvent) -> void:
+	if not new_campaign_confirmation:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index != MOUSE_BUTTON_LEFT or not new_campaign_button.get_global_rect().has_point(event.position):
+			_cancel_new_campaign_confirmation()
+	elif event is InputEventKey and event.pressed:
+		if get_viewport().gui_get_focus_owner() != new_campaign_button or not event.is_action("ui_accept"):
+			_cancel_new_campaign_confirmation()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -549,8 +568,12 @@ func _create_ui() -> void:
 	advance_button.custom_minimum_size = Vector2(170, 44)
 	advance_button.pressed.connect(_on_advance_period)
 	header_row.add_child(advance_button)
+	new_campaign_button = Button.new()
+	new_campaign_button.text = "Новая"
+	new_campaign_button.custom_minimum_size = Vector2(64, 44)
+	new_campaign_button.pressed.connect(_on_new_campaign)
+	header_row.add_child(new_campaign_button)
 	for item: Dictionary in [
-		{"text": "Новая", "callable": _on_new_campaign},
 		{"text": "Сохр.", "callable": _on_save},
 		{"text": "Загр.", "callable": _show_load_slots}
 	]:
@@ -815,13 +838,14 @@ func _toggle_pause_menu() -> void:
 		_show_pause_menu()
 
 func _show_pause_menu() -> void:
-	_cancel_exit_confirmation()
+	_cancel_confirmations()
 	_refresh_fullscreen_caption()
 	pause_previous_focus = get_viewport().gui_get_focus_owner()
 	pause_overlay.visible = true
 	_show_pause_main()
 
 func _show_pause_main() -> void:
+	_cancel_exit_confirmation()
 	pause_slots.hide()
 	pause_main.show()
 	pause_title.text = "Арденская летопись" if startup_menu else "Игровое меню"
@@ -833,7 +857,7 @@ func _show_pause_main() -> void:
 	_set_pause_focus(pause_main)
 
 func _hide_pause_menu() -> void:
-	_cancel_exit_confirmation()
+	_cancel_confirmations()
 	pause_overlay.visible = false
 	if is_instance_valid(pause_previous_focus) and pause_previous_focus.is_visible_in_tree():
 		pause_previous_focus.grab_focus()
@@ -2395,6 +2419,7 @@ func _add_october_chapter() -> void:
 			var receipt := _available_record_link("october_flour_receipt")
 			if not receipt.is_empty():
 				_add_secretary_button(receipt["caption"], _set_seal_dossier.bind(true, "october_chapter", receipt["id"]))
+			_add_city_work_report("october")
 	elif OCTOBER_CHAPTER.can_advance(state):
 		if optional_pending:
 			var pending_text: String = {
@@ -2405,6 +2430,8 @@ func _add_october_chapter() -> void:
 			_add_secretary_text(pending_text, Color("d9bd72"))
 		var next := "Подвести итог октября" if current_week in [2, OCTOBER_CHAPTER.FINAL_WEEK] else "К следующей неделе октября"
 		_add_secretary_button(next, _advance_october_chapter)
+	if current_week == 1:
+		_add_city_work_report("september")
 	for message: String in OCTOBER_CHAPTER.missed_requests(state):
 		_add_secretary_text(message, Color("d9bd72"))
 	if not previous_cases.is_empty():
@@ -2580,6 +2607,8 @@ func _add_november_chapter() -> void:
 			_add_secretary_button("Начать декабрь", _begin_december_chapter)
 		elif DECEMBER_CHAPTER.is_started(state):
 			_add_secretary_page_link("К делам декабря", "december_chapter")
+		if current_week == NOVEMBER_CHAPTER.FINAL_WEEK:
+			_add_city_work_report("november")
 	var arrival := ""
 	match current_week:
 		2: arrival = NOVEMBER_CHAPTER.frost_arrival(state)
@@ -2707,6 +2736,8 @@ func _add_december_chapter() -> void:
 			_add_secretary_button("Начать январь", _begin_january_chapter).name = "JanuaryBegin"
 		elif JANUARY_CHAPTER.is_started(state):
 			_add_secretary_page_link("К делам января", "january_chapter")
+		if current_week == DECEMBER_CHAPTER.FINAL_WEEK:
+			_add_city_work_report("december")
 	elif current_week == 2:
 		var arrival := DECEMBER_CHAPTER.round_arrival(state)
 		if not arrival.is_empty():
@@ -2801,6 +2832,8 @@ func _add_january_chapter() -> void:
 			_add_secretary_button("Начать февраль", _begin_month_chapter.bind("february")).name = "FebruaryBegin"
 		elif FEBRUARY_CHAPTER.is_started(state):
 			_add_secretary_page_link("К делам февраля", "february_chapter")
+		if current_week == JANUARY_CHAPTER.FINAL_WEEK:
+			_add_city_work_report("january")
 	elif current_week == 2:
 		_add_secretary_text(JANUARY_CHAPTER.arrival(state)).name = "JanuaryArrival"
 		_add_case_changes(JANUARY_CHAPTER.delivery_changes(state))
@@ -2912,6 +2945,9 @@ func _add_month_chapter(month: String) -> void:
 				_add_secretary_button("Начать " + str(next_page["month"]), _begin_month_chapter.bind(next_month)).name = next_month.capitalize() + "Begin"
 			elif next_chapter.is_started(state):
 				_add_secretary_page_link("К делам " + str(next_page["month_genitive"]), next_month + "_chapter")
+		elif month == "may":
+			_add_secretary_text("Май завершает доступную часть летописи. Решения и открытые дела можно перечитать.", Color("d9bd72")).name = "CampaignEndNotice"
+		_add_city_work_report(month)
 	elif chapter.week(state) == 2:
 		_add_secretary_text(chapter.arrival(state)).name = page["arrival_name"]
 		_add_case_changes(chapter.trial_changes(state))
@@ -2927,6 +2963,16 @@ func _add_month_chapter(month: String) -> void:
 	var history: Array[Dictionary] = chapter.entries(state).filter(func(item: Dictionary) -> bool: return item.has("record"))
 	_add_chapter_history(history, func(case_id: String): _open_month_chapter_case(month, case_id))
 	_add_secretary_page_link(page["previous_label"], str(page["previous"]) + "_chapter")
+
+func _add_city_work_report(month: String) -> void:
+	var report := state.city_work_report(month)
+	if report.is_empty():
+		return
+	var lines := PackedStringArray()
+	for item: Variant in report:
+		lines.append(str(item))
+	_add_secretary_text("Городские работы", Color("d9bd72"))
+	_add_secretary_text("\n".join(lines)).name = "CityWorkReport"
 
 func _open_month_chapter_case(month: String, case_id: String) -> void:
 	if not secretary_panel.visible:
@@ -3494,6 +3540,7 @@ func _refresh_building_actions() -> void:
 	else:
 		var inspect_button := Button.new()
 		inspect_button.text = "Осмотреть объект"
+		inspect_button.disabled = not state.can_start_long_term_work()
 		inspect_button.pressed.connect(_inspect_selected_building)
 		building_actions.add_child(inspect_button)
 
@@ -3549,21 +3596,33 @@ func _add_development_actions(project_id: String) -> void:
 	heading.text = "%s · уровень %d" % [definition["title"], level]
 	heading.modulate = Color("d9bd72")
 	building_actions.add_child(heading)
+	var can_plan_work := state.can_start_long_term_work()
+	if not can_plan_work:
+		var archive := Label.new()
+		archive.text = "Летопись завершена. Здесь можно посмотреть состояние работ."
+		archive.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		building_actions.add_child(archive)
 	if state.development.active_projects.has(project_id):
 		var project: Dictionary = state.development.active_projects[project_id]
+		var workers := int(project["workers"])
 		var progress := Label.new()
-		progress.text = "Ход работ: %d/%d · работников %d · свободно %d" % [project["progress"], project["target"], project["workers"], state.development.available_workers()]
+		progress.text = "Ход работ: %d/%d · работников %d" % [project["progress"], project["target"], workers]
+		if can_plan_work:
+			var months := ceili(float(int(project["target"]) - int(project["progress"])) / maxi(1, workers))
+			progress.text += "\nПримерно %d мес. при текущем темпе" % months if workers > 0 else "\nРаботы ждут назначения работников"
+			progress.text += " · свободно %d" % state.development.available_workers()
 		progress.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(progress)
-		var workforce := HBoxContainer.new()
-		building_actions.add_child(workforce)
-		for delta: int in [-5, 5]:
-			var button := Button.new()
-			button.text = "−5 работников" if delta < 0 else "+5 работников"
-			button.disabled = (delta < 0 and int(project["workers"]) < 5) or (delta > 0 and state.development.available_workers() < 5)
-			button.pressed.connect(_change_project_workers.bind(project_id, delta))
-			workforce.add_child(button)
-	else:
+		if can_plan_work:
+			var workforce := HBoxContainer.new()
+			building_actions.add_child(workforce)
+			for delta: int in [-5, 5]:
+				var button := Button.new()
+				button.text = "−5 работников" if delta < 0 else "+5 работников"
+				button.disabled = (delta < 0 and workers < 5) or (delta > 0 and state.development.available_workers() < 5)
+				button.pressed.connect(_change_project_workers.bind(project_id, delta))
+				workforce.add_child(button)
+	elif can_plan_work:
 		var start := Button.new()
 		start.text = "Начать строительство\n" + RESOURCE_PRICE.caption(definition)
 		var shortfall := RESOURCE_PRICE.shortfall(definition, state.resources.merged({"gold": state.state_treasury}))
@@ -3582,7 +3641,7 @@ func _start_project(project_id: String) -> void:
 		_refresh_building_actions()
 
 func _change_project_workers(project_id: String, delta: int) -> void:
-	if state.development.change_workers(project_id, delta):
+	if state.can_start_long_term_work() and state.development.change_workers(project_id, delta):
 		_refresh_ui("Число работников на проекте изменено.")
 		_refresh_building_actions()
 
@@ -3598,7 +3657,7 @@ func _add_technology_actions() -> void:
 		active.text = "%s · %d из %d очков исследования · +%d в месяц" % [technology["title"], state.technology.progress, technology["cost"], state.technology.monthly_output(state)]
 		active.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(active)
-	else:
+	elif state.can_start_long_term_work():
 		for technology_id: String in TechnologyState.TECHNOLOGIES:
 			if technology_id in state.technology.unlocked: continue
 			var technology: Dictionary = TechnologyState.TECHNOLOGIES[technology_id]
@@ -4245,7 +4304,7 @@ func _read_grain_report() -> void:
 		_refresh_building_actions()
 
 func _inspect_selected_building() -> void:
-	if selected_building != null:
+	if selected_building != null and state.can_start_long_term_work():
 		_refresh_ui("Осмотрено: %s. Новых срочных проблем не обнаружено." % selected_building.display_name)
 
 func _close_building_panel() -> void:
@@ -4479,11 +4538,13 @@ func _progress_snapshot() -> Dictionary:
 	return snapshot
 
 func _on_new_campaign() -> void:
+	_cancel_exit_confirmation()
 	if not new_campaign_confirmation:
 		new_campaign_confirmation = true
-		_refresh_ui("Нажмите «Новая» ещё раз, чтобы начать заново. Текущее ручное сохранение останется доступно.")
+		new_campaign_button.text = "Точно?"
+		_refresh_ui(NEW_CAMPAIGN_PROMPT)
+		confirmation_timer.start()
 		return
-	new_campaign_confirmation = false
 	_reset_city_view()
 	state = WorldState.new()
 	unplayed_branch_snapshot.clear()
@@ -4492,6 +4553,7 @@ func _on_new_campaign() -> void:
 	_refresh_ui("Начата новая кампания. Предыдущее ручное сохранение не удалено.")
 
 func _reset_city_view() -> void:
+	_cancel_confirmations()
 	intro_overlay.dismiss()
 	if authority_confirmation != null:
 		authority_confirmation.hide()
@@ -4511,6 +4573,7 @@ func _reset_city_view() -> void:
 	illustrated_map.reset_overview()
 
 func _on_exit_requested() -> void:
+	_cancel_new_campaign_confirmation()
 	if startup_menu:
 		get_tree().quit()
 		return
@@ -4520,11 +4583,11 @@ func _on_exit_requested() -> void:
 		exit_button.text = "Точно?"
 		if is_instance_valid(pause_exit_button):
 			pause_exit_button.text = "Точно выйти?" if keep_autosave else "Точно сохранить и выйти?"
-		var message := "Повторите нажатие, чтобы выйти. Прежнее автосохранение сохранится." if keep_autosave else "Повторите нажатие, чтобы сохранить игру и выйти."
+		exit_confirmation_message = "Повторите нажатие, чтобы выйти. Прежнее автосохранение сохранится." if keep_autosave else "Повторите нажатие, чтобы сохранить игру и выйти."
 		if pause_overlay.visible:
-			pause_status.text = message
-		_refresh_ui(message)
-		get_tree().create_timer(4.0).timeout.connect(_cancel_exit_confirmation)
+			pause_status.text = exit_confirmation_message
+		_refresh_ui(exit_confirmation_message)
+		confirmation_timer.start()
 		return
 	var error := OK if keep_autosave else _write_autosave()
 	if error != OK:
@@ -4537,13 +4600,30 @@ func _on_exit_requested() -> void:
 	get_tree().quit()
 
 func _cancel_exit_confirmation() -> void:
-	if exit_confirmation and is_instance_valid(pause_status):
+	if not exit_confirmation:
+		return
+	confirmation_timer.stop()
+	if pause_status.text == exit_confirmation_message:
 		pause_status.text = ""
+	if notice_label.text == exit_confirmation_message:
+		notice_label.text = ""
 	exit_confirmation = false
-	if is_instance_valid(exit_button):
-		exit_button.text = "Выход"
-	if is_instance_valid(pause_exit_button):
-		pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
+	exit_confirmation_message = ""
+	exit_button.text = "Выход"
+	pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
+
+func _cancel_new_campaign_confirmation() -> void:
+	if not new_campaign_confirmation:
+		return
+	confirmation_timer.stop()
+	new_campaign_confirmation = false
+	new_campaign_button.text = "Новая"
+	if notice_label.text == NEW_CAMPAIGN_PROMPT:
+		notice_label.text = ""
+
+func _cancel_confirmations() -> void:
+	_cancel_new_campaign_confirmation()
+	_cancel_exit_confirmation()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
@@ -4732,7 +4812,8 @@ func _campaign_map_step() -> Dictionary:
 		var chapter: GDScript = page["chapter"]
 		if chapter.is_started(state):
 			if chapter.is_complete(state):
-				return {"text": str(page["month"]).capitalize() + " завершён.",
+				var status := "Доступная часть летописи завершена." if month == "may" else str(page["month"]).capitalize() + " завершён."
+				return {"text": status,
 					"caption": "К итогам " + str(page["month_genitive"]), "action": "month_chapter"}
 			var main_case: String = chapter.current_case_id(state)
 			var entry: Dictionary = chapter.case_for(state, main_case)

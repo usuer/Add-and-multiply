@@ -17,7 +17,7 @@ func can_start(technology_id: String) -> bool:
 	return active_research.is_empty() and TECHNOLOGIES.has(technology_id) and technology_id not in unlocked
 
 func start(state: WorldState, technology_id: String) -> bool:
-	if not state.can_govern() or not can_start(technology_id): return false
+	if not state.can_govern() or not state.can_start_long_term_work() or not can_start(technology_id): return false
 	active_research = technology_id
 	progress = 0
 	state.add_fatigue(2)

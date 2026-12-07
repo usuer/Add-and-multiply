@@ -65,6 +65,7 @@ static func can_advance(state: WorldState, fact: String, cases: Array) -> bool:
 static func advance(state: WorldState, fact: String, cases: Array, first_case: GDScript) -> bool:
 	if not can_advance(state, fact, cases):
 		return false
+	state.finish_story_week()
 	var current := progress(state, fact)
 	var current_week := week(state, fact)
 	if current_week == 1:
@@ -72,6 +73,7 @@ static func advance(state: WorldState, fact: String, cases: Array, first_case: G
 		first_case.finish(state)
 		current["arrival_changes"] = _changes_since(state, before)
 	if current_week == cases.size():
+		state.finish_story_month(fact.trim_suffix("_chapter"))
 		current["finished"] = true
 	else:
 		current["week"] = current_week + 1

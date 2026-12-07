@@ -93,6 +93,7 @@ static func can_advance_week(state: WorldState) -> bool:
 static func advance_week(state: WorldState) -> bool:
 	if not can_advance_week(state):
 		return false
+	state.finish_story_week()
 	state.facts["autumn_week"] = week(state) + 1
 	return true
 

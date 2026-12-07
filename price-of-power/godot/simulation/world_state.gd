@@ -161,6 +161,43 @@ func advance_period() -> bool:
 	period_report = PERIOD_REPORT.build(self, before, income)
 	return true
 
+func finish_story_week() -> void:
+	_update_ruler_condition()
+
+func finish_story_month(month: String) -> void:
+	var projects := development.active_projects.keys()
+	var research := technology.active_research
+	development.advance_month(self)
+	technology.advance_month(self)
+	var report: Array[String] = []
+	for project_id: String in projects:
+		var title: String = DevelopmentState.PROJECTS[project_id]["title"]
+		var project: Dictionary = development.active_projects.get(project_id, {})
+		if project.is_empty():
+			report.append("%s · завершено, уровень %d" % [title, int(development.levels[project_id])])
+		elif int(project["workers"]) == 0:
+			report.append("%s · %d из %d, работников нет" % [title, project["progress"], project["target"]])
+		else:
+			report.append("%s · %d из %d" % [title, project["progress"], project["target"]])
+	if not research.is_empty():
+		var definition: Dictionary = TechnologyState.TECHNOLOGIES[research]
+		if technology.active_research.is_empty():
+			report.append("%s · исследование завершено" % definition["title"])
+		else:
+			report.append("%s · %d из %d очков исследования" % [definition["title"], technology.progress, definition["cost"]])
+	if not report.is_empty():
+		var history: Dictionary = facts.get("city_work_reports", {})
+		history[month] = report
+		facts["city_work_reports"] = history
+
+func city_work_report(month: String) -> Array:
+	var history: Dictionary = facts.get("city_work_reports", {})
+	return history.get(month, [])
+
+func can_start_long_term_work() -> bool:
+	var last_month: Dictionary = facts.get("may_chapter", {})
+	return not bool(last_month.get("finished", false))
+
 func read_grain_report() -> bool:
 	if grain_crisis.stage != GrainCrisis.Stage.FINDINGS_READY:
 		return false
