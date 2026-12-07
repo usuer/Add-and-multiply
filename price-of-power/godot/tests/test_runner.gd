@@ -34,6 +34,11 @@ const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
 const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
 const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
 const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
+const MARCH := preload("res://simulation/march_chapter.gd")
+const MARCH_ICE := preload("res://simulation/march_ice.gd")
+const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
+const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
+const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
 
 var failures: Array[String] = []
 
@@ -174,9 +179,14 @@ func _initialize() -> void:
 	_test_february_weights_and_marta_evidence()
 	_test_february_market_honors_the_old_stall_promise()
 	_test_february_charter_preserves_prior_settlements()
+	_test_march_requires_a_completed_february_save()
+	_test_march_ice_confirms_actual_shifts_and_saved_cargo()
+	_test_march_shelter_depends_on_actual_rescue_and_lada_visit()
+	_test_march_ferry_trades_free_access_for_cargo_capacity()
+	_test_march_crossing_carries_actual_results_into_april()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 137 checks")
+		print("PASS Godot foundation: 142 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -2482,6 +2492,256 @@ func _test_february_charter_preserves_prior_settlements() -> void:
 				and state.to_data() == after,
 				"Концовка и траты переживают повторную загрузку без возобновления старых дел")
 	_expect(endings.size() >= 3, "Три договора о причале дают наблюдаемо разные концовки")
+
+func _march_previous_month(schedule: String = "carrier_bond") -> WorldState:
+	var state := _february_at_market(true)
+	_expect(not FEBRUARY.choose(state, FEBRUARY.THIRD_CASE, "rotate_market_places").is_empty() and FEBRUARY.advance(state)
+		and not FEBRUARY.choose(state, FEBRUARY.FINAL_CASE, schedule).is_empty(),
+		"Март продолжает настоящий договор о причале в феврале")
+	return state
+
+func _march_reload(state: WorldState, checkpoint: String) -> WorldState:
+	var path := "user://test_march_%s_%d.json" % [checkpoint, OS.get_process_id()]
+	_expect(CampaignSaveService.save_campaign(state, path) == OK, "Мартовский ход должен записываться в обычный слот")
+	var restored := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_expect(restored != null, "Мартовский слот должен открываться после записи")
+	return restored
+
+func _march_historical_facts(state: WorldState) -> String:
+	var historical := {}
+	for key: String in state.facts:
+		if not key.begins_with("march_"):
+			historical[key] = state.facts[key]
+	return JSON.stringify(JSON.parse_string(JSON.stringify(historical)))
+
+func _test_march_requires_a_completed_february_save() -> void:
+	var state := _march_previous_month()
+	var before := state.to_data()
+	_expect(not MARCH.can_begin(state) and not MARCH.begin(state) and not MARCH.advance(state)
+		and MARCH.entries(state).is_empty() and state.to_data() == before,
+		"Подписанный договор не начинает март до завершения февраля")
+	_expect(FEBRUARY.advance(state) and FEBRUARY.is_complete(state), "Предыдущее решение закрывается обычным ходом")
+	state = _march_reload(state, "february_ending")
+	if state == null:
+		return
+	var historical := _march_historical_facts(state)
+	var ending := FEBRUARY.closing_scene(state)
+	_expect(MARCH.can_begin(state) and MARCH.begin(state) and MARCH.is_started(state)
+		and MARCH.week(state) == 1 and MARCH.current_case_id(state) == MARCH.FIRST_CASE
+		and MARCH.entries(state).size() == 1 and MARCH.year(state) == 1249 and state.calendar.year == 1248
+		and MARCH.date_caption(state) == "1-я неделя марта" and FEBRUARY.closing_scene(state) == ending
+		and _march_historical_facts(state) == historical,
+		"После загрузки март сохраняет старую дату, развязку и все прежние записи")
+	var started := state.to_data()
+	_expect(not MARCH.begin(state) and not MARCH.advance(state) and not MARCH.can_visit_castle(state)
+		and MARCH.case_for(state, MARCH.SECOND_CASE).is_empty() and MARCH.choose(state, "unknown", "unknown").is_empty()
+		and state.to_data() == started, "Старт, следующий ход и встреча не срабатывают раньше времени")
+
+func _test_march_ice_confirms_actual_shifts_and_saved_cargo() -> void:
+	for route: Array in [["public_watch", 2, 1, 1, 0, false], ["alternate_landing", 1, 0, 0, 0, true],
+		["carrier_bond", 1, 1, 0, 1, false]]:
+		var base := _march_previous_month(route[0])
+		_expect(FEBRUARY.advance(base) and MARCH.begin(base), "Ледоход следует завершённой февральской истории")
+		var old_charter := _dossier_entry(base, FEBRUARY_CHARTER.FACT)
+		for order: Array in [["save_medicines", 0, 0, 2, 0, 0], ["save_seed", 0, 2, 0, 3, 0], ["save_households", 1, 0, 0, 0, 2]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(MARCH.choose(state, MARCH.FIRST_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Недоступная перевозка не списывает часть средств и не подтверждает закрытие")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var outcome := MARCH.choose(state, MARCH.FIRST_CASE, order[0])
+			var plan: Dictionary = state.facts.get(MARCH_ICE.FACT, {})
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and not plan.get("finished", true) and MARCH.can_advance(state) and MARCH.arrival(state).is_empty()
+				and _dossier_entry(state, "march_ice_receipt").is_empty()
+				and not _december_obligation(state, "Порядок у причала до ледохода").is_empty(),
+				"Распоряжение оплачено, но само закрытие, вывоз и донесение ещё не подтверждены")
+			if route[0] == "alternate_landing" and order[0] == "save_seed":
+				state = _march_reload(state, "signed_cart")
+				if state == null:
+					continue
+				_expect(MARCH.can_advance(state) and MARCH.arrival(state).is_empty(),
+					"Подписанное распоряжение загружается до подтверждения доставки")
+			_expect(MARCH.advance(state) and MARCH.week(state) == 2 and not MARCH.can_advance(state)
+				and MARCH.current_case_id(state) == MARCH.SECOND_CASE, "Донесение открывает дело второй недели")
+			var receipt: Dictionary = state.facts.get(MARCH_ICE.FACT, {})
+			var report := MARCH.arrival(state)
+			_expect(receipt.get("february_schedule") == route[0] and receipt.get("finished", false)
+				and receipt.get("closed_early", false) and receipt.get("closure_day") == "wednesday"
+				and int(receipt.get("tuesday_local_loads", -1)) == int(route[1])
+				and int(receipt.get("tuesday_upstream_loads", -1)) == 1
+				and int(receipt.get("early_shifts_held", -1)) == int(route[2])
+				and int(receipt.get("early_shifts_cancelled", -1)) == int(route[3])
+				and int(receipt.get("carrier_paid_shifts", -1)) == int(route[4])
+				and receipt.get("portable_ramps_saved") == route[5]
+				and int(receipt.get("medicine_crates_saved", -1)) == int(order[3])
+				and int(receipt.get("seed_sacks_saved", -1)) == int(order[4])
+				and int(receipt.get("households_goods_saved", -1)) == int(order[5])
+				and int(receipt.get("households_displaced", -1)) == 2 and not report.is_empty()
+				and _dossier_entry(state, "march_ice_receipt").get("text") == report
+				and _december_obligation(state, "Порядок у причала до ледохода").is_empty()
+				and _dossier_entry(state, FEBRUARY_CHARTER.FACT) == old_charter,
+				"Донесение точно отражает вторник, отменённый четверг, фактический груз и февральский договор")
+			var after := state.to_data()
+			MARCH_ICE.finish(state)
+			_expect(MARCH.choose(state, MARCH.FIRST_CASE, order[0]).is_empty() and state.to_data() == after,
+				"Вывоз, оплата и реакции применяются ровно один раз")
+
+func _march_at_relief(schedule: String = "carrier_bond", order: String = "save_households") -> WorldState:
+	var state := _march_previous_month(schedule)
+	_expect(FEBRUARY.advance(state) and MARCH.begin(state) and not MARCH.choose(state, MARCH.FIRST_CASE, order).is_empty()
+		and MARCH.advance(state), "Вторая неделя требует фактического подтверждения закрытия причала")
+	return state
+
+func _test_march_shelter_depends_on_actual_rescue_and_lada_visit() -> void:
+	var base := _march_at_relief()
+	var before := base.to_data()
+	_expect(MARCH.can_visit_castle(base) and MARCH.lada_note(base).is_empty()
+		and not MARCH.case_for(base, MARCH.SECOND_CASE).get("options", {}).has("castle_guest_rooms")
+		and MARCH.choose(base, MARCH.SECOND_CASE, "castle_guest_rooms").is_empty()
+		and _dossier_entry(base, "march_lada_note").is_empty() and base.to_data() == before,
+		"Гостевые комнаты и заметка в досье требуют реальной встречи с Ладой")
+	var absent := WorldState.from_data(before)
+	absent.characters.erase("sister")
+	_expect(not MARCH.can_visit_castle(absent) and MARCH.visit_castle(absent).is_empty()
+		and MARCH.case_for(absent, MARCH.SECOND_CASE).get("options", {}).has("neighbour_rooms"),
+		"При отсутствии Лады продолжают действовать другие варианты жилья")
+	var note := MARCH.visit_castle(base)
+	_expect(not note.is_empty() and _dossier_entry(base, "march_lada_note").get("text") == note
+		and not MARCH.can_visit_castle(base) and MARCH.visit_castle(base).is_empty(), "Беседу нельзя повторно записать в досье")
+	base = _march_reload(base, "lada")
+	if base == null:
+		return
+	var rescue := JSON.stringify(base.facts[MARCH_ICE.FACT])
+	var old_housing := _dossier_entry(base, JANUARY_LATE_SHELTER.FACT)
+	_expect(MARCH.lada_note(base) == note and MARCH.case_for(base, MARCH.SECOND_CASE).get("options", {}).has("castle_guest_rooms"),
+		"Загрузка сохраняет найденное жильё и настоящий разговор")
+	for order: Array in [["rent_upper_rooms", 2, 0, 2, 2, ""], ["prepare_watch_store", 0, 1, 1, 2, "third_march_week"],
+		["neighbour_rooms", 0, 0, 1, 1, ""], ["castle_guest_rooms", 0, 0, 2, 2, ""]]:
+		var state := WorldState.from_data(base.to_data())
+		var gold := int(order[1])
+		var wood := int(order[2])
+		if gold > 0 or wood > 0:
+			state.state_treasury = maxi(0, gold - 1)
+			state.resources["wood"] = maxi(0, wood - 1)
+			var short := state.to_data()
+			_expect(MARCH.choose(state, MARCH.SECOND_CASE, order[0]).is_empty() and state.to_data() == short,
+				"Жильё по недоступной цене не появляется и не портит прежнюю запись")
+		state.state_treasury = gold
+		state.resources["wood"] = wood
+		var result := MARCH.choose(state, MARCH.SECOND_CASE, order[0])
+		var receipt: Dictionary = state.facts.get(MARCH_RELIEF.FACT, {})
+		_expect(not result.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+			and int(receipt.get("households_total", -1)) == 2 and int(receipt.get("stable_households", -1)) == int(order[3])
+			and int(receipt.get("warm_households", -1)) == int(order[4])
+			and int(receipt.get("remaining_households", -1)) == 2 - int(order[3]) and receipt.get("temporary_until") == order[5]
+			and _dossier_entry(state, JANUARY_LATE_SHELTER.FACT) == old_housing and JSON.stringify(state.facts[MARCH_ICE.FACT]) == rescue
+			and not _dossier_entry(state, MARCH_RELIEF.FACT).is_empty() and MARCH.can_advance(state),
+			"Жилые места, стоимость и срок точно следуют распоряжению о новых пострадавших семьях")
+	var no_bedding := _march_at_relief("carrier_bond", "save_medicines")
+	var store: Dictionary = MARCH.case_for(no_bedding, MARCH.SECOND_CASE).get("options", {}).get("prepare_watch_store", {})
+	_expect(int(store.get("cost", {}).get("wood", -1)) == 2, "Без спасённых постелей подготовка караулки требует двух мер древесины")
+
+func _march_at_ferry(schedule: String = "carrier_bond", relief: String = "neighbour_rooms") -> WorldState:
+	var state := _march_at_relief(schedule, "save_medicines")
+	_expect(not MARCH.choose(state, MARCH.SECOND_CASE, relief).is_empty() and MARCH.advance(state)
+		and MARCH.current_case_id(state) == MARCH.THIRD_CASE,
+		"Переправа обсуждается после распоряжения о ночлеге")
+	return state
+
+func _test_march_ferry_trades_free_access_for_cargo_capacity() -> void:
+	for schedule: String in ["carrier_bond", "alternate_landing"]:
+		var base := _march_at_ferry(schedule)
+		var relief := JSON.stringify(base.facts[MARCH_RELIEF.FACT])
+		for order: Array in [["hire_public_ferry", 3, 0, "city", 3, 1, 3],
+			["district_turns", 0, 1 if schedule == "alternate_landing" else 2, "districts", 2, 2, 2],
+			["boatmen_contract", 0, 0, "boatmen", 1, 3, 1]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(MARCH.choose(state, MARCH.THIRD_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Недостаток средств не создаёт неподтверждённую переправу")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var outcome := MARCH.choose(state, MARCH.THIRD_CASE, order[0])
+			var receipt: Dictionary = state.facts.get(MARCH_FERRY.FACT, {})
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and receipt.get("schedule") == order[0] and receipt.get("operator") == order[3]
+				and int(receipt.get("passenger_groups_carried", -1)) == int(order[4])
+				and int(receipt.get("cargo_lots_carried", -1)) == int(order[5]) and int(receipt.get("free_passengers", -1)) == int(order[6])
+				and receipt.get("through") == "end_of_march" and not str(receipt.get("safety_control", "")).is_empty()
+				and JSON.stringify(state.facts[MARCH_RELIEF.FACT]) == relief and not _dossier_entry(state, MARCH_FERRY.FACT).is_empty(),
+				"Договор о пароме учитывает сохранённые сходни, место для людей, грузы и право отменить опасную отправку")
+			var after := state.to_data()
+			_expect(MARCH.choose(state, MARCH.THIRD_CASE, order[0]).is_empty() and state.to_data() == after,
+				"Записанный договор не списывает плату повторно")
+
+func _test_march_crossing_carries_actual_results_into_april() -> void:
+	var endings: Array[String] = []
+	for route: Array in [["alternate_landing", "prepare_watch_store", "district_turns", 2, 1, 2, 2],
+		["alternate_landing", "prepare_watch_store", "hire_public_ferry", 1, 1, 3, 1],
+		["carrier_bond", "rent_upper_rooms", "boatmen_contract", 2, 0, 1, 3]]:
+		var base := _march_at_ferry(route[0], route[1])
+		_expect(not MARCH.choose(base, MARCH.THIRD_CASE, route[2]).is_empty() and MARCH.advance(base)
+			and MARCH.current_case_id(base) == MARCH.FINAL_CASE, "Весенний договор опирается на фактическую работу парома")
+		var historic := _march_historical_facts(base)
+		var housing := JSON.stringify(JSON.parse_string(JSON.stringify(base.facts[MARCH_RELIEF.FACT])))
+		var ferry := JSON.stringify(JSON.parse_string(JSON.stringify(base.facts[MARCH_FERRY.FACT])))
+		for order: Array in [["city_survey", 2, 0], ["upper_landing", 0, route[3]], ["carrier_survey", 0, 0]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(MARCH.choose(state, MARCH.FINAL_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Недоступное соглашение не закрывает месяц и не переписывает фактический отчёт")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var outcome := MARCH.choose(state, MARCH.FINAL_CASE, order[0])
+			var receipt: Dictionary = state.facts.get(MARCH_BRIDGE.FACT, {})
+			var freight_funded: bool = route[2] == "hire_public_ferry"
+			var duty := _december_obligation(state, "Весенняя переправа")
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and receipt.get("schedule") == order[0] and receipt.get("through") == "second_april_week"
+				and receipt.get("upper_landing_ready") == (order[0] == "upper_landing")
+				and receipt.get("portable_ramps_reused") == (order[0] == "upper_landing" and int(route[3]) == 1)
+				and receipt.get("city_ferry_freight_funded") == freight_funded
+				and duty.contains("заранее внесли плату") == freight_funded
+				and int(receipt.get("remaining_households", -1)) == int(route[4])
+				and int(receipt.get("passenger_groups_carried", -1)) == int(route[5])
+				and int(receipt.get("cargo_lots_carried", -1)) == int(route[6])
+				and not _dossier_entry(state, MARCH_BRIDGE.FACT).is_empty(),
+				"Апрельская запись сохраняет реальный исход первых рейсов, ночлег и оставшуюся работу")
+			_expect(MARCH.closing_scene(state).is_empty() and MARCH.advance(state) and MARCH.is_complete(state)
+				and MARCH.week(state) == MARCH.FINAL_WEEK and MARCH.entries(state).size() == 4,
+				"Март заканчивается только после последнего распоряжения и отдельного перехода")
+			var coda := MARCH.closing_scene(state)
+			if not coda.is_empty() and not endings.has(coda):
+				endings.append(coda)
+			if route[0] == "alternate_landing" and order[0] == "carrier_survey":
+				state = _march_reload(state, "ending")
+				if state == null:
+					continue
+			var after := state.to_data()
+			_expect(not coda.is_empty() and MARCH.closing_scene(state) == coda and _march_historical_facts(state) == historic
+				and JSON.stringify(JSON.parse_string(JSON.stringify(state.facts[MARCH_RELIEF.FACT]))) == housing
+				and JSON.stringify(JSON.parse_string(JSON.stringify(state.facts[MARCH_FERRY.FACT]))) == ferry
+				and not MARCH.advance(state) and MARCH.choose(state, MARCH.FINAL_CASE, order[0]).is_empty()
+				and state.to_data() == after, "Итоги загружаются без повторной оплаты или переписывания прежнего месяца")
+	_expect(endings.size() >= 3, "Договор о переправе даёт три разные развязки марта")
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()

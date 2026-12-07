@@ -22,11 +22,26 @@ const NOVEMBER_CHAPTER := preload("res://simulation/november_chapter.gd")
 const DECEMBER_CHAPTER := preload("res://simulation/december_chapter.gd")
 const JANUARY_CHAPTER := preload("res://simulation/january_chapter.gd")
 const FEBRUARY_CHAPTER := preload("res://simulation/february_chapter.gd")
+const MARCH_CHAPTER := preload("res://simulation/march_chapter.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const WINTER_EVIDENCE := {"public": "public_witness_testimony", "sealed": "witness_testimony"}
+const MONTH_CHAPTER_PAGES := {
+	"february": {
+		"chapter": FEBRUARY_CHAPTER, "month": "февраль", "month_genitive": "февраля", "previous": "january",
+		"previous_label": "← К итогам января", "receipt": "february_trial_receipt", "note": "february_marta_note",
+		"arrival_name": "FebruaryTrialArrival",
+		"guide": ["К делу о разгрузке", "К делу о шерсти", "К местам на торгу", "К договору о причале"]
+	},
+	"march": {
+		"chapter": MARCH_CHAPTER, "month": "март", "month_genitive": "марта", "previous": "february",
+		"previous_label": "← К итогам февраля", "receipt": "march_ice_receipt", "note": "march_lada_note",
+		"arrival_name": "MarchIceArrival",
+		"guide": ["К делу о подводе", "К делу о речной улице", "К временной переправе", "К весеннему договору"]
+	}
+}
 const CASE_RECORD_LINKS := {
 	"dead_prince_order": {"id": "transfer_order", "caption": "Прочитать грамоту в деле"},
 	"aglaia_letter": {"id": "milena_letter", "caption": "Открыть запись о письме Милены"},
@@ -73,6 +88,13 @@ const CASE_RECORD_LINKS := {
 	FEBRUARY_CHAPTER.THIRD_CASE: {"id": "february_market_cover", "caption": "Открыть запись о местах на торгу"},
 	FEBRUARY_CHAPTER.FINAL_CASE: {"id": "february_quay_charter", "caption": "Открыть договор до ледохода"},
 	"february_trial_receipt": {"id": "february_trial_receipt", "caption": "Открыть донесение о разгрузке"},
+	"february_marta_note": {"id": "february_marta_note", "caption": "Открыть запись разговора с Мартой"},
+	MARCH_CHAPTER.FIRST_CASE: {"id": "march_ice_closure", "caption": "Открыть распоряжение о подводе"},
+	MARCH_CHAPTER.SECOND_CASE: {"id": "march_flood_relief", "caption": "Открыть запись о семьях с речной улицы"},
+	MARCH_CHAPTER.THIRD_CASE: {"id": "march_temporary_ferry", "caption": "Открыть правила временной переправы"},
+	MARCH_CHAPTER.FINAL_CASE: {"id": "march_crossing_agreement", "caption": "Открыть договор о весенней переправе"},
+	"march_ice_receipt": {"id": "march_ice_receipt", "caption": "Открыть донесение с причала"},
+	"march_lada_note": {"id": "march_lada_note", "caption": "Открыть запись разговора с Ладой"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const CHAPTER_VISITS := {
@@ -115,6 +137,11 @@ const CHAPTER_VISITS := {
 		"location": "granary", "person": "granary_keeper", "title": "Что на самом деле взвесили",
 		"caption": "К Марте в амбары", "action": "Сверить вес мешка с Мартой",
 		"brief": "Марта отряхивает мешковину над коробом. «Принесли запись с пристани. Давайте покажу, что могло прибавить вес»."
+	},
+	MARCH_CHAPTER.SECOND_CASE: {
+		"location": "castle", "person": "sister", "title": "Ночлег для семей с речной улицы",
+		"caption": "Поговорить с Ладой в замке", "action": "Узнать, где можно разместить семьи",
+		"brief": "Лада снимает с плеч мокрую шаль. «Была на речной улице. Обе семьи вышли. Теперь давай решим, где они будут спать»."
 	}
 }
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
@@ -237,7 +264,7 @@ var october_case_id: String = ""
 var november_case_id: String = ""
 var december_case_id: String = ""
 var january_case_id: String = ""
-var february_case_id: String = ""
+var month_case_id: String = ""
 var obligations_return_page: String = "epilogue"
 var political_return_page: String = "agenda"
 var political_groups: Array[String] = []
@@ -1045,7 +1072,9 @@ func _open_secretary() -> void:
 	var decision := state.opening_decision
 	opening_step = 0 if not OpeningDecision.FUNERAL_PLANS.has(decision.funeral_plan) else (1 if not OpeningDecision.GRAIN_RESPONSES.has(decision.grain_response) else 2)
 	secretary_page = "agenda"
-	if FEBRUARY_CHAPTER.is_started(state):
+	if MARCH_CHAPTER.is_started(state):
+		secretary_page = "march_chapter"
+	elif FEBRUARY_CHAPTER.is_started(state):
 		secretary_page = "february_chapter"
 	elif JANUARY_CHAPTER.is_started(state):
 		secretary_page = "january_chapter"
@@ -1114,11 +1143,11 @@ func _refresh_secretary_case() -> void:
 		"january_case":
 			_add_january_case()
 			return
-		"february_chapter":
-			_add_february_chapter()
+		"february_chapter", "march_chapter":
+			_add_month_chapter(secretary_page.get_slice("_", 0))
 			return
-		"february_case":
-			_add_february_case()
+		"february_case", "march_case":
+			_add_month_chapter_case(secretary_page.get_slice("_", 0))
 			return
 		"miller_claim":
 			_add_millers_claim()
@@ -1506,7 +1535,7 @@ func _add_story_history() -> void:
 		history.push_front({"cycle": int(record["cycle"]), "title": record["title"], "choice": record["choice_title"],
 			"date": AUTUMN_COUNCIL.date_caption(int(record.get("week", 1))),
 			"outcome": record["outcome"], "reactions": record.get("reactions", [])})
-	for chapter: GDScript in [OCTOBER_CHAPTER, NOVEMBER_CHAPTER, DECEMBER_CHAPTER, JANUARY_CHAPTER, FEBRUARY_CHAPTER]:
+	for chapter: GDScript in [OCTOBER_CHAPTER, NOVEMBER_CHAPTER, DECEMBER_CHAPTER, JANUARY_CHAPTER, FEBRUARY_CHAPTER, MARCH_CHAPTER]:
 		var chapter_history: Array[Dictionary] = []
 		for entry: Dictionary in chapter.entries(state):
 			if entry.has("record"):
@@ -1883,7 +1912,7 @@ func _select_political_group(index: int) -> void:
 	secretary_case_body.get_node("PoliticalGroupPicker").grab_focus()
 
 func _add_seal_dossier() -> void:
-	var monthly_records := dossier_return_page.get_slice("_", 0) in ["november", "december", "january", "february"]
+	var monthly_records := dossier_return_page.get_slice("_", 0) in ["november", "december", "january", "february", "march"]
 	secretary_title.text = "Канцелярские записи" if monthly_records else "Дело о второй печати"
 	secretary_introduction.text = "Выберите запись, чтобы посмотреть, что известно и что ещё предстоит выяснить."
 	resolve_opening_button.visible = false
@@ -1904,6 +1933,8 @@ func _add_seal_dossier() -> void:
 		"january_chapter": back.text = "← К делам января"
 		"february_case": back.text = "← К февральскому делу"
 		"february_chapter": back.text = "← К делам февраля"
+		"march_case": back.text = "← К мартовскому делу"
+		"march_chapter": back.text = "← К делам марта"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2413,6 +2444,7 @@ func _chapter_visit_available(case_id: String) -> bool:
 		DECEMBER_CHAPTER.THIRD_CASE: return DECEMBER_CHAPTER.can_visit_barracks(state)
 		JANUARY_CHAPTER.THIRD_CASE: return JANUARY_CHAPTER.can_visit_market(state)
 		FEBRUARY_CHAPTER.SECOND_CASE: return FEBRUARY_CHAPTER.can_visit_granary(state)
+		MARCH_CHAPTER.SECOND_CASE: return MARCH_CHAPTER.can_visit_castle(state)
 	return false
 
 func _visit_chapter_contact(case_id: String) -> void:
@@ -2437,6 +2469,7 @@ func _show_chapter_contact(case_id: String) -> void:
 		DECEMBER_CHAPTER.THIRD_CASE: note = DECEMBER_CHAPTER.daren_note(state)
 		JANUARY_CHAPTER.THIRD_CASE: note = JANUARY_CHAPTER.miron_note(state)
 		FEBRUARY_CHAPTER.SECOND_CASE: note = FEBRUARY_CHAPTER.marta_note(state)
+		MARCH_CHAPTER.SECOND_CASE: note = MARCH_CHAPTER.lada_note(state)
 	var next_action := {"caption": visit["action"], "callback": _inspect_chapter_evidence.bind(case_id)}
 	if not note.is_empty():
 		var caption: String = {
@@ -2445,7 +2478,8 @@ func _show_chapter_contact(case_id: String) -> void:
 			DECEMBER_CHAPTER.FIRST_CASE: "Вернуться к делу о лекарке",
 			DECEMBER_CHAPTER.THIRD_CASE: "Вернуться к делу о ключе",
 			JANUARY_CHAPTER.THIRD_CASE: "Вернуться к расчёту на пристани",
-			FEBRUARY_CHAPTER.SECOND_CASE: "Вернуться к делу о шерсти"
+			FEBRUARY_CHAPTER.SECOND_CASE: "Вернуться к делу о шерсти",
+			MARCH_CHAPTER.SECOND_CASE: "Вернуться к делу о речной улице"
 		}.get(case_id, "Вернуться к делу о переправе")
 		next_action = {"caption": caption, "callback": _return_from_chapter_contact.bind(case_id)}
 	location_scene.show_dialogue(person_id, character, profile, {
@@ -2464,6 +2498,7 @@ func _inspect_chapter_evidence(case_id: String) -> void:
 		DECEMBER_CHAPTER.THIRD_CASE: note = DECEMBER_CHAPTER.visit_barracks(state)
 		JANUARY_CHAPTER.THIRD_CASE: note = JANUARY_CHAPTER.visit_market(state)
 		FEBRUARY_CHAPTER.SECOND_CASE: note = FEBRUARY_CHAPTER.visit_granary(state)
+		MARCH_CHAPTER.SECOND_CASE: note = MARCH_CHAPTER.visit_castle(state)
 	if note.is_empty():
 		return
 	_autosave_with_notice("Запись приложена к делу.")
@@ -2471,8 +2506,10 @@ func _inspect_chapter_evidence(case_id: String) -> void:
 
 func _return_from_chapter_contact(case_id: String) -> void:
 	_close_location_scene()
-	if case_id == FEBRUARY_CHAPTER.SECOND_CASE:
-		_open_february_case(case_id)
+	if case_id == MARCH_CHAPTER.SECOND_CASE:
+		_open_month_chapter_case("march", case_id)
+	elif case_id == FEBRUARY_CHAPTER.SECOND_CASE:
+		_open_month_chapter_case("february", case_id)
 	elif case_id == JANUARY_CHAPTER.THIRD_CASE:
 		_open_january_case(case_id)
 	elif case_id in [DECEMBER_CHAPTER.FIRST_CASE, DECEMBER_CHAPTER.THIRD_CASE]:
@@ -2562,7 +2599,7 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 	resolve_opening_button.hide()
 	var back_caption: String = {
 		"november": "← К делам ноября", "december": "← К делам декабря", "january": "← К делам января",
-		"february": "← К делам февраля"
+		"february": "← К делам февраля", "march": "← К делам марта"
 	}[month]
 	_add_secretary_page_link(back_caption, month + "_chapter")
 	if entry.is_empty():
@@ -2722,7 +2759,7 @@ func _add_january_chapter() -> void:
 		if JANUARY_CHAPTER.can_continue(state):
 			_add_secretary_button("Перейти к третьей неделе января", _continue_january_chapter).name = "JanuaryContinue"
 		elif FEBRUARY_CHAPTER.can_begin(state):
-			_add_secretary_button("Начать февраль", _begin_february_chapter).name = "FebruaryBegin"
+			_add_secretary_button("Начать февраль", _begin_month_chapter.bind("february")).name = "FebruaryBegin"
 		elif FEBRUARY_CHAPTER.is_started(state):
 			_add_secretary_page_link("К делам февраля", "february_chapter")
 	elif current_week == 2:
@@ -2805,77 +2842,90 @@ func _continue_january_chapter() -> void:
 	else:
 		_open_secretary()
 
-func _begin_february_chapter() -> void:
-	if not FEBRUARY_CHAPTER.begin(state):
+func _begin_month_chapter(month: String) -> void:
+	var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+	var chapter: GDScript = page["chapter"]
+	if not chapter.begin(state):
 		return
 	_play_ui_sound("period")
-	_autosave_with_notice("Наступил февраль %d года." % FEBRUARY_CHAPTER.year(state))
+	_autosave_with_notice("Наступил %s %d года." % [page["month"], chapter.year(state)])
 	if secretary_panel.visible:
-		_set_secretary_page("february_chapter")
+		_set_secretary_page(month + "_chapter")
 	else:
 		_open_secretary()
 
-func _add_february_chapter() -> void:
-	var complete := FEBRUARY_CHAPTER.is_complete(state)
-	var current_case := FEBRUARY_CHAPTER.current_case_id(state)
-	var entry := FEBRUARY_CHAPTER.case_for(state, current_case)
-	secretary_title.text = "Итоги февраля" if complete else FEBRUARY_CHAPTER.TITLE
-	secretary_introduction.text = "%s · %d" % [FEBRUARY_CHAPTER.date_caption(state), FEBRUARY_CHAPTER.year(state)]
+func _add_month_chapter(month: String) -> void:
+	var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+	var chapter: GDScript = page["chapter"]
+	var complete: bool = chapter.is_complete(state)
+	var current_case: String = chapter.current_case_id(state)
+	var entry: Dictionary = chapter.case_for(state, current_case)
+	secretary_title.text = "Итоги " + str(page["month_genitive"]) if complete else chapter.TITLE
+	secretary_introduction.text = "%s · %d" % [chapter.date_caption(state), chapter.year(state)]
 	resolve_opening_button.hide()
 	if complete:
-		_add_secretary_text(FEBRUARY_CHAPTER.closing_scene(state)).name = "FebruaryClosingScene"
-	elif FEBRUARY_CHAPTER.week(state) == 2:
-		_add_secretary_text(FEBRUARY_CHAPTER.arrival(state)).name = "FebruaryTrialArrival"
-		_add_case_changes(FEBRUARY_CHAPTER.trial_changes(state))
+		_add_secretary_text(chapter.closing_scene(state)).name = month.capitalize() + "ClosingScene"
+		if month == "february":
+			if MARCH_CHAPTER.can_begin(state):
+				_add_secretary_button("Начать март", _begin_month_chapter.bind("march")).name = "MarchBegin"
+			elif MARCH_CHAPTER.is_started(state):
+				_add_secretary_page_link("К делам марта", "march_chapter")
+	elif chapter.week(state) == 2:
+		_add_secretary_text(chapter.arrival(state)).name = page["arrival_name"]
+		_add_case_changes(chapter.trial_changes(state))
 	if entry.has("options"):
-		_add_secretary_button(str(entry["title"]), _open_february_case.bind(current_case))
-	if FEBRUARY_CHAPTER.can_advance(state):
-		_add_february_advance_button()
-	if FEBRUARY_CHAPTER.week(state) == 2:
-		_add_chapter_record_link("february_trial_receipt", "february_chapter")
+		_add_secretary_button(str(entry["title"]), _open_month_chapter_case.bind(month, current_case))
+	if chapter.can_advance(state):
+		_add_month_chapter_advance_button(month)
+	if chapter.week(state) == 2:
+		_add_chapter_record_link(page["receipt"], month + "_chapter")
 	var obligations := CHAPTER_OBLIGATIONS.entries(state)
 	if not obligations.is_empty():
 		_add_secretary_page_link("Открытые дела · %d" % obligations.size(), "obligations")
-	var history := FEBRUARY_CHAPTER.entries(state).filter(func(item: Dictionary) -> bool: return item.has("record"))
-	_add_chapter_history(history, _open_february_case)
-	_add_secretary_page_link("← К итогам января", "january_chapter")
+	var history: Array[Dictionary] = chapter.entries(state).filter(func(item: Dictionary) -> bool: return item.has("record"))
+	_add_chapter_history(history, func(case_id: String): _open_month_chapter_case(month, case_id))
+	_add_secretary_page_link(page["previous_label"], str(page["previous"]) + "_chapter")
 
-func _open_february_case(case_id: String) -> void:
+func _open_month_chapter_case(month: String, case_id: String) -> void:
 	if not secretary_panel.visible:
 		_open_secretary()
-	february_case_id = case_id
-	_set_secretary_page("february_case")
+	month_case_id = case_id
+	_set_secretary_page(month + "_case")
 
-func _add_february_case() -> void:
-	if not _add_month_case(FEBRUARY_CHAPTER, february_case_id, "february", _choose_february_option):
+func _add_month_chapter_case(month: String) -> void:
+	var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+	var chapter: GDScript = page["chapter"]
+	if not _add_month_case(chapter, month_case_id, month, _choose_month_chapter_option.bind(month)):
 		return
-	if february_case_id == FEBRUARY_CHAPTER.current_case_id(state) and FEBRUARY_CHAPTER.can_advance(state):
-		_add_february_advance_button()
-	if february_case_id == FEBRUARY_CHAPTER.FIRST_CASE:
-		_add_chapter_record_link("february_trial_receipt", "february_case")
-	elif february_case_id == FEBRUARY_CHAPTER.SECOND_CASE and not FEBRUARY_CHAPTER.marta_note(state).is_empty():
-		_add_secretary_button("Открыть запись разговора с Мартой", _set_seal_dossier.bind(true, "february_case", "february_marta_note"))
+	if month_case_id == chapter.current_case_id(state) and chapter.can_advance(state):
+		_add_month_chapter_advance_button(month)
+	if month_case_id == chapter.FIRST_CASE:
+		_add_chapter_record_link(page["receipt"], month + "_case")
+	elif month_case_id == chapter.SECOND_CASE:
+		_add_chapter_record_link(page["note"], month + "_case")
 
-func _choose_february_option(choice_id: String) -> void:
-	if FEBRUARY_CHAPTER.choose(state, february_case_id, choice_id).is_empty():
+func _choose_month_chapter_option(choice_id: String, month: String) -> void:
+	var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+	if chapter.choose(state, month_case_id, choice_id).is_empty():
 		return
 	_play_ui_sound("decision")
 	_autosave_with_notice("Распоряжение записано.")
-	_set_secretary_page("february_case")
+	_set_secretary_page(month + "_case")
 
-func _add_february_advance_button() -> void:
-	var caption: String = {
-		1: "Ко второй неделе февраля", 2: "К третьей неделе февраля",
-		3: "К четвёртой неделе февраля", FEBRUARY_CHAPTER.FINAL_WEEK: "Подвести итоги февраля"
-	}[FEBRUARY_CHAPTER.week(state)]
-	_add_secretary_button(caption, _advance_february_chapter).name = "FebruaryAdvance"
+func _add_month_chapter_advance_button(month: String) -> void:
+	var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+	var chapter: GDScript = page["chapter"]
+	var captions := ["Ко второй неделе ", "К третьей неделе ", "К четвёртой неделе ", "Подвести итоги "]
+	var caption: String = captions[chapter.week(state) - 1] + str(page["month_genitive"])
+	_add_secretary_button(caption, _advance_month_chapter.bind(month)).name = month.capitalize() + "Advance"
 
-func _advance_february_chapter() -> void:
-	if not FEBRUARY_CHAPTER.advance(state):
+func _advance_month_chapter(month: String) -> void:
+	var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+	if not chapter.advance(state):
 		return
 	_play_ui_sound("period")
-	_autosave_with_notice("Итоги внесены в летопись." if FEBRUARY_CHAPTER.is_complete(state) else FEBRUARY_CHAPTER.date_caption(state))
-	_set_secretary_page("february_chapter")
+	_autosave_with_notice("Итоги внесены в летопись." if chapter.is_complete(state) else chapter.date_caption(state))
+	_set_secretary_page(month + "_chapter")
 
 func _autosave_with_notice(notice: String) -> void:
 	var error := _write_autosave()
@@ -2908,6 +2958,8 @@ func _add_chapter_obligations() -> void:
 		back = "← К делам января"
 	elif obligations_return_page == "february_chapter":
 		back = "← К делам февраля"
+	elif obligations_return_page == "march_chapter":
+		back = "← К делам марта"
 	_add_secretary_page_link(back, obligations_return_page)
 	for entry: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
 		secretary_case_body.add_child(HSeparator.new())
@@ -4406,7 +4458,7 @@ func _reset_city_view() -> void:
 	november_case_id = ""
 	december_case_id = ""
 	january_case_id = ""
-	february_case_id = ""
+	month_case_id = ""
 	tracked_task_id = "relief"
 	tracking_locations_shown = false
 	illustrated_map.set_tracked_locations([])
@@ -4455,6 +4507,8 @@ func _notification(what: int) -> void:
 		_on_exit_requested()
 
 func _campaign_date(campaign: WorldState) -> String:
+	if MARCH_CHAPTER.is_started(campaign):
+		return "%s · %d" % [MARCH_CHAPTER.date_caption(campaign), MARCH_CHAPTER.year(campaign)]
 	if FEBRUARY_CHAPTER.is_started(campaign):
 		return "%s · %d" % [FEBRUARY_CHAPTER.date_caption(campaign), FEBRUARY_CHAPTER.year(campaign)]
 	if JANUARY_CHAPTER.is_started(campaign):
@@ -4515,7 +4569,9 @@ func _refresh_ui(message: String) -> void:
 			open_cases += 1
 		if not MILLERS_CLAIM.terms(state).is_empty():
 			open_cases += 1
-		if FEBRUARY_CHAPTER.is_started(state):
+		if MARCH_CHAPTER.is_started(state):
+			cases_button.text = "Дела марта"
+		elif FEBRUARY_CHAPTER.is_started(state):
 			cases_button.text = "Дела февраля"
 		elif JANUARY_CHAPTER.is_started(state):
 			cases_button.text = "Дела января"
@@ -4606,6 +4662,8 @@ func _refresh_map_guidance() -> void:
 		illustrated_map.set_tracked_locations(tracked_task_locations)
 
 func _current_month_case_id() -> String:
+	if MARCH_CHAPTER.is_started(state):
+		return MARCH_CHAPTER.current_case_id(state)
 	if FEBRUARY_CHAPTER.is_started(state):
 		return FEBRUARY_CHAPTER.current_case_id(state)
 	if JANUARY_CHAPTER.is_started(state):
@@ -4617,20 +4675,22 @@ func _current_month_case_id() -> String:
 	return OCTOBER_CHAPTER.current_case_id(state)
 
 func _campaign_map_step() -> Dictionary:
-	if FEBRUARY_CHAPTER.is_started(state):
-		if FEBRUARY_CHAPTER.is_complete(state):
-			return {"text": "Февраль завершён.", "caption": "К итогам февраля", "action": "february_chapter"}
-		var main_case := FEBRUARY_CHAPTER.current_case_id(state)
-		var entry := FEBRUARY_CHAPTER.case_for(state, main_case)
-		if entry.has("options"):
-			var caption: String = {
-				FEBRUARY_CHAPTER.FIRST_CASE: "К делу о разгрузке", FEBRUARY_CHAPTER.SECOND_CASE: "К делу о шерсти",
-				FEBRUARY_CHAPTER.THIRD_CASE: "К местам на торгу", FEBRUARY_CHAPTER.FINAL_CASE: "К договору о причале"
-			}[main_case]
-			return {"text": entry["title"], "caption": caption, "action": "february_case", "case": main_case}
-		return {"text": "Распоряжение записано.", "caption": "К делам недели", "action": "february_chapter"}
-	if FEBRUARY_CHAPTER.can_begin(state):
-		return {"text": "Январь завершён.", "caption": "Начать февраль", "action": "begin_february"}
+	for month: String in ["march", "february"]:
+		var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+		var chapter: GDScript = page["chapter"]
+		if chapter.is_started(state):
+			if chapter.is_complete(state):
+				return {"text": str(page["month"]).capitalize() + " завершён.",
+					"caption": "К итогам " + str(page["month_genitive"]), "action": "month_chapter"}
+			var main_case: String = chapter.current_case_id(state)
+			var entry: Dictionary = chapter.case_for(state, main_case)
+			if entry.has("options"):
+				return {"text": entry["title"], "caption": page["guide"][chapter.week(state) - 1],
+					"action": "month_case", "month": month, "case": main_case}
+			return {"text": "Распоряжение записано.", "caption": "К делам недели", "action": "month_chapter"}
+		if chapter.can_begin(state):
+			var previous := "Февраль" if month == "march" else "Январь"
+			return {"text": previous + " завершён.", "caption": "Начать " + str(page["month"]), "action": "begin_month", "month": month}
 	if JANUARY_CHAPTER.is_started(state):
 		if JANUARY_CHAPTER.can_continue(state):
 			return {"text": "На пристани ждут расчёта.", "caption": "Продолжить январь", "action": "continue_january"}
@@ -4712,11 +4772,11 @@ func _campaign_map_step() -> Dictionary:
 
 func _follow_campaign_guide() -> void:
 	match map_guide.get("action"):
-		"begin_february":
-			_begin_february_chapter()
-		"february_case":
-			_open_february_case(str(map_guide["case"]))
-		"february_chapter":
+		"begin_month":
+			_begin_month_chapter(str(map_guide["month"]))
+		"month_case":
+			_open_month_chapter_case(str(map_guide["month"]), str(map_guide["case"]))
+		"month_chapter":
 			_open_secretary()
 		"begin_january":
 			_begin_january_chapter()

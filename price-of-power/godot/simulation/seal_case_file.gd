@@ -26,6 +26,10 @@ const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
 const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
 const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
 const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
+const MARCH_ICE := preload("res://simulation/march_ice.gd")
+const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
+const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
+const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -163,6 +167,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_december_records(result, state)
 	_add_january_records(result, state)
 	_add_february_records(result, state)
+	_add_march_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -255,6 +260,33 @@ static func _add_february_records(result: Array[Dictionary], state: WorldState) 
 	var charter: Dictionary = state.facts.get(FEBRUARY_CHARTER.FACT, {})
 	var charter_status := "Спорный мешок выдали, порядок разгрузки утверждён" if int(charter.get("settled_wool_sacks", 0)) > 0 else "Порядок разгрузки утверждён"
 	_add_chapter_record(result, records, FEBRUARY_CHARTER.CASE_ID, FEBRUARY_CHARTER.FACT, charter_status)
+
+static func _add_march_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("march_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	_add_chapter_record(result, records, MARCH_ICE.CASE_ID, MARCH_ICE.FACT, "Распоряжение о последней подводе")
+	var ice: Dictionary = state.facts.get(MARCH_ICE.FACT, {})
+	var arrival := str(ice.get("arrival_text", ""))
+	if records.has(MARCH_ICE.CASE_ID) and ice.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Отчёт о вывозе перед ледоходом", "Вывезенное подтвердили", arrival, "march_ice_receipt"))
+	var note := str(chapter.get("lada_note", ""))
+	if not note.is_empty():
+		result.append(_entry("Записка Лады о семьях с низкого берега", "Записано после разговора", note, "march_lada_note"))
+	var relief: Dictionary = state.facts.get(MARCH_RELIEF.FACT, {})
+	var relief_status := "Обеим семьям дали жильё до конца марта"
+	if int(relief.get("remaining_households", 0)) > 0:
+		relief_status = "Одной семье ещё нужна комната"
+		if relief.get("temporary_until") == "third_march_week":
+			relief_status = "Одной семье дали временную комнату"
+	_add_chapter_record(result, records, MARCH_RELIEF.CASE_ID, MARCH_RELIEF.FACT, relief_status)
+	_add_chapter_record(result, records, MARCH_FERRY.CASE_ID, MARCH_FERRY.FACT, "Первый день переправы подтверждён")
+	var crossing: Dictionary = state.facts.get(MARCH_BRIDGE.FACT, {})
+	var crossing_status := "Весенний порядок переправы согласован"
+	if crossing.get("upper_landing_ready", false):
+		crossing_status = "Верхний спуск к воде готов"
+	elif crossing.get("survey_due") == "second_april_week":
+		crossing_status = "Назначен срок подготовки сметы"
+	_add_chapter_record(result, records, MARCH_BRIDGE.CASE_ID, MARCH_BRIDGE.FACT, crossing_status)
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

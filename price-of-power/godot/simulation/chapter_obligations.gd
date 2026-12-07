@@ -28,6 +28,10 @@ const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
 const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
 const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
 const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
+const MARCH_ICE := preload("res://simulation/march_ice.gd")
+const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
+const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
+const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -152,6 +156,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_december_obligations(result, state.facts)
 	_add_january_obligations(result, state.facts)
 	_add_february_obligations(result, state.facts)
+	_add_march_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -368,7 +373,8 @@ static func _add_february_obligations(result: Array[Dictionary], facts: Dictiona
 	var charter: Dictionary = facts.get(FEBRUARY_CHARTER.FACT, {})
 	if int(charter.get("pending_sacks", weights.get("pending_sacks", 0))) > 0:
 		result.append({"title": "Мешок шерсти ждёт взвешивания", "text": "Два согласованных мешка уже выдали. Третий оставлен под печатью до совместной сверки. Доплату с покупателя не взяли."})
-	if charter.get("through") == "first_march_week":
+	var ice: Dictionary = facts.get(MARCH_ICE.FACT, {})
+	if charter.get("through") == "first_march_week" and not _march_closure_confirmed(ice):
 		var duty: String = {
 			"public_watch": "Во вторник и четверг городские весы открывают на рассвете. Очередь общая, вес записывает писарь.",
 			"alternate_landing": "Днём у причала по очереди принимают возы местных и приезжих.",
@@ -379,6 +385,62 @@ static func _add_february_obligations(result: Array[Dictionary], facts: Dictiona
 			if charter.get("ends_at_icebreak", false):
 				deadline += " или до ледохода, если лёд пойдёт раньше"
 			result.append({"title": "Порядок у причала до ледохода", "text": duty + deadline + "."})
+
+static func _add_march_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var ice: Dictionary = facts.get(MARCH_ICE.FACT, {})
+	if not ice.is_empty() and not ice.get("finished", false):
+		result.append({"title": "Вывоз с низкого берега", "text": "Последней подводе дали поручение. Что удалось вывезти до закрытия причала, подтвердят отдельно."})
+	_add_march_housing(result, facts, ice)
+	var crossing: Dictionary = facts.get(MARCH_BRIDGE.FACT, {})
+	if crossing.is_empty():
+		_add_march_ferry(result, facts)
+	else:
+		_add_march_crossing(result, crossing)
+
+static func _add_march_housing(result: Array[Dictionary], facts: Dictionary, ice: Dictionary) -> void:
+	var relief: Dictionary = facts.get(MARCH_RELIEF.FACT, {})
+	var displaced := int(ice.get("households_displaced", 0)) if _march_closure_confirmed(ice) else 0
+	var remaining := int(relief.get("remaining_households", displaced))
+	if remaining <= 0:
+		return
+	var text := "Семьи ушли с низкого берега. Жильё ещё нужно для %s." % _family_count(remaining)
+	if relief.get("temporary_until") == "third_march_week":
+		var chapter: Dictionary = facts.get("march_chapter", {})
+		if int(chapter.get("week", 0)) < 4:
+			text = "Временную комнату выделили до конца третьей недели марта. Затем снова нужно жильё для %s." % _family_count(remaining)
+		else:
+			text = "Срок временного ночлега закончился. Жильё ещё нужно для %s." % _family_count(remaining)
+	result.append({"title": "Жильё для семей с низкого берега", "text": text})
+
+static func _add_march_ferry(result: Array[Dictionary], facts: Dictionary) -> void:
+	var ferry: Dictionary = facts.get(MARCH_FERRY.FACT, {})
+	if ferry.get("through") != "end_of_march":
+		return
+	var duty: String = {
+		"hire_public_ferry": "Городская лодка перевозит пассажиров и принимает груз после них.",
+		"district_turns": "Оба берега содержат переправу по очереди. Рейсы делят между пассажирами и грузом.",
+		"boatmen_contract": "После первого бесплатного рейса лодочники берут плату за переезд."
+	}.get(ferry.get("schedule"), "")
+	if not duty.is_empty():
+		result.append({"title": "Переправа после ледохода", "text": duty + " Распорядок действует до конца марта."})
+
+static func _add_march_crossing(result: Array[Dictionary], crossing: Dictionary) -> void:
+	if crossing.get("through") != "second_april_week":
+		return
+	var duty: String = {
+		"city_survey": "Городской мастер должен представить расчёт стоимости моста к концу второй недели апреля.",
+		"upper_landing": "Для пеших открыт верхний спуск к лодкам.",
+		"carrier_survey": "Северин оплатит обмер для будущего моста. Мастер представит расчёт к концу второй недели апреля. Первые грузовые рейсы в обе среды оставлены Северину."
+	}.get(crossing.get("schedule"), "")
+	if not duty.is_empty():
+		if crossing.get("ferry_terms_extended", false):
+			duty += " До конца второй недели апреля действуют прежние условия проезда для пассажиров."
+		if crossing.get("city_ferry_freight_funded", false):
+			duty += " Купцы заранее внесли плату за апрельский груз. Эти деньги идут на работу лодки, пеших возят бесплатно."
+		result.append({"title": "Весенняя переправа", "text": duty})
+
+static func _march_closure_confirmed(ice: Dictionary) -> bool:
+	return bool(ice.get("finished", false)) and bool(ice.get("closed_early", false))
 
 static func _family_count(count: int) -> String:
 	return {1: "одной семьи", 2: "двух семей", 3: "трёх семей"}.get(count, "%d семей" % count)
