@@ -30,6 +30,14 @@ const MARCH_ICE := preload("res://simulation/march_ice.gd")
 const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
 const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
 const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
+const APRIL_FREIGHT := preload("res://simulation/april_freight.gd")
+const APRIL_SURVEY := preload("res://simulation/april_survey.gd")
+const APRIL_RIVER_HOMES := preload("res://simulation/april_river_homes.gd")
+const APRIL_SOWING_PACT := preload("res://simulation/april_sowing_pact.gd")
+const MAY_FIELDS := preload("res://simulation/may_fields.gd")
+const MAY_LAND_RIGHTS := preload("res://simulation/may_land_rights.gd")
+const MAY_COMMON_WORK := preload("res://simulation/may_common_work.gd")
+const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -168,6 +176,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_january_records(result, state)
 	_add_february_records(result, state)
 	_add_march_records(result, state)
+	_add_april_records(result, state)
+	_add_may_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -287,6 +297,49 @@ static func _add_march_records(result: Array[Dictionary], state: WorldState) -> 
 	elif crossing.get("survey_due") == "second_april_week":
 		crossing_status = "Назначен срок подготовки сметы"
 	_add_chapter_record(result, records, MARCH_BRIDGE.CASE_ID, MARCH_BRIDGE.FACT, crossing_status)
+
+static func _add_april_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("april_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	_add_chapter_record(result, records, APRIL_FREIGHT.CASE_ID, APRIL_FREIGHT.FACT, "Распоряжение о семенах и подвозе")
+	var freight: Dictionary = state.facts.get(APRIL_FREIGHT.FACT, {})
+	var arrival := str(freight.get("arrival_text", ""))
+	if records.has(APRIL_FREIGHT.CASE_ID) and freight.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Отчёт о первом апрельском подвозе", "Доставку подтвердили", arrival, "april_freight_receipt"))
+	var survey: Dictionary = state.facts.get(APRIL_SURVEY.FACT, {})
+	var survey_status := "Порядок переправы сверили"
+	if survey.get("public_estimate", false):
+		survey_status = "Расчёт стоимости обнародован"
+	elif survey.get("survey_available", false):
+		survey_status = "Расчёт стоимости приняли"
+	_add_chapter_record(result, records, APRIL_SURVEY.CASE_ID, APRIL_SURVEY.FACT, survey_status)
+	var homes: Dictionary = state.facts.get(APRIL_RIVER_HOMES.FACT, {})
+	var homes_status := "Обе семьи вернулись в свои дома"
+	if int(homes.get("repair_pending", 0)) > 0:
+		homes_status = "Одна семья остаётся во временной комнате"
+	_add_chapter_record(result, records, APRIL_RIVER_HOMES.CASE_ID, APRIL_RIVER_HOMES.FACT, homes_status)
+	_add_chapter_record(result, records, APRIL_SOWING_PACT.CASE_ID, APRIL_SOWING_PACT.FACT, "Условия начала сева согласовали")
+
+static func _add_may_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("may_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	_add_chapter_record(result, records, MAY_FIELDS.CASE_ID, MAY_FIELDS.FACT, "Распоряжение о посеве")
+	var fields: Dictionary = state.facts.get(MAY_FIELDS.FACT, {})
+	var arrival := str(fields.get("arrival_text", ""))
+	if records.has(MAY_FIELDS.CASE_ID) and fields.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Отчёт о посеве на трёх полях", "Старосты подтвердили посев", arrival, "may_fields_receipt"))
+	var note := str(chapter.get("miron_note", ""))
+	if not note.is_empty():
+		result.append(_entry("Записка Мирона о спорной полосе", "Записано после разговора", note, "may_miron_note"))
+	var land: Dictionary = state.facts.get(MAY_LAND_RIGHTS.FACT, {})
+	var land_status := "Условия пользования землёй записали"
+	if land.get("boundary_confirmed", false):
+		land_status = "Границу подтвердили"
+	elif land.get("temporary_until") == "second_june_week":
+		land_status = "Заключили временное соглашение до июня"
+	_add_chapter_record(result, records, MAY_LAND_RIGHTS.CASE_ID, MAY_LAND_RIGHTS.FACT, land_status)
+	_add_chapter_record(result, records, MAY_COMMON_WORK.CASE_ID, MAY_COMMON_WORK.FACT, "Общие работы подтвердили")
+	_add_chapter_record(result, records, MAY_SETTLEMENT.CASE_ID, MAY_SETTLEMENT.FACT, "Срок содержания полевой дороги записали")
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

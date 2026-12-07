@@ -13,6 +13,8 @@ const DECEMBER_CHAPTER := preload("res://simulation/december_chapter.gd")
 const JANUARY_CHAPTER := preload("res://simulation/january_chapter.gd")
 const FEBRUARY_CHAPTER := preload("res://simulation/february_chapter.gd")
 const MARCH_CHAPTER := preload("res://simulation/march_chapter.gd")
+const APRIL_CHAPTER := preload("res://simulation/april_chapter.gd")
+const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -4365,6 +4367,146 @@ func _check_march_opening(app: Node, state: WorldState, year: int) -> void:
 	await _click_secretary_choice(body, scroll, "К делам марта")
 	if introduction.text != "4-я неделя марта · %d" % year:
 		failures.append("Из февральского архива должен работать возврат к мартовским итогам")
+	await _check_spring_chapters(app, loaded, year)
+
+func _check_spring_chapters(app: Node, state: WorldState, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	var march := JSON.stringify([state.facts["march_chapter"], state.facts["march_crossing_agreement"]])
+	var gold := state.state_treasury
+	var resources := state.resources.duplicate(true)
+	if not await _begin_spring_month(app, state, APRIL_CHAPTER, "April", "апрель", "апреля", year):
+		return
+	if not await _sign_month_case(app, state, APRIL_CHAPTER, "April", APRIL_CHAPTER.FIRST_CASE, "split_seed_stock"):
+		return
+	await _check_spring_report(app, state, APRIL_CHAPTER, "April", "апреля", "AprilFreightArrival", "Открыть донесение о первом рейсе", "april_freight_receipt", year)
+	for step: Array in [
+		[APRIL_CHAPTER.SECOND_CASE, "publish_estimate", "К третьей неделе апреля"],
+		[APRIL_CHAPTER.THIRD_CASE, "lend_repair_timber", "К четвёртой неделе апреля"],
+		[APRIL_CHAPTER.FINAL_CASE, "alternate_teams", "Подвести итоги апреля"]
+	]:
+		if not await _sign_month_case(app, state, APRIL_CHAPTER, "April", step[0], step[1]):
+			return
+		await _advance_spring_step(app, "April", step[2])
+	if not APRIL_CHAPTER.is_complete(state) or body.get_node_or_null("AprilClosingScene") == null:
+		failures.append("Все четыре распоряжения должны приводить к итогу апреля")
+		return
+	var april := JSON.stringify(JSON.parse_string(JSON.stringify([
+		state.facts["april_chapter"], state.facts["april_river_homes"], state.facts["april_sowing_pact"]
+	])))
+	if not await _begin_spring_month(app, state, MAY_CHAPTER, "May", "май", "мая", year):
+		return
+	if not await _sign_month_case(app, state, MAY_CHAPTER, "May", MAY_CHAPTER.FIRST_CASE, "sow_ready_fields"):
+		return
+	await _check_spring_report(app, state, MAY_CHAPTER, "May", "мая", "MayFieldsArrival", "Открыть донесение о севе", "may_fields_receipt", year)
+	var sowing: Dictionary = state.facts.get("may_fields", {})
+	if not sowing.get("river_house_rechecked", false) or int(sowing.get("river_households_returned", 0)) != 2:
+		failures.append("Майское донесение должно подтвердить возвращение семьи после апрельского ремонта")
+	if not await _check_may_visit(app, state):
+		return
+	if not await _sign_month_case(app, state, MAY_CHAPTER, "May", MAY_CHAPTER.SECOND_CASE, "witness_line_agreement", true):
+		return
+	await _advance_spring_step(app, "May", "К третьей неделе мая")
+	if not await _sign_month_case(app, state, MAY_CHAPTER, "May", MAY_CHAPTER.THIRD_CASE, "estate_team"):
+		return
+	await _advance_spring_step(app, "May", "К четвёртой неделе мая")
+	if not await _sign_month_case(app, state, MAY_CHAPTER, "May", MAY_CHAPTER.FINAL_CASE, "lease_work_credit"):
+		return
+	await _advance_spring_step(app, "May", "Подвести итоги мая")
+	var finale := MAY_CHAPTER.closing_scene(state)
+	if finale.is_empty() or not MAY_CHAPTER.is_complete(state) or not bool(app.call("_on_load", autosave_path)):
+		failures.append("Итоги весны должны сохраниться после завершения мая")
+		return
+	await process_frame
+	_click(cases.get_global_rect().get_center())
+	await process_frame
+	_check_december_panel_fit(app, "итоги мая")
+	var loaded := app.get("state") as WorldState
+	var closing := body.get_node_or_null("MayClosingScene") as Label
+	if closing == null or closing.text != finale or not MAY_CHAPTER.is_complete(loaded) or MAY_CHAPTER.can_advance(loaded) \
+		or date.text != "4-я неделя мая · %d" % year or cases.text != "Дела мая" \
+		or JSON.stringify([loaded.facts["march_chapter"], loaded.facts["march_crossing_agreement"]]) != march \
+		or JSON.stringify([loaded.facts["april_chapter"], loaded.facts["april_river_homes"], loaded.facts["april_sowing_pact"]]) != april \
+		or loaded.state_treasury != gold or int(loaded.resources["wood"]) != int(resources["wood"]) - 2 \
+		or int(loaded.resources["grain"]) != int(resources["grain"]):
+		failures.append("Загрузка мая должна сохранить архивы и учесть балки ровно один раз")
+	var archived_months := [["← К итогам апреля", "апреля"], ["← К итогам марта", "марта"],
+		["К делам апреля", "апреля"], ["К делам мая", "мая"]]
+	for page: Array in archived_months:
+		await _click_secretary_choice(body, scroll, page[0])
+		var introduction := app.get("secretary_introduction") as Label
+		if introduction.text != "4-я неделя %s · %d" % [page[1], year] or date.text != "4-я неделя мая · %d" % year:
+			failures.append("Архив за %s должен показать собственную дату, сохранив текущий месяц на карте" % page[1])
+
+func _begin_spring_month(app: Node, state: WorldState, chapter: GDScript, key: String, month: String, genitive: String, year: int) -> bool:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var start := body.get_node_or_null(key + "Begin") as Button
+	if start == null or start.text != "Начать " + month or not chapter.can_begin(state):
+		failures.append("Из итогов предыдущего месяца должен быть доступен переход в %s" % month)
+		return false
+	await _click_secretary_choice(body, scroll, start.text)
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	if chapter.week(state) != 1 or date.text != "1-я неделя %s · %d" % [genitive, year] \
+		or cases.text != "Дела " + genitive or body.get_node_or_null(key + "Advance") != null:
+		failures.append("В начале %s должны смениться дата и дела. Переход ждёт распоряжения" % genitive)
+		return false
+	return true
+
+func _check_spring_report(app: Node, state: WorldState, chapter: GDScript, key: String, genitive: String, label_name: String, caption: String, evidence: String, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	if not chapter.arrival(state).is_empty() or _find_button(body, caption) != null:
+		failures.append("Донесение за первую неделю %s должно ждать подтверждения" % genitive)
+	await _advance_spring_step(app, key, "Ко второй неделе " + genitive)
+	var arrival := body.get_node_or_null(label_name) as Label
+	var date := app.get("date_label") as Label
+	if date.text != "2-я неделя %s · %d" % [genitive, year] or arrival == null or arrival.text.is_empty() \
+		or arrival.text != chapter.arrival(state):
+		failures.append("На второй неделе %s должно появиться подтверждённое донесение" % genitive)
+	await _click_secretary_choice(body, scroll, caption)
+	var back := "← К делам " + genitive
+	_check_selected_winter_evidence(app, state, evidence, back)
+	await _click_secretary_choice(body, scroll, back)
+
+func _advance_spring_step(app: Node, key: String, caption: String) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await process_frame
+	var advance := body.get_node_or_null(key + "Advance") as Button
+	if advance == null or not scroll.get_global_rect().encloses(advance.get_global_rect()):
+		failures.append("После решения кнопка «%s» должна быть видна без прокрутки" % caption)
+	await _click_secretary_choice(body, scroll, caption)
+
+func _check_may_visit(app: Node, state: WorldState) -> bool:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var dispute := MAY_CHAPTER.case_for(state, MAY_CHAPTER.SECOND_CASE)
+	if dispute.is_empty() or dispute.get("options", {}).has("witness_line_agreement"):
+		failures.append("Запись по спорной полосе должна появиться после разговора с Мироном")
+		return false
+	await _click_secretary_choice(body, scroll, str(dispute["title"]))
+	await _click_secretary_choice(body, scroll, "Поговорить с Мироном на рынке")
+	var location := app.get("location_scene") as Control
+	var dialogue := location.get("dialogue_scroll") as ScrollContainer
+	var panel := location.get("dialogue_panel") as Control
+	var options := location.get("dialogue_options") as Control
+	if not location.visible or location.get("location_id") != "market" or location.get("active_person") != "miron" \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()) or dialogue.get_h_scroll_bar().visible:
+		failures.append("Совет Мирона должен открываться на рынке и помещаться в окно")
+		return false
+	await _click_secretary_choice(options, dialogue, "Сверить старую границу с Мироном")
+	var answer := location.get("dialogue_answer") as Label
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	if MAY_CHAPTER.miron_note(state).is_empty() or answer.text != MAY_CHAPTER.miron_note(state) \
+		or saved == null or MAY_CHAPTER.miron_note(saved) != answer.text:
+		failures.append("Записка о меже должна появиться в разговоре и сохраниться")
+		return false
+	await _click_secretary_choice(options, dialogue, "Вернуться к делу о полосе")
+	return true
 
 func _check_march_visit(app: Node, state: WorldState) -> bool:
 	var body := app.get("secretary_case_body") as Control

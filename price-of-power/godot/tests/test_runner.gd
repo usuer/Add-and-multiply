@@ -39,6 +39,16 @@ const MARCH_ICE := preload("res://simulation/march_ice.gd")
 const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
 const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
 const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
+const APRIL := preload("res://simulation/april_chapter.gd")
+const APRIL_FREIGHT := preload("res://simulation/april_freight.gd")
+const APRIL_SURVEY := preload("res://simulation/april_survey.gd")
+const APRIL_HOMES := preload("res://simulation/april_river_homes.gd")
+const APRIL_SOWING := preload("res://simulation/april_sowing_pact.gd")
+const MAY := preload("res://simulation/may_chapter.gd")
+const MAY_FIELDS := preload("res://simulation/may_fields.gd")
+const MAY_RIGHTS := preload("res://simulation/may_land_rights.gd")
+const MAY_WORK := preload("res://simulation/may_common_work.gd")
+const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
 
 var failures: Array[String] = []
 
@@ -184,9 +194,16 @@ func _initialize() -> void:
 	_test_march_shelter_depends_on_actual_rescue_and_lada_visit()
 	_test_march_ferry_trades_free_access_for_cargo_capacity()
 	_test_march_crossing_carries_actual_results_into_april()
+	_test_april_starts_only_after_march_ending()
+	_test_april_freight_reports_deliveries_only_after_the_week()
+	_test_april_survey_uses_the_march_contract()
+	_test_april_homes_and_sowing_are_separate_and_keep_prior_records()
+	_test_may_sowing_waits_for_a_completed_april_and_real_work()
+	_test_may_boundary_visit_unlocks_an_agreement_without_inventing_title()
+	_test_may_work_and_settlement_preserve_the_spring_record()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 142 checks")
+		print("PASS Godot foundation: 149 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -5910,3 +5927,334 @@ func _test_save_round_trip() -> void:
 		_expect(loaded.story_timeline.resolved.has("granary_roof"), "Решённое календарное событие должно сохраняться")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
+
+func _spring_start_after_march(schedule: String = "carrier_survey", cart: String = "save_medicines") -> WorldState:
+	var february_route: String = {
+		"city_survey": "public_watch", "upper_landing": "alternate_landing", "carrier_survey": "carrier_bond"
+	}[schedule]
+	var state := _march_previous_month(february_route)
+	state.state_treasury = 20
+	state.resources["wood"] = 20
+	state.resources["grain"] = 20
+	_expect(FEBRUARY.advance(state) and MARCH.begin(state)
+		and _spring_complete_week(MARCH, state, cart)
+		and _spring_complete_week(MARCH, state, "prepare_watch_store")
+		and _spring_complete_week(MARCH, state, "hire_public_ferry")
+		and not MARCH.choose(state, MARCH.FINAL_CASE, schedule).is_empty(),
+		"Апрельская проверка начинает с действительно подписанного мартовского договора")
+	return state
+
+func _spring_complete_week(chapter: GDScript, state: WorldState, choice_id: String) -> bool:
+	var case_id: String = chapter.current_case_id(state)
+	return not chapter.choose(state, case_id, choice_id).is_empty() and chapter.advance(state)
+
+func _spring_reload(state: WorldState, checkpoint: String) -> WorldState:
+	var path := "user://test_spring_%s_%d.json" % [checkpoint, OS.get_process_id()]
+	_expect(CampaignSaveService.save_campaign(state, path) == OK, "Весеннее решение записывается в обычный слот")
+	var restored := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_expect(restored != null, "Весенний слот открывается после сохранения")
+	return restored
+
+func _spring_archive(state: WorldState, include_april: bool = false) -> String:
+	var historical := {}
+	for key: String in state.facts:
+		if not key.begins_with("may_") and (include_april or not key.begins_with("april_")):
+			historical[key] = state.facts[key]
+	return JSON.stringify(JSON.parse_string(JSON.stringify(historical)))
+
+func _test_april_starts_only_after_march_ending() -> void:
+	var state := _spring_start_after_march()
+	var before := state.to_data()
+	_expect(not APRIL.can_begin(state) and not APRIL.begin(state) and not APRIL.advance(state)
+		and APRIL.entries(state).is_empty() and not MAY.can_begin(state) and state.to_data() == before,
+		"Подписанный весенний договор не перескакивает через мартовский финал")
+	_expect(MARCH.advance(state) and MARCH.is_complete(state), "Март заканчивается обычным переходом")
+	var archive := _spring_archive(state)
+	var ending := MARCH.closing_scene(state)
+	state = _spring_reload(state, "march_ending")
+	if state == null:
+		return
+	_expect(APRIL.can_begin(state) and APRIL.begin(state) and APRIL.week(state) == 1
+		and APRIL.year(state) == 1249 and APRIL.date_caption(state) == "1-я неделя апреля"
+		and APRIL.current_case_id(state) == APRIL.FIRST_CASE and APRIL.entries(state).size() == 1
+		and MARCH.closing_scene(state) == ending and _spring_archive(state) == archive,
+		"Апрель открывается из мартовского сохранения и оставляет старые решения на их датах")
+	var opened := state.to_data()
+	_expect(not APRIL.begin(state) and not APRIL.advance(state) and APRIL.case_for(state, APRIL.SECOND_CASE).is_empty()
+		and APRIL.choose(state, APRIL.SECOND_CASE, "keep_april_ferry").is_empty()
+		and not MAY.begin(state) and state.to_data() == opened, "Переходы и чужие решения недоступны раньше времени")
+
+func _test_april_freight_reports_deliveries_only_after_the_week() -> void:
+	for route: Array in [["city_survey", "save_seed", 2], ["upper_landing", "save_households", 1],
+		["carrier_survey", "save_medicines", 1]]:
+		var source := _spring_start_after_march(route[0], route[1])
+		_expect(MARCH.advance(source) and APRIL.begin(source), "Апрельская перевозка начинается после мартовского итога")
+		var archive := _spring_archive(source)
+		for order: Array in [["hire_seed_boat", 2, 0, 3, 0], ["repair_field_tools", 0, 2, 1, 3],
+			["split_seed_stock", 0, 0, route[2], 0]]:
+			var state := WorldState.from_data(source.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			state.state_treasury = maxi(0, gold - 1)
+			state.resources["wood"] = maxi(0, wood - 1)
+			if gold > 0 or wood > 0:
+				var short := state.to_data()
+				_expect(APRIL.choose(state, APRIL.FIRST_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Нехватка объявленных средств не создаёт апрельскую поставку")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			_expect(not APRIL.choose(state, APRIL.FIRST_CASE, order[0]).is_empty() and APRIL.can_advance(state)
+				and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and APRIL.arrival(state).is_empty() and _dossier_entry(state, "april_freight_receipt").is_empty()
+				and not state.facts[APRIL_FREIGHT.FACT].get("finished", true),
+				"Подписанная перевозка списывает объявленную цену, фактическое донесение приходит в конце недели")
+			if route[0] == "city_survey" and order[0] == "split_seed_stock":
+				state = _spring_reload(state, "signed_april_freight")
+				if state == null:
+					continue
+				_expect(APRIL.can_advance(state) and APRIL.arrival(state).is_empty(), "Подписанная подвозка переживает загрузку до исполнения")
+			_expect(APRIL.advance(state) and APRIL.week(state) == 2 and APRIL.current_case_id(state) == APRIL.SECOND_CASE,
+				"Фактическая поставка открывает второе апрельское дело")
+			var receipt: Dictionary = state.facts.get(APRIL_FREIGHT.FACT, {})
+			_expect(receipt.get("finished", false) and int(receipt.get("seed_groups_supplied", -1)) == int(order[3])
+				and int(receipt.get("seed_groups_total", -1)) == 3 and int(receipt.get("tool_groups_served", -1)) == int(order[4])
+				and receipt.get("first_wednesday_held", false) and receipt.get("severin_first_freight") == (route[0] == "carrier_survey")
+				and receipt.get("upper_landing_used") == (route[0] == "upper_landing")
+				and receipt.get("freight_prepaid", false) and not APRIL.arrival(state).is_empty()
+				and _dossier_entry(state, "april_freight_receipt").get("text") == APRIL.arrival(state)
+				and _spring_archive(state) == archive,
+				"Донесение подтверждает реальное исполнение мартовского договора и число получателей")
+			var after := state.to_data()
+			APRIL_FREIGHT.finish(state)
+			_expect(APRIL.choose(state, APRIL.FIRST_CASE, order[0]).is_empty() and not APRIL.advance(state) and state.to_data() == after,
+				"Апрельская перевозка и её последствия применяются один раз")
+
+func _spring_april_at_survey(schedule: String, freight: String = "split_seed_stock") -> WorldState:
+	var state := _spring_start_after_march(schedule)
+	_expect(MARCH.advance(state) and APRIL.begin(state) and _spring_complete_week(APRIL, state, freight),
+		"Апрельский обмер предъявляют после фактического подтверждения первой недели")
+	return state
+
+func _test_april_survey_uses_the_march_contract() -> void:
+	for schedule: String in ["city_survey", "upper_landing", "carrier_survey"]:
+		var source := _spring_april_at_survey(schedule)
+		var archive := _spring_archive(source)
+		var options: Dictionary = APRIL.case_for(source, APRIL.SECOND_CASE).get("options", {})
+		_expect(options.has("publish_estimate") == (schedule != "upper_landing")
+			and options.has("fund_independent_estimate") == (schedule != "city_survey")
+			and options.has("keep_april_ferry") and options.has("mark_high_bank"),
+			"Готовую смету можно опубликовать только после действительного мартовского заказа")
+		for order: Array in [["publish_estimate", 0, 0], ["keep_april_ferry", 0, 0],
+			["mark_high_bank", 0, 1], ["fund_independent_estimate", 2, 0]]:
+			if not options.has(order[0]):
+				continue
+			var state := WorldState.from_data(source.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			state.state_treasury = maxi(0, gold - 1)
+			state.resources["wood"] = maxi(0, wood - 1)
+			if gold > 0 or wood > 0:
+				var short := state.to_data()
+				_expect(APRIL.choose(state, APRIL.SECOND_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Непосильный обмер или разметка не меняет документы")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var outcome := APRIL.choose(state, APRIL.SECOND_CASE, order[0])
+			var survey: Dictionary = state.facts.get(APRIL_SURVEY.FACT, {})
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and survey.get("survey_available") == (schedule != "upper_landing" or order[0] == "fund_independent_estimate")
+				and survey.get("public_estimate") == (order[0] in ["publish_estimate", "fund_independent_estimate"])
+				and survey.get("bank_marked") == (order[0] == "mark_high_bank") and survey.get("ferry_term_completed", false)
+				and int(survey.get("priority_crossings_completed", -1)) == (2 if schedule == "carrier_survey" else 0)
+				and not _dossier_entry(state, APRIL_SURVEY.FACT).is_empty() and _spring_archive(state) == archive,
+				"Обмер, публикация и временный паром дают разные результаты без переписывания мартовского договора")
+
+func _test_april_homes_and_sowing_are_separate_and_keep_prior_records() -> void:
+	var source := _spring_april_at_survey("city_survey", "repair_field_tools")
+	_expect(_spring_complete_week(APRIL, source, "publish_estimate"), "Апрель устанавливает порядок следующего дела")
+	var old_housing := _spring_archive(source)
+	var old_freight := JSON.stringify(source.facts[APRIL_FREIGHT.FACT])
+	for home: Array in [["hire_house_carpenter", 3, 0, 2, "", ""], ["lend_repair_timber", 0, 2, 1, "first_may_week", ""],
+		["take_workshop_room", 0, 0, 1, "end_may", "municipal_shed"]]:
+		var state := WorldState.from_data(source.to_data())
+		state.state_treasury = int(home[1])
+		state.resources["wood"] = int(home[2])
+		_expect(_spring_complete_week(APRIL, state, home[0]) and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+			and APRIL.current_case_id(state) == APRIL.FINAL_CASE, "После осмотра двух домов игра переходит к севу")
+		var housing: Dictionary = state.facts.get(APRIL_HOMES.FACT, {})
+		_expect(int(housing.get("houses_inspected", -1)) == 2 and int(housing.get("households_returned", -1)) == int(home[3])
+			and int(housing.get("households_housed", -1)) == 2 and int(housing.get("repair_pending", -1)) == 2 - int(home[3])
+			and housing.get("temporary_until") == home[4] and housing.get("lodging_concession") == home[5]
+			and _spring_archive(state) == old_housing and not _dossier_entry(state, APRIL_HOMES.FACT).is_empty(),
+			"Подтверждённое возвращение домой, временное жильё и старые записи остаются раздельными")
+		for sowing: Array in [["hire_shared_teams", 3, 0, 2, 3, 2], ["lend_sowing_seed", 0, 2, 3, 3, 3],
+			["alternate_teams", 0, 0, 2, 2, 2]]:
+			var branch := WorldState.from_data(state.to_data())
+			branch.state_treasury = int(sowing[1])
+			branch.resources["grain"] = int(sowing[2])
+			_expect(not APRIL.choose(branch, APRIL.FINAL_CASE, sowing[0]).is_empty()
+				and branch.state_treasury == 0 and int(branch.resources["grain"]) == 0
+				and APRIL.closing_scene(branch).is_empty() and not MAY.can_begin(branch),
+				"План сева не выдаёт себя за окончание апреля или фактический посев")
+			var pact: Dictionary = branch.facts.get(APRIL_SOWING.FACT, {})
+			_expect(int(pact.get("seed_groups", -1)) == int(sowing[3]) and int(pact.get("teams_assigned", -1)) == int(sowing[4])
+				and int(pact.get("groups_ready", -1)) == int(sowing[5]) and int(pact.get("groups_waiting", -1)) == 3 - int(sowing[5])
+				and pact.get("public_register", false) and pact.get("work_through") == "first_may_week"
+				and not branch.facts.has(MAY_FIELDS.FACT) and JSON.stringify(branch.facts[APRIL_FREIGHT.FACT]) == old_freight
+				and JSON.stringify(branch.facts[APRIL_HOMES.FACT]) == JSON.stringify(housing),
+				"Апрельский план учитывает доставленные инструменты, семена и реальную очередь упряжек")
+			_expect(APRIL.advance(branch) and APRIL.is_complete(branch) and not APRIL.closing_scene(branch).is_empty()
+				and MAY.can_begin(branch), "Май ждёт отдельного апрельского финала")
+
+func _spring_start_after_april(freight: String, pact: String, housing: String = "take_workshop_room") -> WorldState:
+	var state := _spring_april_at_survey("carrier_survey", freight)
+	_expect(_spring_complete_week(APRIL, state, "keep_april_ferry")
+		and _spring_complete_week(APRIL, state, housing)
+		and _spring_complete_week(APRIL, state, pact) and MAY.begin(state),
+		"Май начинается после подтверждённого плана сева и апрельского итога")
+	return state
+
+func _test_may_sowing_waits_for_a_completed_april_and_real_work() -> void:
+	for route: Array in [["repair_field_tools", "hire_shared_teams", 2, 1, "take_workshop_room"],
+		["repair_field_tools", "lend_sowing_seed", 3, 0, "lend_repair_timber"],
+		["hire_seed_boat", "alternate_teams", 2, 0, "take_workshop_room"]]:
+		var source := _spring_start_after_april(route[0], route[1], route[4])
+		var archive := _spring_archive(source, true)
+		var ready := int(route[2])
+		var loan := int(route[3])
+		var repair_followup: bool = route[4] == "lend_repair_timber"
+		var terms: Dictionary = MAY.case_for(source, MAY.FIRST_CASE).get("options", {})
+		_expect(MAY.week(source) == 1 and MAY.year(source) == 1249 and MAY.date_caption(source) == "1-я неделя мая"
+			and not MAY.begin(source) and not MAY.can_visit_market(source)
+			and terms.has("lend_reserve_seed") == (loan > 0),
+			"Семенной заём доступен лишь готовым упряжкам, у которых пока нет семян")
+		for order: Array in [["hire_seed_teams", 3, 0, mini(3, ready + 1)], ["lend_reserve_seed", 0, loan, ready + loan],
+			["sow_ready_fields", 0, 0, ready]]:
+			if not terms.has(order[0]):
+				continue
+			var state := WorldState.from_data(source.to_data())
+			var gold := int(order[1])
+			var grain := int(order[2])
+			state.state_treasury = maxi(0, gold - 1)
+			state.resources["grain"] = maxi(0, grain - 1)
+			if gold > 0 or grain > 0:
+				var short := state.to_data()
+				_expect(MAY.choose(state, MAY.FIRST_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Нехватка средств не начинает сев и не выдаёт семена")
+			state.state_treasury = gold
+			state.resources["grain"] = grain
+			_expect(not MAY.choose(state, MAY.FIRST_CASE, order[0]).is_empty()
+				and state.state_treasury == 0 and int(state.resources["grain"]) == 0 and MAY.arrival(state).is_empty()
+				and not state.facts[MAY_FIELDS.FACT].get("finished", true)
+				and not state.facts[MAY_FIELDS.FACT].get("river_house_rechecked", false)
+				and _dossier_entry(state, "may_fields_receipt").is_empty(), "Список работ до конца недели не считается подтверждением сева")
+			if order[0] == "lend_reserve_seed":
+				state = _spring_reload(state, "signed_may_work")
+				if state == null:
+					continue
+				_expect(MAY.can_advance(state) and MAY.arrival(state).is_empty(), "Автосохранение восстанавливает поручение до фактического сева")
+			_expect(MAY.advance(state) and MAY.week(state) == 2 and MAY.current_case_id(state) == MAY.SECOND_CASE,
+				"После фактического сева приходит дело о межевой полосе")
+			var fields: Dictionary = state.facts.get(MAY_FIELDS.FACT, {})
+			var loan_groups := int(order[2])
+			_expect(fields.get("finished", false) and int(fields.get("fields_sown", -1)) == int(order[3])
+				and int(fields.get("april_groups_ready", -1)) == ready and int(fields.get("loan_groups", -1)) == loan_groups
+				and fields.get("loan_due") == ("autumn_measure" if loan_groups > 0 else "")
+				and fields.get("river_house_rechecked") == repair_followup
+				and int(fields.get("river_households_returned", -1)) == (2 if repair_followup else 0)
+				and not MAY.arrival(state).is_empty() and _dossier_entry(state, "may_fields_receipt").get("text") == MAY.arrival(state)
+				and _spring_archive(state, true) == archive,
+				"В книге появляются фактический посев и только реально выданные в долг семена")
+			var after := state.to_data()
+			MAY_FIELDS.finish(state)
+			_expect(MAY.choose(state, MAY.FIRST_CASE, order[0]).is_empty() and not MAY.advance(state) and state.to_data() == after,
+				"Подтверждённый сев и семенной заём не применяются повторно")
+
+func _spring_may_at_boundary() -> WorldState:
+	var state := _spring_start_after_april("split_seed_stock", "alternate_teams")
+	_expect(_spring_complete_week(MAY, state, "sow_ready_fields"), "Сведения о межевой полосе появляются после подтверждённого сева")
+	return state
+
+func _test_may_boundary_visit_unlocks_an_agreement_without_inventing_title() -> void:
+	var source := _spring_may_at_boundary()
+	var options: Dictionary = MAY.case_for(source, MAY.SECOND_CASE).get("options", {})
+	_expect(not options.has("witness_line_agreement") and MAY.can_visit_market(source)
+		and _dossier_entry(source, "may_miron_note").is_empty(), "До разговора на рынке нет записи Мирона и отдельного соглашения")
+	var detained := WorldState.from_data(source.to_data())
+	var authority: Dictionary = detained.facts.get("court_authority", {})
+	authority["miron"] = {"status": "detained"}
+	detained.facts["court_authority"] = authority
+	_expect(not MAY.can_visit_market(detained) and MAY.visit_market(detained).is_empty(), "Отсутствующего Мирона принять невозможно")
+	var note := MAY.visit_market(source)
+	_expect(not note.is_empty() and MAY.miron_note(source) == note and not MAY.can_visit_market(source)
+		and MAY.visit_market(source).is_empty() and _dossier_entry(source, "may_miron_note").get("text") == note,
+		"Рыночный разговор появляется в досье после действительной встречи, один раз")
+	source = _spring_reload(source, "miron_seen")
+	if source == null:
+		return
+	_expect(MAY.miron_note(source) == note and MAY.case_for(source, MAY.SECOND_CASE).get("options", {}).has("witness_line_agreement"),
+		"Запись Мирона и открытое соглашение переживают загрузку")
+	var before := _spring_archive(source, true)
+	for order: Array in [["survey_borders", 2, 0, 2, true, "", false],
+		["loan_common_strip", 0, 1, 2, false, "second_june_week", false],
+		["restore_old_line", 0, 0, 1, false, "second_june_week", false],
+		["witness_line_agreement", 0, 0, 2, false, "second_june_week", true]]:
+		var state := WorldState.from_data(source.to_data())
+		state.state_treasury = int(order[1])
+		state.resources["grain"] = int(order[2])
+		_expect(_spring_complete_week(MAY, state, order[0]) and MAY.week(state) == 3
+			and state.state_treasury == 0 and int(state.resources["grain"]) == 0 and not MAY.can_visit_market(state),
+			"Договор и фактический обмер получают свой результат и закрывают встречу")
+		var rights: Dictionary = state.facts.get(MAY_RIGHTS.FACT, {})
+		_expect(rights.get("rule") == order[0] and int(rights.get("families_settled", -1)) == int(order[3])
+			and rights.get("boundary_confirmed") == order[4] and rights.get("temporary_until") == order[5]
+			and rights.get("lease_payment_due") == order[6] and rights.get("miron_reviewed", false)
+			and not _dossier_entry(state, MAY_RIGHTS.FACT).is_empty() and _spring_archive(state, true) == before,
+			"Временный доступ и подтверждённая межа остаются разными, запись об оплате появляется только по выбранному договору")
+
+func _test_may_work_and_settlement_preserve_the_spring_record() -> void:
+	var source := _spring_may_at_boundary()
+	var archive := _spring_archive(source, true)
+	for land_option: String in ["restore_old_line", "witness_line_agreement"]:
+		var land_state := WorldState.from_data(source.to_data())
+		if land_option == "witness_line_agreement":
+			_expect(not MAY.visit_market(land_state).is_empty(), "Зачёт работы доступен после услышанного предложения Мирона")
+		_expect(_spring_complete_week(MAY, land_state, land_option), "Общие работы опираются на решение по меже")
+		for work: Array in [["hire_ditch_crew", 3, 2, 0], ["estate_team", 0, 2, 1], ["village_ditch_rota", 0, 1, 0]]:
+			var state := WorldState.from_data(land_state.to_data())
+			state.state_treasury = int(work[1])
+			_expect(_spring_complete_week(MAY, state, work[0]) and state.state_treasury == 0 and MAY.week(state) == 4,
+				"Майские работы дают результат и переход к последнему договору")
+			var common: Dictionary = state.facts.get(MAY_WORK.FACT, {})
+			_expect(int(common.get("segments_cleared", -1)) == int(work[2]) and int(common.get("segments_total", -1)) == 2
+				and int(common.get("estate_credit_days", -1)) == int(work[3]) and not _dossier_entry(state, MAY_WORK.FACT).is_empty(),
+				"Объём работ и обещанная июньская смена различаются по решению")
+			var options: Dictionary = MAY.case_for(state, MAY.FINAL_CASE).get("options", {})
+			_expect(options.has("lease_work_credit") == (land_option == "witness_line_agreement"),
+				"Июньский зачёт возможен только при действительном зерновом обязательстве")
+			for order: Array in [["public_upkeep", 2, "city"], ["common_rota", 0, "village_rota"], ["lease_work_credit", 0, "lease_credit"]]:
+				if not options.has(order[0]):
+					continue
+				var branch := WorldState.from_data(state.to_data())
+				branch.state_treasury = int(order[1])
+				_expect(not MAY.choose(branch, MAY.FINAL_CASE, order[0]).is_empty() and branch.state_treasury == 0
+					and MAY.closing_scene(branch).is_empty() and MAY.advance(branch) and MAY.is_complete(branch),
+					"Итог мая появляется только после подписания и завершения недели")
+				var settlement: Dictionary = branch.facts.get(MAY_SETTLEMENT.FACT, {})
+				_expect(settlement.get("maintenance") == order[2] and settlement.get("through") == "second_june_week"
+					and settlement.get("path_open", false) and int(settlement.get("segments_remaining", -1)) == 2 - int(work[2])
+					and int(settlement.get("estate_credit_days", -1)) == int(work[3])
+					and settlement.get("lease_credit_recorded") == (order[0] == "lease_work_credit")
+					and _spring_archive(branch, true) == archive and not _dossier_entry(branch, MAY_SETTLEMENT.FACT).is_empty(),
+					"Новый договор сохраняет расчистку, ещё не выполненные работы, расходы и реальные сроки")
+				var ending := MAY.closing_scene(branch)
+				if work[0] == "village_ditch_rota" and order[0] == "lease_work_credit":
+					branch = _spring_reload(branch, "may_ending")
+					if branch == null:
+						continue
+				var after := branch.to_data()
+				_expect(not ending.is_empty() and MAY.closing_scene(branch) == ending and MAY.week(branch) == MAY.FINAL_WEEK
+					and MAY.entries(branch).size() == 4 and not MAY.begin(branch) and not MAY.advance(branch)
+					and MAY.choose(branch, MAY.FINAL_CASE, order[0]).is_empty() and branch.to_data() == after,
+					"Итоги мая и принятые условия сохраняются, распоряжения не применяются повторно")

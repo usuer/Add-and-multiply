@@ -32,6 +32,14 @@ const MARCH_ICE := preload("res://simulation/march_ice.gd")
 const MARCH_RELIEF := preload("res://simulation/march_relief.gd")
 const MARCH_FERRY := preload("res://simulation/march_ferry.gd")
 const MARCH_BRIDGE := preload("res://simulation/march_bridge.gd")
+const APRIL_FREIGHT := preload("res://simulation/april_freight.gd")
+const APRIL_SURVEY := preload("res://simulation/april_survey.gd")
+const APRIL_RIVER_HOMES := preload("res://simulation/april_river_homes.gd")
+const APRIL_SOWING_PACT := preload("res://simulation/april_sowing_pact.gd")
+const MAY_FIELDS := preload("res://simulation/may_fields.gd")
+const MAY_LAND_RIGHTS := preload("res://simulation/may_land_rights.gd")
+const MAY_COMMON_WORK := preload("res://simulation/may_common_work.gd")
+const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -157,6 +165,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_january_obligations(result, state.facts)
 	_add_february_obligations(result, state.facts)
 	_add_march_obligations(result, state.facts)
+	_add_april_obligations(result, state.facts)
+	_add_may_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -394,12 +404,18 @@ static func _add_march_obligations(result: Array[Dictionary], facts: Dictionary)
 	var crossing: Dictionary = facts.get(MARCH_BRIDGE.FACT, {})
 	if crossing.is_empty():
 		_add_march_ferry(result, facts)
-	else:
+	elif not _april_crossing_confirmed(facts):
 		_add_march_crossing(result, crossing)
 
 static func _add_march_housing(result: Array[Dictionary], facts: Dictionary, ice: Dictionary) -> void:
+	if facts.has(APRIL_RIVER_HOMES.FACT):
+		return
 	var relief: Dictionary = facts.get(MARCH_RELIEF.FACT, {})
 	var displaced := int(ice.get("households_displaced", 0)) if _march_closure_confirmed(ice) else 0
+	if displaced > 0 and facts.has("april_chapter"):
+		result.append({"title": "Жильё для семей с низкого берега",
+			"text": "Мартовский срок временного жилья закончился. Семьи ждут осмотра двух домов на Речной улице."})
+		return
 	var remaining := int(relief.get("remaining_households", displaced))
 	if remaining <= 0:
 		return
@@ -441,6 +457,93 @@ static func _add_march_crossing(result: Array[Dictionary], crossing: Dictionary)
 
 static func _march_closure_confirmed(ice: Dictionary) -> bool:
 	return bool(ice.get("finished", false)) and bool(ice.get("closed_early", false))
+
+static func _april_crossing_confirmed(facts: Dictionary) -> bool:
+	var freight: Dictionary = facts.get(APRIL_FREIGHT.FACT, {})
+	var survey: Dictionary = facts.get(APRIL_SURVEY.FACT, {})
+	return freight.get("finished", false) and survey.get("ferry_term_completed", false)
+
+static func _add_april_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var freight: Dictionary = facts.get(APRIL_FREIGHT.FACT, {})
+	var pact: Dictionary = facts.get(APRIL_SOWING_PACT.FACT, {})
+	var fields: Dictionary = facts.get(MAY_FIELDS.FACT, {})
+	if not freight.is_empty() and not freight.get("finished", false):
+		result.append({"title": "Апрельская доставка", "text": "Распоряжение подписано. Кто получил семена и инструменты, подтвердят отдельно."})
+	elif freight.get("finished", false) and pact.is_empty():
+		var supplied := int(freight.get("seed_groups_supplied", 0))
+		var total := int(freight.get("seed_groups_total", 0))
+		if supplied < total:
+			result.append({"title": "Семена для трёх селений", "text": "Семена получили %d из %d селений. Остальным ещё нужно найти запас для посева." % [supplied, total]})
+	var homes: Dictionary = facts.get(APRIL_RIVER_HOMES.FACT, {})
+	var homes_reopened := bool(fields.get("finished", false)) and bool(fields.get("river_house_rechecked", false)) \
+		and int(fields.get("river_households_returned", 0)) >= int(homes.get("households_total", 2))
+	if int(homes.get("repair_pending", 0)) > 0 and not homes_reopened:
+		var text := "Семья пока живёт в другом доме. На Речной улице её дом ещё не разрешили занять."
+		var may: Dictionary = facts.get("may_chapter", {})
+		match str(homes.get("temporary_until", "")):
+			"first_may_week":
+				text = "Дом укрепили. Повторный осмотр назначен на первую неделю мая, до конца этой недели у жильцов есть комната."
+				if int(may.get("week", 0)) > 1:
+					text = "Срок временной комнаты прошёл. Подтверждения возвращения в дом пока нет."
+			"end_may":
+				text = "Вторая семья остаётся в комнате мастерской до конца мая. Мастерской взамен дали сухой городской сарай."
+				if may.get("finished", false):
+					text = "В конце мая истекают срок временной комнаты и право мастерской занимать городской сарай. Дом на Речной улице ещё требует ремонта."
+		result.append({"title": "Второй дом на Речной улице", "text": text})
+	if not pact.is_empty() and not fields.get("finished", false):
+		var ready := int(pact.get("groups_ready", 0))
+		var total := int(pact.get("groups_total", 0))
+		result.append({"title": "Начало весеннего сева",
+			"text": "До конца первой недели мая назначены работы. К севу готовы %d из %d селений: у них есть семена и упряжки." % [ready, total]})
+
+static func _add_may_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var fields: Dictionary = facts.get(MAY_FIELDS.FACT, {})
+	if not fields.is_empty() and not fields.get("finished", false):
+		result.append({"title": "Майский сев", "text": "Распоряжение подписано. К концу недели старосты подтвердят, какие поля засеяли."})
+	elif fields.get("finished", false):
+		var sown := int(fields.get("fields_sown", 0))
+		var total := int(fields.get("fields_total", 0))
+		if sown < total:
+			result.append({"title": "Незасеянные поля", "text": "За первую неделю засеяли %d из %d полей. Остальные пока остаются без посева." % [sown, total]})
+		var loans := int(fields.get("loan_groups", 0))
+		if loans > 0 and fields.get("loan_due") == "autumn_measure":
+			result.append({"title": "Семена, выданные в долг", "text": "Семена одолжили для %d из %d селений. Возврат назначен после осеннего обмера урожая." % [loans, total]})
+	var land: Dictionary = facts.get(MAY_LAND_RIGHTS.FACT, {})
+	if not land.is_empty():
+		_add_may_land_obligations(result, land)
+	var work: Dictionary = facts.get(MAY_COMMON_WORK.FACT, {})
+	var settlement: Dictionary = facts.get(MAY_SETTLEMENT.FACT, {})
+	var estate_credit := int(settlement.get("estate_credit_days", work.get("estate_credit_days", 0)))
+	if estate_credit > 0:
+		result.append({"title": "Очередь усадьбы на общих работах",
+			"text": "Работу усадебной упряжки зачтут за один день общей повинности. Срок зачёта — до конца второй недели июня."})
+	if settlement.get("through") == "second_june_week":
+		_add_may_path_obligation(result, settlement)
+	elif int(work.get("segments_cleared", 0)) < int(work.get("segments_total", 0)):
+		result.append({"title": "Канавы вдоль полевой дороги", "text": "Один участок канавы ещё не расчищен. Дороге нужен повторный осмотр."})
+
+static func _add_may_land_obligations(result: Array[Dictionary], land: Dictionary) -> void:
+	var settled := int(land.get("families_settled", 0))
+	var total := int(land.get("families_total", 0))
+	if settled < total:
+		result.append({"title": "Граница пашни", "text": "Распоряжение о спорной полосе получили %d из %d семей. Для оставшейся семьи право на землю ещё не закрепили." % [settled, total]})
+	if land.get("temporary_until") == "second_june_week":
+		var text := "Временное соглашение по полосе действует до конца второй недели июня. Затем сторонам нужно решить, как закрепить границу."
+		if land.get("lease_payment_due", false):
+			text += " Урожай со спорной полосы записывают отдельно, пока стороны не определят доли."
+		result.append({"title": "Временное пользование полосой", "text": text})
+
+static func _add_may_path_obligation(result: Array[Dictionary], settlement: Dictionary) -> void:
+	var duty: String = {
+		"city": "За осмотр полевой дороги отвечает город.",
+		"village_rota": "За осмотр полевой дороги отвечают селения по очереди.",
+		"lease_credit": "Две семьи взяли смены у канавы. Если разбор назначит передачу части урожая, писарь сверит дни работы при обеих семьях и запишет зачёт."
+	}.get(settlement.get("maintenance"), "")
+	if duty.is_empty():
+		return
+	if int(settlement.get("segments_remaining", 0)) > 0:
+		duty += " Один участок канавы ещё предстоит расчистить."
+	result.append({"title": "Порядок на полевой дороге", "text": duty + " Договор действует до конца второй недели июня."})
 
 static func _family_count(count: int) -> String:
 	return {1: "одной семьи", 2: "двух семей", 3: "трёх семей"}.get(count, "%d семей" % count)
