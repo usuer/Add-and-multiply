@@ -29,6 +29,11 @@ const JANUARY_BAKERY := preload("res://simulation/january_bakery.gd")
 const JANUARY_PAYDAY := preload("res://simulation/january_payday.gd")
 const JANUARY_LATE_SHELTER := preload("res://simulation/january_housing_close.gd")
 const JANUARY_MARKET := preload("res://simulation/january_market_close.gd")
+const FEBRUARY := preload("res://simulation/february_chapter.gd")
+const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
+const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
+const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
+const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
 
 var failures: Array[String] = []
 
@@ -164,9 +169,14 @@ func _initialize() -> void:
 	_test_january_wages_confirm_the_actual_bread_repayment()
 	_test_january_housing_return_preserves_prior_addresses()
 	_test_january_market_closes_the_month_and_settles_receipts()
+	_test_february_requires_a_completed_january_save()
+	_test_february_trial_confirms_local_loads_and_prior_terms()
+	_test_february_weights_and_marta_evidence()
+	_test_february_market_honors_the_old_stall_promise()
+	_test_february_charter_preserves_prior_settlements()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 132 checks")
+		print("PASS Godot foundation: 137 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -2229,6 +2239,249 @@ func _test_january_market_closes_the_month_and_settles_receipts() -> void:
 				and JANUARY.choose(state, JANUARY.LAST_CASE, order[0]).is_empty() and state.to_data() == after,
 				"Готовый январский финал переживает загрузку без повторного договора или списания")
 	_expect(endings.size() >= 3, "Порядок у причала даёт разные наблюдаемые концовки января")
+
+func _february_previous_month(schedule: String = "carrier_first_slot", with_stall: bool = false) -> WorldState:
+	var housing := "keep_clinic_room" if with_stall else ""
+	var shelter := "refit_watch_room" if with_stall else ""
+	var state := _january_last_week_fixture(housing, shelter)
+	if with_stall:
+		_expect(not JANUARY.choose(state, JANUARY.LATE_SHELTER_CASE, "workshop_market_place").is_empty(),
+			"Обещание мастерской возникает из настоящего январского решения о жилье")
+	_expect(not JANUARY.choose(state, JANUARY.LAST_CASE, schedule).is_empty(),
+		"Февральское испытание зависит от реального договора о причале")
+	return state
+
+func _reload_february(state: WorldState, checkpoint: String) -> WorldState:
+	var path := "user://test_february_%s_%d.json" % [checkpoint, OS.get_process_id()]
+	_expect(CampaignSaveService.save_campaign(state, path) == OK, "Февральский ход должен записываться в обычный слот")
+	var restored := CampaignSaveService.load_campaign(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_expect(restored != null, "Февральский слот должен открываться после записи")
+	return restored
+
+func _test_february_requires_a_completed_january_save() -> void:
+	var state := _february_previous_month()
+	var before := state.to_data()
+	_expect(not FEBRUARY.can_begin(state) and not FEBRUARY.begin(state) and not FEBRUARY.advance(state)
+		and FEBRUARY.entries(state).is_empty() and state.to_data() == before,
+		"Подписанного договора о причале недостаточно до завершения января")
+	_expect(JANUARY.advance(state) and JANUARY.is_complete(state), "Январский итог создаётся обычным ходом")
+	state = _reload_february(state, "january")
+	if state == null:
+		return
+	var historical := state.to_data()
+	var ending := JANUARY.closing_scene(state)
+	_expect(FEBRUARY.can_begin(state) and FEBRUARY.begin(state) and FEBRUARY.is_started(state)
+		and FEBRUARY.current_case_id(state) == FEBRUARY.FIRST_CASE and FEBRUARY.entries(state).size() == 1
+		and FEBRUARY.date_caption(state) == "1-я неделя февраля" and FEBRUARY.year(state) == 1249
+		and state.calendar.year == 1248 and JANUARY.closing_scene(state) == ending,
+		"Первое февральское дело открывается на прежнем сохранении и оставляет январский итог доступным")
+	var started := state.to_data()
+	var stripped := started.duplicate(true)
+	(stripped["facts"] as Dictionary).erase(FEBRUARY.FACT)
+	_expect(stripped == historical and not FEBRUARY.begin(state) and not FEBRUARY.advance(state)
+		and FEBRUARY.case_for(state, FEBRUARY.SECOND_CASE).is_empty()
+		and FEBRUARY.choose(state, "unknown", "unknown").is_empty() and state.to_data() == started,
+		"Старт не меняет прежние данные, не записывает посторонние решения и не пропускает первую неделю")
+
+func _test_february_trial_confirms_local_loads_and_prior_terms() -> void:
+	for route: Array in [["public_scales", 2, false, 0], ["rebuild_landing", 0, true, 0], ["carrier_first_slot", 2, false, 2]]:
+		var base := _february_previous_month(route[0])
+		_expect(JANUARY.advance(base) and FEBRUARY.begin(base), "Первый опыт должен следовать завершённому январскому соглашению")
+		var historic_plan: Variant = JSON.parse_string(JSON.stringify(base.facts[JANUARY_MARKET.FACT]))
+		var historic_entry := _dossier_entry(base, JANUARY_MARKET.FACT)
+		for order: Array in [["hire_porters", 2, 0, 3], ["use_dry_yard", 0, 1, 2], ["divide_load", 0, 0, 2 if route[2] else 1]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(FEBRUARY.choose(state, FEBRUARY.FIRST_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Без согласованной оплаты не появляются разгрузка, запись или частичное списание")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var result := FEBRUARY.choose(state, FEBRUARY.FIRST_CASE, order[0])
+			var plan: Dictionary = state.facts.get(FEBRUARY_TRIAL.FACT, {})
+			_expect(not result.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and not plan.get("finished", true) and int(plan.get("local_loads_unloaded", -1)) == 0
+				and FEBRUARY.arrival(state).is_empty() and _dossier_entry(state, "february_trial_receipt").is_empty()
+				and not _december_obligation(state, "Порядок у причала в феврале").is_empty() and FEBRUARY.can_advance(state),
+				"Подписанная разгрузка списывает только смету и ещё не подтверждает исполнение договора")
+			if route[0] == "carrier_first_slot" and order[0] == "divide_load":
+				state = _reload_february(state, "signed_trial")
+				if state == null:
+					continue
+				_expect(FEBRUARY.can_advance(state) and FEBRUARY.arrival(state).is_empty(),
+					"Загрузка подписанного приказа не подтверждает выполнение раньше времени")
+			_expect(FEBRUARY.advance(state) and FEBRUARY.week(state) == 2 and not FEBRUARY.can_advance(state)
+				and FEBRUARY.current_case_id(state) == FEBRUARY.SECOND_CASE, "Исполнение открывает вторую неделю")
+			var receipt: Dictionary = state.facts.get(FEBRUARY_TRIAL.FACT, {})
+			var report := FEBRUARY.arrival(state)
+			var source := "severin_scales" if route[0] == "carrier_first_slot" else "city_scales"
+			_expect(receipt.get("finished", false) and receipt.get("january_schedule") == route[0]
+				and int(receipt.get("local_loads_unloaded", -1)) == int(order[3])
+				and int(receipt.get("local_loads_total", -1)) == 3 and int(receipt.get("early_unloadings", -1)) == route[1]
+				and receipt.get("parallel_landing") == route[2] and int(receipt.get("carrier_paid_shifts", -1)) == route[3]
+				and receipt.get("weight_source") == source and not report.is_empty()
+				and _dossier_entry(state, "february_trial_receipt").get("text") == report,
+				"Донесение подтверждает принятые возы, смены, весы и исполнение январских условий")
+			var after := state.to_data()
+			FEBRUARY_TRIAL.finish(state)
+			_expect(JSON.parse_string(JSON.stringify(state.facts[JANUARY_MARKET.FACT])) == historic_plan
+				and _dossier_entry(state, JANUARY_MARKET.FACT) == historic_entry
+				and _december_obligation(state, "Порядок у причала в феврале").is_empty()
+				and FEBRUARY.choose(state, FEBRUARY.FIRST_CASE, order[0]).is_empty() and state.to_data() == after,
+				"Отчёт завершает первое обязательство и бережёт прежнюю запись без повторной разгрузки")
+
+func _february_at_weights(with_stall: bool = false) -> WorldState:
+	var state := _february_previous_month("carrier_first_slot", with_stall)
+	_expect(JANUARY.advance(state) and FEBRUARY.begin(state)
+		and not FEBRUARY.choose(state, FEBRUARY.FIRST_CASE, "divide_load").is_empty() and FEBRUARY.advance(state),
+		"Даже бесплатный способ разгрузки довозит до весов хотя бы воз с шерстью")
+	return state
+
+func _test_february_weights_and_marta_evidence() -> void:
+	var base := _february_at_weights()
+	var before := base.to_data()
+	_expect(FEBRUARY.can_visit_granary(base) and FEBRUARY.marta_note(base).is_empty()
+		and not FEBRUARY.case_for(base, FEBRUARY.SECOND_CASE).get("options", {}).has("known_empty_sack")
+		and FEBRUARY.choose(base, FEBRUARY.SECOND_CASE, "known_empty_sack").is_empty()
+		and _dossier_entry(base, "february_marta_note").is_empty() and base.to_data() == before,
+		"Совет о весе тары и запись в досье требуют реальной встречи")
+	var absent := WorldState.from_data(before)
+	absent.characters.erase("granary_keeper")
+	_expect(not FEBRUARY.can_visit_granary(absent) and FEBRUARY.visit_granary(absent).is_empty(),
+		"Вместо отсутствующей Марты разговор не подставляет лишнего персонажа")
+	var note := FEBRUARY.visit_granary(base)
+	_expect(not note.is_empty() and note == FEBRUARY.marta_note(base)
+		and _dossier_entry(base, "february_marta_note").get("text") == note
+		and not FEBRUARY.can_visit_granary(base) and FEBRUARY.visit_granary(base).is_empty(),
+		"О состоявшемся разговоре остаётся запись, и повторно сведения не начисляются")
+	base = _reload_february(base, "marta")
+	if base == null:
+		return
+	_expect(FEBRUARY.marta_note(base) == note and _dossier_entry(base, "february_marta_note").get("text") == note
+		and FEBRUARY.case_for(base, FEBRUARY.SECOND_CASE).get("options", {}).has("known_empty_sack"),
+		"Известный вес пустого мешка переживает сохранение вместе с новым решением")
+	var trial := JSON.stringify(base.facts[FEBRUARY_TRIAL.FACT])
+	for order: Array in [["city_reweigh", 2, 0, 0, "city_reweigh"], ["covered_weighing", 0, 2, 0, "covered_bench"],
+		["hold_disputed_sack", 0, 0, 1, "disputed_sack"], ["known_empty_sack", 0, 0, 0, "agreed_tare"]]:
+		var state := WorldState.from_data(base.to_data())
+		var gold := int(order[1])
+		var wood := int(order[2])
+		if gold > 0 or wood > 0:
+			state.state_treasury = maxi(0, gold - 1)
+			state.resources["wood"] = maxi(0, wood - 1)
+			var short := state.to_data()
+			_expect(FEBRUARY.choose(state, FEBRUARY.SECOND_CASE, order[0]).is_empty() and state.to_data() == short,
+				"Отказ в недоступной поверке не меняет ни расход, ни имеющееся свидетельство")
+		state.state_treasury = gold
+		state.resources["wood"] = wood
+		var outcome := FEBRUARY.choose(state, FEBRUARY.SECOND_CASE, order[0])
+		var receipt: Dictionary = state.facts.get(FEBRUARY_WEIGHTS.FACT, {})
+		_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+			and receipt.get("rule") == order[4] and receipt.get("marta_reviewed", false)
+			and int(receipt.get("sacks_total", -1)) == 3 and int(receipt.get("released_sacks", -1)) == 3 - int(order[3])
+			and int(receipt.get("pending_sacks", -1)) == int(order[3]) and receipt.get("weight_source") == "severin_scales"
+			and not _dossier_entry(state, FEBRUARY_WEIGHTS.FACT).is_empty()
+			and JSON.stringify(state.facts[FEBRUARY_TRIAL.FACT]) == trial and FEBRUARY.can_advance(state),
+			"Решение о мешках опирается на прежние весы, хранит фактическую выдачу и не переписывает разгрузку")
+
+func _february_at_market(with_stall: bool, weights: String = "hold_disputed_sack") -> WorldState:
+	var state := _february_at_weights(with_stall)
+	_expect(not FEBRUARY.choose(state, FEBRUARY.SECOND_CASE, weights).is_empty() and FEBRUARY.advance(state)
+		and FEBRUARY.current_case_id(state) == FEBRUARY.THIRD_CASE, "Зимний торг наступает после решения о шерсти")
+	return state
+
+func _test_february_market_honors_the_old_stall_promise() -> void:
+	for promised: bool in [false, true]:
+		var base := _february_at_market(promised)
+		var old_housing := JSON.stringify(base.facts.get(JANUARY_LATE_SHELTER.FACT, {}))
+		_expect(_december_obligation(base, "Место на февральском торге").is_empty() == (not promised),
+			"Действующее обещание места требует прошлого договора о жилье")
+		for order: Array in [["repair_market_roof", 0, 2, 3, 0, 0], ["rent_inn_gallery", 2, 0, 2 if promised else 3, 0, int(promised)],
+			["rotate_market_places", 0, 0, 0 if promised else 1, 3 if promised else 2, 0]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(FEBRUARY.choose(state, FEBRUARY.THIRD_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Нехватка припасов не отнимает прежнее право мастерской")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var outcome := FEBRUARY.choose(state, FEBRUARY.THIRD_CASE, order[0])
+			var receipt: Dictionary = state.facts.get(FEBRUARY_MARKET.FACT, {})
+			var full := int(receipt.get("sellers_full_day", -1))
+			var shared := int(receipt.get("sellers_shared", -1))
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and receipt.get("workshop_promised") == promised and receipt.get("workshop_stall_delivered") == promised
+				and full == int(order[3]) and shared == int(order[4]) and int(receipt.get("sellers_uncovered", -1)) == int(order[5])
+				and full + int(shared > 0) + int(promised) <= int(receipt.get("covered_stalls", -1))
+				and receipt.get("market_roof_repaired") == (order[0] == "repair_market_roof")
+				and not _dossier_entry(state, FEBRUARY_MARKET.FACT).is_empty()
+				and _december_obligation(state, "Место на февральском торге").is_empty()
+				and JSON.stringify(state.facts.get(JANUARY_LATE_SHELTER.FACT, {})) == old_housing,
+				"Решение об укрытии не отдаёт одно место дважды и исполняет только реальное старое обещание")
+
+func _test_february_charter_preserves_prior_settlements() -> void:
+	var endings: Array[String] = []
+	for route: Array in [["hold_disputed_sack", "rotate_market_places", 2, 1], ["city_reweigh", "repair_market_roof", 1, 0]]:
+		var base := _february_at_market(true, route[0])
+		_expect(not FEBRUARY.choose(base, FEBRUARY.THIRD_CASE, route[1]).is_empty() and FEBRUARY.advance(base)
+			and FEBRUARY.current_case_id(base) == FEBRUARY.FINAL_CASE and not FEBRUARY.can_advance(base),
+			"Новый порядок причала обсуждают после весов и торга")
+		var weights := JSON.stringify(base.facts[FEBRUARY_WEIGHTS.FACT])
+		var market := JSON.stringify(base.facts[FEBRUARY_MARKET.FACT])
+		for order: Array in [["public_watch", route[2], 0], ["alternate_landing", 0, 2], ["carrier_bond", 0, 0]]:
+			var state := WorldState.from_data(base.to_data())
+			var gold := int(order[1])
+			var wood := int(order[2])
+			if gold > 0 or wood > 0:
+				state.state_treasury = maxi(0, gold - 1)
+				state.resources["wood"] = maxi(0, wood - 1)
+				var short := state.to_data()
+				_expect(FEBRUARY.choose(state, FEBRUARY.FINAL_CASE, order[0]).is_empty() and state.to_data() == short,
+					"Неподъёмная смета не записывает договор и не закрывает спорный мешок")
+			state.state_treasury = gold
+			state.resources["wood"] = wood
+			var settlement := _dossier_entry(state, FEBRUARY_WEIGHTS.FACT)
+			var outcome := FEBRUARY.choose(state, FEBRUARY.FINAL_CASE, order[0])
+			var receipt: Dictionary = state.facts.get(FEBRUARY_CHARTER.FACT, {})
+			var settled := int(route[3]) if order[0] == "public_watch" else 0
+			var pending := int(route[3]) - settled
+			_expect(not outcome.is_empty() and state.state_treasury == 0 and int(state.resources["wood"]) == 0
+				and receipt.get("schedule") == order[0] and receipt.get("through") == "first_march_week"
+				and receipt.get("ends_at_icebreak", false) and int(receipt.get("settled_wool_sacks", -1)) == settled
+				and int(receipt.get("pending_sacks", -1)) == pending
+				and int(receipt.get("local_loads_unloaded", -1)) == 1
+				and receipt.get("market_roof_ready") == (route[1] == "repair_market_roof")
+				and not _dossier_entry(state, FEBRUARY_CHARTER.FACT).is_empty()
+				and _dossier_entry(state, FEBRUARY_WEIGHTS.FACT) == settlement
+				and JSON.stringify(state.facts[FEBRUARY_WEIGHTS.FACT]) == weights
+				and JSON.stringify(state.facts[FEBRUARY_MARKET.FACT]) == market,
+				"Весенний порядок учитывает принятые возы, действующий торг и только подтверждённое закрытие спора")
+			_expect(FEBRUARY.closing_scene(state).is_empty() and FEBRUARY.advance(state)
+				and FEBRUARY.is_complete(state) and FEBRUARY.week(state) == FEBRUARY.FINAL_WEEK
+				and FEBRUARY.entries(state).size() == 4, "Подписанное последнее решение завершает месяц одним ходом")
+			var coda := FEBRUARY.closing_scene(state)
+			if not coda.is_empty() and not endings.has(coda):
+				endings.append(coda)
+			if route[0] == "hold_disputed_sack" and order[0] == "carrier_bond":
+				state = _reload_february(state, "month_end")
+				if state == null:
+					continue
+			var after := state.to_data()
+			_expect(not coda.is_empty() and FEBRUARY.closing_scene(state) == coda
+				and not FEBRUARY.begin(state) and not FEBRUARY.advance(state)
+				and FEBRUARY.choose(state, FEBRUARY.FINAL_CASE, order[0]).is_empty()
+				and state.to_data() == after,
+				"Концовка и траты переживают повторную загрузку без возобновления старых дел")
+	_expect(endings.size() >= 3, "Три договора о причале дают наблюдаемо разные концовки")
 
 func _autumn_finale_fixture(rule: String = "law", own_payment: bool = false, earlier_proof: bool = false) -> WorldState:
 	var state := WorldState.new()

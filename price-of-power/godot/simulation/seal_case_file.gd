@@ -22,6 +22,10 @@ const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
 const JANUARY_PAYDAY := preload("res://simulation/january_payday.gd")
 const JANUARY_HOUSING_CLOSE := preload("res://simulation/january_housing_close.gd")
 const JANUARY_MARKET_CLOSE := preload("res://simulation/january_market_close.gd")
+const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
+const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
+const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
+const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -158,6 +162,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_november_records(result, state)
 	_add_december_records(result, state)
 	_add_january_records(result, state)
+	_add_february_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -229,6 +234,27 @@ static func _add_january_records(result: Array[Dictionary], state: WorldState) -
 	var late_housing_status := "Для одной семьи жильё ещё ищут" if late_housing.get("open", false) else "Жильё закреплено до весны"
 	_add_chapter_record(result, records, JANUARY_HOUSING_CLOSE.CASE_ID, JANUARY_HOUSING_CLOSE.FACT, late_housing_status)
 	_add_chapter_record(result, records, JANUARY_MARKET_CLOSE.CASE_ID, JANUARY_MARKET_CLOSE.FACT, "Распорядок на первую неделю февраля")
+
+static func _add_february_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("february_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	_add_chapter_record(result, records, FEBRUARY_TRIAL.CASE_ID, FEBRUARY_TRIAL.FACT, "Распоряжение о разгрузке")
+	var trial: Dictionary = state.facts.get(FEBRUARY_TRIAL.FACT, {})
+	var arrival := str(trial.get("arrival_text", ""))
+	if records.has(FEBRUARY_TRIAL.CASE_ID) and trial.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Отчёт о первой февральской разгрузке", "Список принятых возов сверили", arrival, "february_trial_receipt"))
+	var note := str(chapter.get("marta_note", ""))
+	if not note.is_empty():
+		result.append(_entry("Записка Марты о весе шерсти", "Записано после разговора", note, "february_marta_note"))
+	var weights: Dictionary = state.facts.get(FEBRUARY_WEIGHTS.FACT, {})
+	var weight_status := "Спорный мешок оставили до сверки" if int(weights.get("pending_sacks", 0)) > 0 else "Все три мешка выдали"
+	_add_chapter_record(result, records, FEBRUARY_WEIGHTS.CASE_ID, FEBRUARY_WEIGHTS.FACT, weight_status)
+	var market: Dictionary = state.facts.get(FEBRUARY_MARKET.FACT, {})
+	var market_status := "Январское обещание выполнено" if market.get("workshop_stall_delivered", false) else "Места распределили"
+	_add_chapter_record(result, records, FEBRUARY_MARKET.CASE_ID, FEBRUARY_MARKET.FACT, market_status)
+	var charter: Dictionary = state.facts.get(FEBRUARY_CHARTER.FACT, {})
+	var charter_status := "Спорный мешок выдали, порядок разгрузки утверждён" if int(charter.get("settled_wool_sacks", 0)) > 0 else "Порядок разгрузки утверждён"
+	_add_chapter_record(result, records, FEBRUARY_CHARTER.CASE_ID, FEBRUARY_CHARTER.FACT, charter_status)
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

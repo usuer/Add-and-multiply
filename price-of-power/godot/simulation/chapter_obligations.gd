@@ -24,6 +24,10 @@ const JANUARY_SHELTER := preload("res://simulation/january_shelter.gd")
 const JANUARY_PAYDAY := preload("res://simulation/january_payday.gd")
 const JANUARY_HOUSING_CLOSE := preload("res://simulation/january_housing_close.gd")
 const JANUARY_MARKET_CLOSE := preload("res://simulation/january_market_close.gd")
+const FEBRUARY_TRIAL := preload("res://simulation/february_trial.gd")
+const FEBRUARY_WEIGHTS := preload("res://simulation/february_weights.gd")
+const FEBRUARY_MARKET := preload("res://simulation/february_market.gd")
+const FEBRUARY_CHARTER := preload("res://simulation/february_charter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -147,6 +151,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_november_obligations(result, state)
 	_add_december_obligations(result, state.facts)
 	_add_january_obligations(result, state.facts)
+	_add_february_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -314,10 +319,12 @@ static func _add_january_obligations(result: Array[Dictionary], facts: Dictionar
 			result.append({"title": "Январская доставка", "text": "Распоряжение подписано. Кто получил муку и припасы, станет известно по итогам недели."})
 	_add_january_payday_obligations(result, facts)
 	var housing: Dictionary = facts.get(JANUARY_HOUSING_CLOSE.FACT, {})
-	if housing.get("concession") == "covered_february_stall":
+	var february_market: Dictionary = facts.get(FEBRUARY_MARKET.FACT, {})
+	if housing.get("concession") == "covered_february_stall" and not february_market.get("workshop_stall_delivered", false):
 		result.append({"title": "Место на февральском торге", "text": "Мастерской, которая предоставила зимнее жильё, обещано одно крытое место на февральском торге."})
 	var market: Dictionary = facts.get(JANUARY_MARKET_CLOSE.FACT, {})
-	if market.get("through") == "first_february_week":
+	var trial: Dictionary = facts.get(FEBRUARY_TRIAL.FACT, {})
+	if market.get("through") == "first_february_week" and not trial.get("finished", false):
 		var duty: String = {
 			"public_scales": "На двух ранних разгрузках городские весы будут открыты всем по очереди.",
 			"rebuild_landing": "В обычные часы можно разгружать по два воза. У городских весов прежняя очередь.",
@@ -352,6 +359,26 @@ static func _add_january_payday_obligations(result: Array[Dictionary], facts: Di
 	var waiting := int(bakery.get("families_total", 0)) - int(bakery.get("families_served", 0))
 	if waiting > 0:
 		result.append({"title": "Хлеб для семей грузчиков", "text": "Хлеб до получки ещё нужен для %s." % _family_count(waiting)})
+
+static func _add_february_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var trial: Dictionary = facts.get(FEBRUARY_TRIAL.FACT, {})
+	if not trial.is_empty() and not trial.get("finished", false):
+		result.append({"title": "Февральская разгрузка", "text": "Распоряжение подписано. До конца недели писарь сверит, сколько местных возов успело разгрузиться к торгу."})
+	var weights: Dictionary = facts.get(FEBRUARY_WEIGHTS.FACT, {})
+	var charter: Dictionary = facts.get(FEBRUARY_CHARTER.FACT, {})
+	if int(charter.get("pending_sacks", weights.get("pending_sacks", 0))) > 0:
+		result.append({"title": "Мешок шерсти ждёт взвешивания", "text": "Два согласованных мешка уже выдали. Третий оставлен под печатью до совместной сверки. Доплату с покупателя не взяли."})
+	if charter.get("through") == "first_march_week":
+		var duty: String = {
+			"public_watch": "Во вторник и четверг городские весы открывают на рассвете. Очередь общая, вес записывает писарь.",
+			"alternate_landing": "Днём у причала по очереди принимают возы местных и приезжих.",
+			"carrier_bond": "Во вторник воз Северина примут первым. Он платит грузчикам на месте, а писарь записывает плату и вес груза."
+		}.get(charter.get("schedule"), "")
+		if not duty.is_empty():
+			var deadline := " Договор действует до конца первой недели марта"
+			if charter.get("ends_at_icebreak", false):
+				deadline += " или до ледохода, если лёд пойдёт раньше"
+			result.append({"title": "Порядок у причала до ледохода", "text": duty + deadline + "."})
 
 static func _family_count(count: int) -> String:
 	return {1: "одной семьи", 2: "двух семей", 3: "трёх семей"}.get(count, "%d семей" % count)
