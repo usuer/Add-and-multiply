@@ -38,6 +38,7 @@ const MAY_FIELDS := preload("res://simulation/may_fields.gd")
 const MAY_LAND_RIGHTS := preload("res://simulation/may_land_rights.gd")
 const MAY_COMMON_WORK := preload("res://simulation/may_common_work.gd")
 const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
+const JUNE_CROSSING := preload("res://simulation/june_crossing.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -178,6 +179,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_march_records(result, state)
 	_add_april_records(result, state)
 	_add_may_records(result, state)
+	_add_june_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -342,6 +344,14 @@ static func _add_may_records(result: Array[Dictionary], state: WorldState) -> vo
 	_add_chapter_record(result, records, MAY_LAND_RIGHTS.CASE_ID, MAY_LAND_RIGHTS.FACT, land_status)
 	_add_chapter_record(result, records, MAY_COMMON_WORK.CASE_ID, MAY_COMMON_WORK.FACT, "Общие работы подтвердили")
 	_add_chapter_record(result, records, MAY_SETTLEMENT.CASE_ID, MAY_SETTLEMENT.FACT, "Срок содержания полевой дороги записали")
+
+static func _add_june_records(result: Array[Dictionary], state: WorldState) -> void:
+	var chapter: Dictionary = state.facts.get("june_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	var crossing: Dictionary = state.facts.get(JUNE_CROSSING.FACT, {})
+	var arrival := str(crossing.get("arrival_text", ""))
+	if records.has(JUNE_CROSSING.CASE_ID) and crossing.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Июньская запись о подвозе", "Записано после ливня", arrival, "june_crossing_register"))
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

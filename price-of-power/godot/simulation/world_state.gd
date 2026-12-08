@@ -165,6 +165,13 @@ func finish_story_week() -> void:
 	_update_ruler_condition()
 
 func finish_story_month(month: String) -> void:
+	# August's last original period already books the September income.
+	if month != "september":
+		var economy_history: Dictionary = facts.get("city_economy_reports", {})
+		if economy_history.has(month):
+			return
+		economy_history[month] = _settle_story_month_economy()
+		facts["city_economy_reports"] = economy_history
 	var projects := development.active_projects.keys()
 	var research := technology.active_research
 	development.advance_month(self)
@@ -194,8 +201,24 @@ func city_work_report(month: String) -> Array:
 	var history: Dictionary = facts.get("city_work_reports", {})
 	return history.get(month, [])
 
+func city_economy_report(month: String) -> Dictionary:
+	var history: Dictionary = facts.get("city_economy_reports", {})
+	return history.get(month, {})
+
+func _restore_city_economy_amounts() -> void:
+	# Save files represent integer amounts as floating-point JSON numbers on load.
+	var history: Dictionary = facts.get("city_economy_reports", {})
+	for report: Dictionary in history.values():
+		for key: String in ["gold_before", "gold_after", "gold_unpaid", "grain_before", "grain_after", "grain_unissued"]:
+			if report.has(key):
+				report[key] = int(report[key])
+		for key: String in ["gold_sources", "grain_sources"]:
+			var sources: Dictionary = report.get(key, {})
+			for title: String in sources:
+				sources[title] = int(sources[title])
+
 func can_start_long_term_work() -> bool:
-	var last_month: Dictionary = facts.get("may_chapter", {})
+	var last_month: Dictionary = facts.get("june_chapter", {})
 	return not bool(last_month.get("finished", false))
 
 func read_grain_report() -> bool:
@@ -257,7 +280,7 @@ func spend_state(amount: int, reason: String) -> bool:
 	consequence_log.append({"cycle": calendar.cycle, "kind": "state_spending", "amount": amount, "reason": reason})
 	return true
 
-func _apply_monthly_economy() -> Dictionary:
+func _monthly_gold_sources() -> Dictionary:
 	var income := {
 		"обычные сборы": 8,
 		"работа совета": council.monthly_economy_bonus(),
@@ -265,16 +288,63 @@ func _apply_monthly_economy() -> Dictionary:
 		"постройки": development.monthly_gold_bonus(),
 		"технологии": technology.gold_bonus()
 	}
+	if str(facts.get("pump_charter", "")) == "guild_license":
+		income["лицензия на насос"] = 2
+	return income
+
+func _monthly_grain_sources() -> Dictionary:
+	return {
+		"выдача из амбаров": -5,
+		"работа совета": council.monthly_grain_bonus(),
+		"зернохранилища": development.monthly_grain_bonus(),
+		"технологии": technology.grain_bonus()
+	}
+
+func _settle_story_month_economy() -> Dictionary:
+	var gold_sources := _monthly_gold_sources()
+	gold_sources["содержание двора и стражи"] = -4
+	var grain_sources := {"сельский оброк": 5}
+	grain_sources.merge(_monthly_grain_sources())
+	var gold_before := state_treasury
+	var grain_before := int(resources.get("grain", 0))
+	var gold_balance := gold_before + _sum_sources(gold_sources)
+	state_treasury = maxi(0, gold_balance)
+	var grain_balance := grain_before + _sum_sources(grain_sources)
+	resources["grain"] = maxi(0, grain_balance)
+	var report := {
+		"gold_before": gold_before, "gold_after": state_treasury,
+		"grain_before": grain_before, "grain_after": resources["grain"],
+		"gold_sources": _nonzero_sources(gold_sources), "grain_sources": _nonzero_sources(grain_sources)
+	}
+	if gold_balance < 0:
+		report["gold_unpaid"] = -gold_balance
+	if grain_balance < 0:
+		report["grain_unissued"] = -grain_balance
+	return report
+
+func _sum_sources(sources: Dictionary) -> int:
+	var total := 0
+	for amount: int in sources.values():
+		total += amount
+	return total
+
+func _nonzero_sources(sources: Dictionary) -> Dictionary:
+	var result := {}
+	for title: String in sources:
+		if int(sources[title]) != 0:
+			result[title] = sources[title]
+	return result
+
+func _apply_monthly_economy() -> Dictionary:
+	var income := _monthly_gold_sources()
 	var pump_health := 0
 	match str(facts.get("pump_charter", "")):
 		"open_plans":
 			pump_health = 2
 		"guild_license":
-			income["лицензия на насос"] = 2
 			pump_health = 1
-	for amount: int in income.values():
-		state_treasury += amount
-	resources["grain"] = maxi(0, int(resources.get("grain", 0)) - 5 + council.monthly_grain_bonus() + development.monthly_grain_bonus() + technology.grain_bonus())
+	state_treasury += _sum_sources(income)
+	resources["grain"] = maxi(0, int(resources.get("grain", 0)) + _sum_sources(_monthly_grain_sources()))
 	resources["iron_ore"] = int(resources.get("iron_ore", 0)) + 3
 	resources["worked_iron"] = int(resources.get("worked_iron", 0)) + 1
 	resources["tools"] = int(resources.get("tools", 0)) + development.monthly_tools_bonus() + technology.tools_bonus()
@@ -369,6 +439,7 @@ static func from_data(data: Dictionary) -> WorldState:
 			state.period_archive.append(report.duplicate(true))
 	state.resources = (data.get("resources", {}) as Dictionary).duplicate(true)
 	state.facts = (data.get("facts", {}) as Dictionary).duplicate(true)
+	state._restore_city_economy_amounts()
 	state.story_timeline.restore_northern_offer(state)
 	state.consequence_log.assign(data.get("consequence_log", []))
 	state.characters.clear()

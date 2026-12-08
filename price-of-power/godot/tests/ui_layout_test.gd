@@ -15,6 +15,7 @@ const FEBRUARY_CHAPTER := preload("res://simulation/february_chapter.gd")
 const MARCH_CHAPTER := preload("res://simulation/march_chapter.gd")
 const APRIL_CHAPTER := preload("res://simulation/april_chapter.gd")
 const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
+const JUNE_CHAPTER := preload("res://simulation/june_chapter.gd")
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -4204,7 +4205,7 @@ func _check_january_final_week(app: Node, state: WorldState, prior_december: Str
 		failures.append("В заключительном деле должен быть доступен бесплатный договор с возчиком")
 		return
 	var gold := state.state_treasury
-	var inventory := JSON.stringify(state.resources)
+	var inventory := state.resources.duplicate(true)
 	await _click_secretary_choice(body, scroll, str(carrier["title"]))
 	_check_january_signed_case(body, state, JANUARY_CHAPTER.LAST_CASE, "carrier_first_slot", final_case)
 	await _click_secretary_choice(body, scroll, "← К делам января")
@@ -4219,12 +4220,13 @@ func _check_january_final_week(app: Node, state: WorldState, prior_december: Str
 	_check_december_panel_fit(app, "итоги января")
 	var saved := app.get("state") as WorldState
 	var closing := body.get_node_or_null("JanuaryClosingScene") as Label
+	inventory["grain"] = float(int(inventory["grain"]) + _chapter_balance_change(saved, "january", "grain"))
 	if (app.get("secretary_title") as Label).text != "Итоги января" or closing == null or closing.text != scene \
 		or JANUARY_CHAPTER.week(saved) != JANUARY_CHAPTER.FINAL_WEEK or not JANUARY_CHAPTER.is_complete(saved) \
 		or JANUARY_CHAPTER.can_advance(saved) or JANUARY_CHAPTER.can_continue(saved) \
 		or JSON.stringify(saved.facts.get("december_chapter", {})) != prior_december \
 		or JSON.stringify(saved.facts.get("january_bread_until_payday", {})) != bread_credit \
-		or saved.state_treasury != gold or JSON.stringify(saved.resources) != inventory:
+		or saved.state_treasury != gold + _chapter_balance_change(saved, "january", "gold") or saved.resources != inventory:
 		failures.append("Загрузка итогов месяца должна сохранить старые решения, выплаты и припасы")
 	var saved_records: Dictionary = saved.facts.get("january_chapter", {}).get("records", {})
 	for case_id: String in early_records:
@@ -4245,7 +4247,7 @@ func _check_february_opening(app: Node, state: WorldState, year: int) -> void:
 	var january := JSON.stringify(state.facts["january_chapter"])
 	var agreement := JSON.stringify(state.facts["january_market_agreement"])
 	var gold := state.state_treasury
-	var inventory := JSON.stringify(state.resources)
+	var inventory := state.resources.duplicate(true)
 	await _click_secretary_choice(body, scroll, start.text)
 	if date.text != "1-я неделя февраля · %d" % year or cases.text != "Дела февраля" \
 		or FEBRUARY_CHAPTER.week(state) != 1 or _find_button(body, "Ко второй неделе февраля") != null:
@@ -4283,11 +4285,12 @@ func _check_february_opening(app: Node, state: WorldState, year: int) -> void:
 	_check_december_panel_fit(app, "итоги февраля")
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("FebruaryClosingScene") as Label
+	inventory["grain"] = float(int(inventory["grain"]) + _chapter_balance_change(loaded, "february", "grain"))
 	if (app.get("secretary_title") as Label).text != "Итоги февраля" or closing == null or closing.text != finale \
 		or not FEBRUARY_CHAPTER.is_complete(loaded) or FEBRUARY_CHAPTER.can_advance(loaded) \
 		or date.text != "4-я неделя февраля · %d" % year or JSON.stringify(loaded.facts["january_chapter"]) != january \
-		or JSON.stringify(loaded.facts["january_market_agreement"]) != agreement or loaded.state_treasury != gold \
-		or JSON.stringify(loaded.resources) != inventory:
+		or JSON.stringify(loaded.facts["january_market_agreement"]) != agreement \
+		or loaded.state_treasury != gold + _chapter_balance_change(loaded, "february", "gold") or loaded.resources != inventory:
 		failures.append("Автозагрузка итогов февраля должна сохранить январские решения, припасы и бесплатные распоряжения")
 	await _click_secretary_choice(body, scroll, "← К итогам января")
 	var introduction := app.get("secretary_introduction") as Label
@@ -4310,7 +4313,7 @@ func _check_march_opening(app: Node, state: WorldState, year: int) -> void:
 	var february := JSON.stringify(state.facts["february_chapter"])
 	var charter := JSON.stringify(state.facts["february_quay_charter"])
 	var gold := state.state_treasury
-	var inventory := JSON.stringify(state.resources)
+	var inventory := state.resources.duplicate(true)
 	await _click_secretary_choice(body, scroll, start.text)
 	if date.text != "1-я неделя марта · %d" % year or cases.text != "Дела марта" \
 		or MARCH_CHAPTER.week(state) != 1 or body.get_node_or_null("MarchAdvance") != null:
@@ -4356,10 +4359,11 @@ func _check_march_opening(app: Node, state: WorldState, year: int) -> void:
 	_check_december_panel_fit(app, "итоги марта")
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("MarchClosingScene") as Label
+	inventory["grain"] = float(int(inventory["grain"]) + _chapter_balance_change(loaded, "march", "grain"))
 	if closing == null or closing.text != finale or not MARCH_CHAPTER.is_complete(loaded) \
 		or MARCH_CHAPTER.can_advance(loaded) or date.text != "4-я неделя марта · %d" % year \
 		or JSON.stringify(loaded.facts["february_chapter"]) != february or JSON.stringify(loaded.facts["february_quay_charter"]) != charter \
-		or loaded.state_treasury != gold or JSON.stringify(loaded.resources) != inventory:
+		or loaded.state_treasury != gold + _chapter_balance_change(loaded, "march", "gold") or loaded.resources != inventory:
 		failures.append("Загрузка итогов марта должна сохранить договор февраля, ресурсы и результат переправы")
 	await _click_secretary_choice(body, scroll, "← К итогам февраля")
 	var introduction := app.get("secretary_introduction") as Label
@@ -4426,15 +4430,14 @@ func _check_spring_chapters(app: Node, state: WorldState, year: int) -> void:
 	_check_december_panel_fit(app, "итоги мая")
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("MayClosingScene") as Label
-	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
-	if end_notice == null or not end_notice.text.contains("завершает доступную часть летописи"):
-		failures.append("В итогах мая должно быть видно, где заканчивается доступная часть игры")
+	var spring_gold := gold + _chapter_balance_change(loaded, "april", "gold") + _chapter_balance_change(loaded, "may", "gold")
+	var spring_grain := int(resources["grain"]) + _chapter_balance_change(loaded, "april", "grain") + _chapter_balance_change(loaded, "may", "grain")
 	if closing == null or closing.text != finale or not MAY_CHAPTER.is_complete(loaded) or MAY_CHAPTER.can_advance(loaded) \
 		or date.text != "4-я неделя мая · %d" % year or cases.text != "Дела мая" \
 		or JSON.stringify([loaded.facts["march_chapter"], loaded.facts["march_crossing_agreement"]]) != march \
 		or JSON.stringify([loaded.facts["april_chapter"], loaded.facts["april_river_homes"], loaded.facts["april_sowing_pact"]]) != april \
-		or loaded.state_treasury != gold or int(loaded.resources["wood"]) != int(resources["wood"]) - 2 \
-		or int(loaded.resources["grain"]) != int(resources["grain"]):
+		or loaded.state_treasury != spring_gold or int(loaded.resources["wood"]) != int(resources["wood"]) - 2 \
+		or int(loaded.resources["grain"]) != spring_grain:
 		failures.append("Загрузка мая должна сохранить архивы и учесть балки ровно один раз")
 	var archived_months := [["← К итогам апреля", "апреля"], ["← К итогам марта", "марта"],
 		["К делам апреля", "апреля"], ["К делам мая", "мая"]]
@@ -4443,16 +4446,159 @@ func _check_spring_chapters(app: Node, state: WorldState, year: int) -> void:
 		var introduction := app.get("secretary_introduction") as Label
 		if introduction.text != "4-я неделя %s · %d" % [page[1], year] or date.text != "4-я неделя мая · %d" % year:
 			failures.append("Архив за %s должен показать собственную дату, сохранив текущий месяц на карте" % page[1])
-	await _check_may_archive_management(app, loaded)
+	await _check_june_chapter(app, loaded, year)
 
-func _check_may_archive_management(app: Node, campaign: WorldState) -> void:
+func _chapter_balance_change(state: WorldState, month: String, resource: String) -> int:
+	var report := state.city_economy_report(month)
+	return int(report.get(resource + "_after", 0)) - int(report.get(resource + "_before", 0))
+
+func _check_june_chapter(app: Node, state: WorldState, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var date := app.get("date_label") as Label
+	var cases := app.get("cases_button") as Button
+	var may := JSON.stringify(state.facts["may_chapter"])
+	var june_begin := body.get_node_or_null("JuneBegin") as Button
+	if june_begin == null or june_begin.text != "Начать июнь" or not JUNE_CHAPTER.can_begin(state) \
+		or body.get_node_or_null("CampaignEndNotice") != null or not state.can_start_long_term_work():
+		failures.append("Майское сохранение должно открывать вход в июнь и сохранять доступ к городским работам")
+		return
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var guide := app.get("guide_button") as Button
+	if not guide.is_visible_in_tree() or guide.disabled or guide.text != "Начать июнь":
+		failures.append("Переход из итогов мая в июнь должен быть виден на карте")
+		return
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	if JUNE_CHAPTER.week(state) != 1 or date.text != "1-я неделя июня · %d" % year or cases.text != "Дела июня":
+		failures.append("Начало июня с карты должно открыть первые дела и сменить дату")
+		return
+	var first := JUNE_CHAPTER.case_for(state, JUNE_CHAPTER.FIRST_CASE)
+	if first.is_empty() or not first.has("options"):
+		failures.append("На первой неделе июня должно открываться дело о дороге")
+		return
+	await _click_secretary_choice(body, scroll, str(first["title"]))
+	var observed_option := await _check_june_crossing_visit(app, state, first["options"])
+	if observed_option.is_empty() or not await _sign_month_case(app, state, JUNE_CHAPTER, "June", JUNE_CHAPTER.FIRST_CASE, observed_option, true):
+		return
+	await _advance_spring_step(app, "June", "Ко второй неделе июня")
+	var arrival := body.get_node_or_null("JuneCrossingArrival") as Label
+	if date.text != "2-я неделя июня · %d" % year or arrival == null or arrival.text.is_empty() \
+		or arrival.text != JUNE_CHAPTER.arrival(state):
+		failures.append("Вторая неделя июня должна показать итог проверки дороги")
+	await _click_secretary_choice(body, scroll, "Открыть запись о проезде")
+	_check_selected_winter_evidence(app, state, "june_crossing_register", "← К делам июня")
+	await _click_secretary_choice(body, scroll, "← К делам июня")
+	var steps := [[JUNE_CHAPTER.SECOND_CASE, "К третьей неделе июня"],
+		[JUNE_CHAPTER.THIRD_CASE, "К четвёртой неделе июня"], [JUNE_CHAPTER.FINAL_CASE, "Подвести итоги июня"]]
+	for step: Array in steps:
+		var entry := JUNE_CHAPTER.case_for(state, step[0])
+		var choice := ""
+		for option_id: String in entry.get("options", {}):
+			var option: Dictionary = entry["options"][option_id]
+			if option.get("enabled", false) and option.get("cost", {}).is_empty():
+				choice = option_id
+				break
+		if choice.is_empty() or not await _sign_month_case(app, state, JUNE_CHAPTER, "June", step[0], choice):
+			failures.append("Июньское дело %s должно завершаться доступным распоряжением" % step[0])
+			return
+		await _advance_spring_step(app, "June", step[1])
+	var finale := JUNE_CHAPTER.closing_scene(state)
+	if finale.is_empty() or not JUNE_CHAPTER.is_complete(state) or not bool(app.call("_on_load", autosave_path)):
+		failures.append("Июньская развязка должна пережить автосохранение и загрузку")
+		return
+	await process_frame
+	_click(cases.get_global_rect().get_center())
+	await process_frame
+	_check_december_panel_fit(app, "итоги июня")
+	var loaded := app.get("state") as WorldState
+	var closing := body.get_node_or_null("JuneClosingScene") as Label
+	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
+	if closing == null or closing.text != finale or end_notice == null or not end_notice.is_visible_in_tree() \
+		or not JUNE_CHAPTER.is_complete(loaded) or JUNE_CHAPTER.can_advance(loaded) \
+		or date.text != "4-я неделя июня · %d" % year or JSON.stringify(loaded.facts["may_chapter"]) != may:
+		failures.append("Итоги июня должны сохранять развязку, границу кампании и подписанные дела мая")
+	await _check_june_economy(app, loaded)
+	var before_archive := loaded.to_data()
+	await _click_secretary_choice(body, scroll, "← К итогам мая")
+	var first_may: Dictionary = MAY_CHAPTER.case_for(loaded, MAY_CHAPTER.FIRST_CASE)
+	await _click_secretary_choice(body, scroll, str(first_may["title"]) + " · решение записано")
+	var archived := body.get_node_or_null("MayCaseResult") as Label
+	var advance := app.get("june_advance_button") as Button
+	if archived == null or archived.text != first_may["record"]["outcome"] or body.get_node_or_null("MayAdvance") != null \
+		or advance.is_visible_in_tree() or date.text != "4-я неделя июня · %d" % year or loaded.to_data() != before_archive:
+		failures.append("Майское распоряжение в архиве июня должно быть доступно только для чтения")
+	await _check_june_archive_management(app, loaded)
+
+func _check_june_economy(app: Node, state: WorldState) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var report := state.city_economy_report("june")
+	var toggle := body.get_node_or_null("MonthlyEconomySummary") as Button
+	if report.is_empty() or toggle == null or not toggle.text.begins_with("▸ Казна"):
+		failures.append("В итогах июня должна открываться сводка казны и зерна")
+		return
+	var before := state.to_data()
+	await _click_secretary_choice(body, scroll, toggle.text)
+	_check_december_panel_fit(app, "итоги июня с открытой сводкой")
+	toggle = body.get_node_or_null("MonthlyEconomySummary") as Button
+	var lines: Array[String] = []
+	_collect_visible_label_text(body, lines)
+	var gold_sources: Dictionary = report["gold_sources"]
+	for source: String in gold_sources:
+		var line := "%s %+d" % [source, int(gold_sources[source])]
+		if not lines.any(func(item: String) -> bool: return item.begins_with("Казна · ") and item.contains(line)):
+			failures.append("Раскрытая сводка должна объяснять, откуда взялась строка «%s»" % source)
+	if toggle == null or not toggle.text.begins_with("▾ Казна") or state.to_data() != before:
+		failures.append("Открытие сводки не должно повторно начислять ресурсы")
+		return
+	await _click_secretary_choice(body, scroll, toggle.text)
+
+func _check_june_crossing_visit(app: Node, state: WorldState, previous_options: Dictionary) -> String:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	await _click_secretary_choice(body, scroll, "К Илве на двор послов")
+	var location := app.get("location_scene") as Control
+	var dialogue := location.get("dialogue_scroll") as ScrollContainer
+	var panel := location.get("dialogue_panel") as Control
+	var options := location.get("dialogue_options") as Control
+	if not location.visible or location.get("location_id") != "embassy" or not panel.is_visible_in_tree() \
+		or not root.get_visible_rect().encloses(panel.get_global_rect()) or dialogue.get_h_scroll_bar().visible:
+		failures.append("Осмотр к июньскому делу должен открываться у речного двора и помещаться в окно")
+		return ""
+	var before := state.resources.duplicate(true)
+	var gold := state.state_treasury
+	var fatigue := state.ruler_fatigue
+	await _click_secretary_choice(options, dialogue, "Узнать, где застряли возы")
+	var answer := location.get("dialogue_answer") as Label
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	var note := str(state.facts["june_chapter"].get("crossing_note", ""))
+	if note.is_empty() or answer.text != note or saved == null or saved.facts["june_chapter"].get("crossing_note") != note \
+		or state.resources != before or state.state_treasury != gold or state.ruler_fatigue != fatigue:
+		failures.append("Обход должен сохранить найденную причину сбоя без расхода припасов")
+		return ""
+	await _click_secretary_choice(options, dialogue, "Вернуться к делу о дороге")
+	var updated := JUNE_CHAPTER.case_for(state, JUNE_CHAPTER.FIRST_CASE)
+	if location.visible or app.get("secretary_page") != "june_case" or updated.is_empty():
+		failures.append("Возврат с речного двора должен открыть то же незавершённое дело")
+		return ""
+	for option_id: String in updated["options"]:
+		var option: Dictionary = updated["options"][option_id]
+		if not previous_options.has(option_id) and option.get("enabled", false) and option.get("cost", {}).is_empty():
+			return option_id
+	failures.append("После осмотра должен появиться доступный способ освободить сток")
+	return ""
+
+func _check_june_archive_management(app: Node, campaign: WorldState) -> void:
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	var map := app.get("illustrated_map") as Control
 	var school: Button = (map.get("_markers") as Dictionary).get("school")
 	if school == null or school.disabled:
-		failures.append("После итогов мая игрок должен по-прежнему иметь доступ к школе с карты")
+		failures.append("После итогов июня игрок должен по-прежнему иметь доступ к школе с карты")
 		return
 	var before := campaign.to_data()
 	_click(school.get_global_rect().get_center())
@@ -4464,7 +4610,7 @@ func _check_may_archive_management(app: Node, campaign: WorldState) -> void:
 		return
 	var manage := _find_button(location, "Управление местом")
 	if manage == null or not manage.is_visible_in_tree() or manage.disabled:
-		failures.append("После итогов мая сведения о школе должны оставаться доступны")
+		failures.append("После итогов июня сведения о школе должны оставаться доступны")
 		return
 	_click(manage.get_global_rect().get_center())
 	await process_frame
@@ -4474,12 +4620,12 @@ func _check_may_archive_management(app: Node, campaign: WorldState) -> void:
 	for caption in ["Начать строительство", "Исследовать", "Осмотреть объект"]:
 		var button := _find_button(actions, caption)
 		if button != null and button.is_visible_in_tree() and not button.disabled:
-			failures.append("После итогов мая действие «%s» не должно менять итоговую кампанию" % caption)
+			failures.append("После итогов июня действие «%s» не должно менять итоговую кампанию" % caption)
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	if campaign.to_data() != before:
-		failures.append("Просмотр городской локации после мая не должен менять состояние кампании")
+		failures.append("Просмотр городской локации после июня не должен менять состояние кампании")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
@@ -4522,6 +4668,16 @@ func _advance_spring_step(app: Node, key: String, caption: String) -> void:
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	await process_frame
+	if key == "June":
+		var pinned := app.get("june_advance_button") as Button
+		if not pinned.is_visible_in_tree() or pinned.disabled or pinned.text != caption \
+			or not root.get_visible_rect().encloses(pinned.get_global_rect()) \
+			or scroll.get_global_rect().intersects(pinned.get_global_rect()):
+			failures.append("Кнопка «%s» должна оставаться видимой рядом с делом при прокрутке" % caption)
+			return
+		_click(pinned.get_global_rect().get_center())
+		await process_frame
+		return
 	var advance := body.get_node_or_null(key + "Advance") as Button
 	if advance == null or not scroll.get_global_rect().encloses(advance.get_global_rect()):
 		failures.append("После решения кнопка «%s» должна быть видна без прокрутки" % caption)
@@ -4622,8 +4778,9 @@ func _sign_month_case(app: Node, state: WorldState, chapter: GDScript, month: St
 	await _click_secretary_choice(body, scroll, str(option["title"]))
 	var record: Dictionary = chapter.case_for(state, case_id).get("record", {})
 	var result := body.get_node_or_null(month + "CaseResult") as Label
+	var advance := (app.get("june_advance_button") if month == "June" else body.get_node_or_null(month + "Advance")) as Button
 	if record.get("choice") != choice or result == null or result.text != record.get("outcome") \
-		or body.get_node_or_null(month + "Advance") == null:
+		or advance == null or not advance.is_visible_in_tree():
 		failures.append("Из принятого решения по делу %s должна открываться следующая неделя" % case_id)
 		return false
 	for other: Dictionary in terms["options"].values():

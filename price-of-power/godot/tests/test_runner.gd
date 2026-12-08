@@ -49,6 +49,11 @@ const MAY_FIELDS := preload("res://simulation/may_fields.gd")
 const MAY_RIGHTS := preload("res://simulation/may_land_rights.gd")
 const MAY_WORK := preload("res://simulation/may_common_work.gd")
 const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
+const JUNE := preload("res://simulation/june_chapter.gd")
+const JUNE_CROSSING := preload("res://simulation/june_crossing.gd")
+const JUNE_BOUNDARY := preload("res://simulation/june_boundary.gd")
+const JUNE_HOUSING := preload("res://simulation/june_housing.gd")
+const JUNE_SETTLEMENT := preload("res://simulation/june_settlement.gd")
 
 var failures: Array[String] = []
 
@@ -201,11 +206,15 @@ func _initialize() -> void:
 	_test_may_sowing_waits_for_a_completed_april_and_real_work()
 	_test_may_boundary_visit_unlocks_an_agreement_without_inventing_title()
 	_test_may_work_and_settlement_preserve_the_spring_record()
+	_test_june_upgrades_a_completed_may_save()
+	_test_june_crossing_visits_and_delivery_survive_reload()
+	_test_june_boundary_holds_prior_agreements()
+	_test_june_housing_and_finale_follow_actual_state()
 	_test_end_to_end_when_resources_run_out()
 	_test_city_work_resumes_on_actual_story_months()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 151 checks")
+		print("PASS Godot foundation: 155 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -663,10 +672,13 @@ func _test_winter_stores_keep_the_deliveries_separate() -> void:
 				and not OCTOBER.can_extend(branch) and not OCTOBER.can_advance(branch),
 				"После снабжения есть самостоятельный финал октября без повторного хода")
 			winter = branch.facts.get("october_winter_stores", {})
+			var account := branch.city_economy_report("october")
 			_expect(int(winter.get("merchant_flour_received", -1)) == pending
 				and int(winter.get("merchant_flour_final", -1)) == int(shipment.get("total", -1))
 				and branch.facts.get("october_next_convoy") == shipment
-				and branch.state_treasury == 0 and int(branch.resources["grain"]) == 0 and int(branch.resources["wood"]) == 0
+				and account.get("gold_before") == 0 and account.get("grain_before") == 0
+				and branch.state_treasury == account.get("gold_after") and branch.resources["grain"] == account.get("grain_after")
+				and int(branch.resources["wood"]) == 0
 				and _dossier_entry(branch, "october_flour_receipt").is_empty() == (pending == 0)
 				and not str(CHAPTER_OBLIGATIONS.entries(branch)).contains("Мука с нового обоза"),
 				"Остаток купеческой муки подтверждается в конце недели без расходов или удвоения складского остатка")
@@ -1217,10 +1229,14 @@ func _test_lodging_register_follows_missed_housing() -> void:
 		var disposition := rural.disposition
 		var resources := state.resources.duplicate(true)
 		var treasury := state.state_treasury
-		_expect(NOVEMBER.advance(state) and NOVEMBER.is_complete(state)
+		_expect(NOVEMBER.advance(state) and NOVEMBER.is_complete(state), "Ноябрь завершается без оплаты пропущенной просьбы")
+		var account := state.city_economy_report("november")
+		var grain_before: Variant = resources["grain"]
+		resources["grain"] = account.get("grain_after")
+		_expect(account.get("gold_before") == treasury and account.get("grain_before") == grain_before
 			and state.facts.get("november_chapter", {}).get("lodging_missed", false)
 			and not state.facts.has("november_lodging_register") and rural.disposition == maxi(-100, disposition - 2)
-			and state.resources == resources and state.state_treasury == treasury,
+			and state.resources == resources and state.state_treasury == account.get("gold_after"),
 			"Пропущенный остаток просьбы фиксируется без оплаты или выдуманного жилья, но ухудшает доверие")
 
 func _december_ready_fixture(road: String = "morning_opening", shelter: String = "", housing: String = "", lodging: String = "") -> WorldState:
@@ -2530,8 +2546,12 @@ func _march_reload(state: WorldState, checkpoint: String) -> WorldState:
 func _march_historical_facts(state: WorldState) -> String:
 	var historical := {}
 	for key: String in state.facts:
-		if not key.begins_with("march_"):
+		if key != "city_economy_reports" and not key.begins_with("march_"):
 			historical[key] = state.facts[key]
+	var account_history: Dictionary = state.facts.get("city_economy_reports", {}).duplicate(true)
+	account_history.erase("march")
+	if not account_history.is_empty():
+		historical["city_economy_reports"] = account_history
 	return JSON.stringify(JSON.parse_string(JSON.stringify(historical)))
 
 func _test_march_requires_a_completed_february_save() -> void:
@@ -5971,7 +5991,10 @@ func _test_end_to_end_when_resources_run_out() -> void:
 	var state := WorldState.new()
 	state.opening_decision.choose_funeral("modest")
 	state.opening_decision.choose_grain("partial")
+	state.opening_decision.choose_funding("family")
 	_expect(state.opening_decision.resolve(state), "Кампания должна начинаться с обычного первого распоряжения")
+	state.opening_followup.choose(state, "promise")
+	_expect(int(state.facts.get("debt_to_family", 0)) > 0, "В семейной книге осталась расписка за похороны")
 	while state.advance_period():
 		pass
 	state.state_treasury = 0
@@ -5992,11 +6015,16 @@ func _test_end_to_end_when_resources_run_out() -> void:
 		_expect(false, "С пустой казной должно оставаться решение для каждого сентябрьского дела")
 		return
 
-	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY]:
+	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE]:
 		if not chapter.begin(state):
 			_expect(false, "После сохранения предыдущего месяца должна открываться глава «%s»" % chapter.TITLE)
 			return
 		for week_number in range(1, 5):
+			state.state_treasury = 0
+			state.resources["grain"] = 0
+			state.resources["wood"] = 0
+			if chapter == JUNE and week_number == JUNE.FINAL_WEEK:
+				_check_june_family_debt_is_payable(state)
 			var case_id: String = chapter.current_case_id(state)
 			var choice := _first_available_choice(chapter.case_for(state, case_id))
 			if choice.is_empty() or chapter.choose(state, case_id, choice).is_empty() or not chapter.advance(state):
@@ -6013,15 +6041,32 @@ func _test_end_to_end_when_resources_run_out() -> void:
 			return
 		_expect(chapter.is_complete(state) and not closing.is_empty() and chapter.closing_scene(state) == closing,
 			"Загрузка сохраняет завершённую главу «%s»" % chapter.TITLE)
-	_expect(MAY.is_complete(state) and MAY.week(state) == 4 and MAY.year(state) == 1249 and not MAY.can_advance(state),
-		"Игрок может дойти от пролога до сохранённых итогов мая при пустой казне после лета")
+	_expect(JUNE.is_complete(state) and JUNE.week(state) == 4 and JUNE.year(state) == 1249 and not JUNE.can_advance(state),
+		"Игрок может дойти от пролога до сохранённого финала июня при пустой казне перед каждым поздним распоряжением")
 	state.state_treasury = 100
 	state.resources["wood"] = 100
 	state.resources["stone"] = 100
 	var finished := state.to_data()
 	_expect(not state.can_start_long_term_work() and not state.development.start(state, "school")
 		and not state.technology.start(state, "crop_rotation") and state.to_data() == finished,
-		"После окончания мая свободные деньги и материалы нельзя потратить на проекты без следующего хода")
+		"После окончания июня свободные деньги и материалы нельзя потратить на проекты без следующего хода")
+
+func _check_june_family_debt_is_payable(source: WorldState) -> void:
+	var state := WorldState.from_data(source.to_data())
+	var debt := int(state.facts.get("debt_to_family", 0))
+	var family := state.family_treasury
+	var no_funds := state.to_data()
+	_expect(debt > 0 and JUNE.choose(state, JUNE.FINAL_CASE, "repay_family_receipt").is_empty()
+		and state.to_data() == no_funds, "Семейную расписку нельзя погасить с пустой казной")
+	state.state_treasury = debt
+	_expect(not JUNE.choose(state, JUNE.FINAL_CASE, "repay_family_receipt").is_empty()
+		and state.state_treasury == 0 and state.family_treasury == family + debt
+		and int(state.facts.get(JUNE_SETTLEMENT.FACT, {}).get("family_repaid", 0)) == debt,
+		"Июньская сверка позволяет вернуть семье ровно тот заём, который был взят на похороны")
+	var obligations := CHAPTER_OBLIGATIONS.entries(state).filter(func(entry: Dictionary) -> bool:
+		return entry.get("title") == "Семейная расписка")
+	_expect(obligations.is_empty() and state.facts.get("family_debt_status") == "repaid",
+		"После возврата денег семейная расписка уходит из открытых дел")
 
 func _test_city_work_resumes_on_actual_story_months() -> void:
 	var state := WorldState.new()
@@ -6051,6 +6096,7 @@ func _test_city_work_resumes_on_actual_story_months() -> void:
 	_expect(state.can_govern() and state.ruler_health > 35 and state.ruler_fatigue < 95,
 		"Две обычные сюжетные недели дают больному князю восстановиться и вернуться к личным решениям")
 	_expect(state.city_work_report("september") == september and state.city_work_report("october").is_empty()
+		and state.city_economy_report("september").is_empty() and state.city_economy_report("october").is_empty()
 		and int(state.development.active_projects["school"]["progress"]) == 35 and state.technology.progress == september_research,
 		"Середина октября и загрузка сохраняют прежний прогресс, до конца месяца нового начисления нет")
 	if not OCTOBER.extend(state) or not _spring_complete_week(OCTOBER, state, "rotation") \
@@ -6058,14 +6104,20 @@ func _test_city_work_resumes_on_actual_story_months() -> void:
 		_expect(false, "Ежемесячный отчёт должен появляться после обычных решений третьей и четвёртой недель")
 		return
 	var october := state.city_work_report("october").duplicate()
+	var economy := state.city_economy_report("october").duplicate(true)
 	var october_research := state.technology.progress
 	_expect(october.size() == 2 and not state.development.active_projects.has("school")
 		and int(state.development.levels["school"]) == 1 and october_research > september_research,
 		"Полное завершение октября заканчивает школу и продвигает исследование")
+	_expect(not economy.is_empty() and int(economy["gold_after"]) == state.state_treasury
+		and int(economy["grain_after"]) == int(state.resources["grain"])
+		and not economy["gold_sources"].is_empty() and not economy["grain_sources"].is_empty(),
+		"Октябрьский расчёт показывает фактические месячные изменения казны и зерна с их источниками")
 	state = _spring_reload(state, "october_work_finished")
 	if state == null:
 		return
 	_expect(not OCTOBER.advance(state) and state.city_work_report("october") == october
+		and state.city_economy_report("october") == economy and state.state_treasury == int(economy["gold_after"])
 		and state.development.completed_history.size() == 1 and state.technology.progress == october_research,
 		"Загрузка конца октября не тратит второй месяц на ту же стройку и исследование")
 
@@ -6090,8 +6142,14 @@ func _spring_reload(state: WorldState, checkpoint: String) -> WorldState:
 func _spring_archive(state: WorldState, include_april: bool = false) -> String:
 	var historical := {}
 	for key: String in state.facts:
-		if not key.begins_with("may_") and (include_april or not key.begins_with("april_")):
+		if key != "city_economy_reports" and not key.begins_with("may_") and (include_april or not key.begins_with("april_")):
 			historical[key] = state.facts[key]
+	var account_history: Dictionary = state.facts.get("city_economy_reports", {}).duplicate(true)
+	account_history.erase("may")
+	if not include_april:
+		account_history.erase("april")
+	if not account_history.is_empty():
+		historical["city_economy_reports"] = account_history
 	return JSON.stringify(JSON.parse_string(JSON.stringify(historical)))
 
 func _test_april_starts_only_after_march_ending() -> void:
@@ -6406,3 +6464,156 @@ func _test_may_work_and_settlement_preserve_the_spring_record() -> void:
 					and MAY.entries(branch).size() == 4 and not MAY.begin(branch) and not MAY.advance(branch)
 					and MAY.choose(branch, MAY.FINAL_CASE, order[0]).is_empty() and branch.to_data() == after,
 					"Итоги мая и принятые условия сохраняются, распоряжения не применяются повторно")
+
+func _june_may_signed(land_order: String, housing_order: String = "take_workshop_room") -> WorldState:
+	var state := _spring_start_after_april("split_seed_stock", "alternate_teams", housing_order)
+	_expect(_spring_complete_week(MAY, state, "sow_ready_fields"), "Сев должен быть подтверждён перед июньскими делами")
+	if land_order == "witness_line_agreement":
+		_expect(not MAY.visit_market(state).is_empty(), "На майском рынке семьи дают согласие на уговор")
+	var road_order := "lease_work_credit" if land_order == "witness_line_agreement" else "common_rota"
+	_expect(_spring_complete_week(MAY, state, land_order)
+		and _spring_complete_week(MAY, state, "village_ditch_rota")
+		and not MAY.choose(state, MAY.FINAL_CASE, road_order).is_empty(),
+		"Июньская проверка продолжает подписанные майские правила о меже и дороге")
+	return state
+
+func _test_june_upgrades_a_completed_may_save() -> void:
+	var state := _june_may_signed("restore_old_line")
+	var before := state.to_data()
+	_expect(not JUNE.can_begin(state) and not JUNE.begin(state) and not JUNE.advance(state)
+		and not JUNE.can_visit(state, "embassy") and JUNE.entries(state).is_empty() and state.to_data() == before,
+		"Июнь открывается только после завершения мая, одной подписи под последним договором недостаточно")
+	_expect(MAY.advance(state) and MAY.is_complete(state), "Май завершается обычным переходом перед обновлением версии")
+	state.facts.erase("city_economy_reports")
+	state = _spring_reload(state, "june_legacy_may")
+	if state == null:
+		return
+	var may_ending := MAY.closing_scene(state)
+	var may_book: Dictionary = state.facts.get(MAY.FACT, {}).duplicate(true)
+	var gold := state.state_treasury
+	var grain := int(state.resources["grain"])
+	_expect(JUNE.can_begin(state) and JUNE.begin(state) and JUNE.week(state) == 1 and JUNE.year(state) == 1249
+		and JUNE.date_caption(state) == "1-я неделя июня" and JUNE.current_case_id(state) == JUNE.FIRST_CASE
+		and JUNE.entries(state).size() == 1 and not JUNE.begin(state) and not JUNE.advance(state)
+		and JUNE.case_for(state, JUNE.SECOND_CASE).is_empty() and state.can_start_long_term_work(),
+		"Старое майское сохранение открывает июнь с первой недели, сохраняя возможность начинать работы")
+	_expect(state.state_treasury == gold and int(state.resources["grain"]) == grain
+		and state.facts.get(MAY.FACT, {}) == may_book and MAY.closing_scene(state) == may_ending
+		and state.city_economy_report("may").is_empty() and state.city_economy_report("june").is_empty(),
+		"Обновление не пересчитывает майские деньги, решения или прошлые итоги")
+
+func _test_june_crossing_visits_and_delivery_survive_reload() -> void:
+	var state := _june_may_signed("restore_old_line")
+	_expect(MAY.advance(state) and JUNE.begin(state), "Майский дорожный договор запускает июньский объезд")
+	state.state_treasury = 0
+	var declined := state.to_data()
+	_expect(JUNE.case_for(state, JUNE.FIRST_CASE).get("options", {}).has("upper_road_detour")
+		and not JUNE.case_for(state, JUNE.FIRST_CASE).get("options", {}).has("clear_stone_outlet")
+		and JUNE.choose(state, JUNE.FIRST_CASE, "hire_road_crew").is_empty()
+		and JUNE.visit(state, "market").is_empty() and state.to_data() == declined,
+		"Дорогой найм и чужая локация не создают запись и не открывают найденный у дороги вариант")
+	var detour := WorldState.from_data(state.to_data())
+	_expect(_spring_complete_week(JUNE, detour, "upper_road_detour"), "В объезд можно отправить груз без денег и визита")
+	var detour_result: Dictionary = detour.facts.get(JUNE_CROSSING.FACT, {})
+	var note := JUNE.visit(state, "embassy")
+	_expect(not note.is_empty() and not JUNE.can_visit(state, "embassy")
+		and JUNE.visit(state, "embassy").is_empty()
+		and JUNE.case_for(state, JUNE.FIRST_CASE).get("options", {}).has("clear_stone_outlet"),
+		"Осмотр на карте один раз открывает бесплатную расчистку каменного стока")
+	_expect(not JUNE.choose(state, JUNE.FIRST_CASE, "clear_stone_outlet").is_empty()
+		and not state.facts.get(JUNE_CROSSING.FACT, {}).get("finished", true)
+		and JUNE.arrival(state).is_empty() and _dossier_entry(state, "june_crossing_register").is_empty(),
+		"Подписанный наряд ещё не считается исполненным и не появляется вместо донесения")
+	state = _spring_reload(state, "june_crossing_signed")
+	if state == null:
+		return
+	_expect(JUNE.advance(state) and JUNE.week(state) == 2, "Подписанный до загрузки наряд выполняется при завершении недели")
+	var crossing: Dictionary = state.facts.get(JUNE_CROSSING.FACT, {})
+	_expect(crossing.get("finished", false) and crossing.get("passable", false)
+		and int(crossing.get("freight_delivered", 0)) > int(detour_result.get("freight_delivered", 3))
+		and not detour_result.get("passable", true) and not JUNE.arrival(state).is_empty()
+		and not _dossier_entry(state, "june_crossing_register").is_empty() and state.state_treasury == 0,
+		"Расчистка и объезд оставляют разные дороги и груз, даже при пустой казне")
+	var finished := state.to_data()
+	JUNE_CROSSING.finish(state)
+	_expect(not JUNE.advance(state) and JUNE.choose(state, JUNE.FIRST_CASE, "clear_stone_outlet").is_empty()
+		and state.to_data() == finished, "Донесение и выгрузка не повторяются после следующей недели")
+
+func _test_june_boundary_holds_prior_agreements() -> void:
+	for route: Array in [["restore_old_line", "record_witnessed_line"], ["witness_line_agreement", "record_witnessed_line"],
+		["loan_common_strip", "record_witnessed_line"], ["survey_borders", "record_access_path"]]:
+		var state := _june_may_signed(route[0])
+		var may_rights: Dictionary = state.facts.get(MAY_RIGHTS.FACT, {}).duplicate(true)
+		_expect(MAY.advance(state) and JUNE.begin(state) and _spring_complete_week(JUNE, state, "upper_road_detour"),
+			"Разбор межи следует за майским распоряжением и первой июньской неделей")
+		var options: Dictionary = JUNE.case_for(state, JUNE.SECOND_CASE).get("options", {})
+		_expect(JUNE.can_visit(state, "market") and not options.has(route[1])
+			and options.has("measure_boundary") == (route[0] != "survey_borders"),
+			"Проведённая в мае межа не отправляется на платный повторный обмер")
+		state.state_treasury = 0
+		var declined := state.to_data()
+		_expect(JUNE.choose(state, JUNE.SECOND_CASE, "measure_boundary").is_empty() and state.to_data() == declined,
+			"Разбор не берёт деньги, которых у казны нет")
+		_expect(not JUNE.visit(state, "market").is_empty() and _spring_complete_week(JUNE, state, route[1]),
+			"Согласие, услышанное на рынке, позволяет закрыть июньскую встречу без платы")
+		var boundary: Dictionary = state.facts.get(JUNE_BOUNDARY.FACT, {})
+		var unresolved := CHAPTER_OBLIGATIONS.entries(state).filter(func(entry: Dictionary) -> bool:
+			return entry.get("title") in ["Граница пашни", "Временное пользование полосой"])
+		_expect(boundary.get("settled", false) and int(boundary.get("families_settled", 0)) == 2
+			and (route[0] != "survey_borders" or boundary.get("boundary_confirmed", false))
+			and state.facts.get(MAY_RIGHTS.FACT, {}) == may_rights and state.state_treasury == 0 and unresolved.is_empty(),
+			"Завершённый разбор снимает один открытый срок и сохраняет старое майское распоряжение")
+
+func _test_june_housing_and_finale_follow_actual_state() -> void:
+	var endings: Array[String] = []
+	for route: Array in [["take_workshop_room", "hall_until_harvest", 1, "close_open_account"],
+		["take_workshop_room", "use_salvaged_beams", 2, "publish_reconciled_ledger"],
+		["hire_house_carpenter", "divide_shed_storage", 2, "publish_reconciled_ledger"]]:
+		var state := _june_may_signed("restore_old_line", route[0])
+		_expect(MAY.advance(state) and JUNE.begin(state) and _spring_complete_week(JUNE, state, "upper_road_detour")
+			and _spring_complete_week(JUNE, state, "agree_crop_rights"),
+			"Срок старой комнаты проверяется после короткого прохождения первых двух недель")
+		state.state_treasury = 0
+		state.resources["grain"] = 0
+		var attempt := state.to_data()
+		_expect(JUNE.choose(state, JUNE.THIRD_CASE, "pay_river_carpenter").is_empty() and state.to_data() == attempt,
+			"Для ремонта выбранный расход нужен только в ветке найма")
+		if route[1] != "hall_until_harvest":
+			_expect(not JUNE.case_for(state, JUNE.THIRD_CASE).get("options", {}).has(route[1])
+				and not JUNE.visit(state, "granary").is_empty(),
+				"Вариант с осмотром сарая появляется после посещения и зависит от состояния дома")
+		_expect(_spring_complete_week(JUNE, state, route[1]), "Третья неделя заканчивается бесплатным решением про дом или склад")
+		var housing: Dictionary = state.facts.get(JUNE_HOUSING.FACT, {})
+		_expect(int(housing.get("returned", 0)) == route[2] and int(housing.get("housed", 0)) == 2
+			and int(housing.get("repair_pending", -1)) == 2 - int(route[2]),
+			"Сухой ночлег сам по себе не считается возвращением в отремонтированный дом")
+		var before := state.to_data()
+		if route[1] == "use_salvaged_beams":
+			var surplus := WorldState.from_data(before)
+			surplus.resources["grain"] = 2
+			_expect(not JUNE.choose(surplus, JUNE.FINAL_CASE, "deliver_grain_balance").is_empty()
+				and int(surplus.resources["grain"]) == 0
+				and int(surplus.facts.get(JUNE_SETTLEMENT.FACT, {}).get("grain_delivered", 0)) == 2,
+				"Июньская выдача из общего запаса записывает ровно две меры нового зерна")
+		_expect(JUNE.choose(state, JUNE.FINAL_CASE, "deliver_grain_balance").is_empty()
+			and state.to_data() == before and not JUNE.choose(state, JUNE.FINAL_CASE, route[3]).is_empty()
+			and JUNE.closing_scene(state).is_empty() and JUNE.advance(state),
+			"Семейный финал появляется после подписи и завершения недели; без зерна можно подвести честный итог")
+		var finale: Dictionary = state.facts.get(JUNE_SETTLEMENT.FACT, {})
+		var ending := JUNE.closing_scene(state)
+		var accounts := state.city_economy_report("june").duplicate(true)
+		_expect(not ending.is_empty() and finale.get("choice") == route[3] and int(finale.get("grain_delivered", -1)) == 0
+			and not accounts.is_empty() and int(accounts["gold_before"]) == 0 and not state.can_start_long_term_work(),
+			"Финал отражает принятое решение, а июньский городской расчёт выполняется только при закрытии")
+		endings.append(ending)
+		state = _spring_reload(state, "june_finale_%s" % route[1])
+		if state == null:
+			continue
+		var saved := state.to_data()
+		state.finish_story_month("june")
+		_expect(JUNE.is_complete(state) and JUNE.entries(state).size() == 4 and not JUNE.can_visit(state, "granary")
+			and not JUNE.advance(state) and JUNE.closing_scene(state) == ending
+			and state.city_economy_report("june") == accounts and state.to_data() == saved,
+			"Итоги июня и месячный расчёт переживают загрузку и не повторяют выдачу")
+	_expect(endings.size() == 3 and endings[0] != endings[1],
+		"Решения о ночлеге и открытии книги ведут к различимым финальным сценам")
