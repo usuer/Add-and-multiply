@@ -16,11 +16,13 @@ const EXPORT_DEMAND := {
 	"sarna": {"good_id": "grain", "gold": 3},
 	"north_march": {"good_id": "tools", "gold": 4}
 }
-# Start with the latest month because completed chapter records are kept in the campaign.
+# Month and year offset, latest first. Earlier chapter records stay in the campaign.
 const STORY_TRADE_MONTHS := {
-	"august_chapter": 8, "july_chapter": 7, "june_chapter": 6, "may_chapter": 5,
-	"april_chapter": 4, "march_chapter": 3, "february_chapter": 2, "january_chapter": 1,
-	"december_chapter": 12, "november_chapter": 11, "october_chapter": 10
+	"october1249_chapter": Vector2i(10, 1), "september1249_chapter": Vector2i(9, 1),
+	"august_chapter": Vector2i(8, 1), "july_chapter": Vector2i(7, 1), "june_chapter": Vector2i(6, 1),
+	"may_chapter": Vector2i(5, 1), "april_chapter": Vector2i(4, 1), "march_chapter": Vector2i(3, 1),
+	"february_chapter": Vector2i(2, 1), "january_chapter": Vector2i(1, 1),
+	"december_chapter": Vector2i(12, 0), "november_chapter": Vector2i(11, 0), "october_chapter": Vector2i(10, 0)
 }
 
 @export var relations: Dictionary = {"velgrad": 4, "sarna": 16, "north_march": -12}
@@ -107,8 +109,8 @@ func _trade_month(state: WorldState) -> String:
 	var year := state.calendar.year
 	for chapter: String in STORY_TRADE_MONTHS:
 		if state.facts.has(chapter):
-			var month: int = STORY_TRADE_MONTHS[chapter]
-			return "%04d-%02d" % [year + int(month <= 8), month]
+			var date: Vector2i = STORY_TRADE_MONTHS[chapter]
+			return "%04d-%02d" % [year + date.y, date.x]
 	# The original calendar advances from March to the September epilogue.
 	return "%04d-%02d" % [year, state.calendar.month_index + 3]
 

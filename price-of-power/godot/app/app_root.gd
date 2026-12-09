@@ -28,13 +28,17 @@ const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
 const JUNE_CHAPTER := preload("res://simulation/june_chapter.gd")
 const JULY_CHAPTER := preload("res://simulation/july_chapter.gd")
 const AUGUST_CHAPTER := preload("res://simulation/august_chapter.gd")
+const SEPTEMBER_1249_CHAPTER := preload("res://simulation/september1249_chapter.gd")
+const OCTOBER_1249_CHAPTER := preload("res://simulation/october1249_chapter.gd")
+const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
+const OCTOBER_WINTER := preload("res://simulation/october1249_winter.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const WINTER_EVIDENCE := {"public": "public_witness_testimony", "sealed": "witness_testimony"}
-const MONTH_CHAPTER_ORDER := ["august", "july", "june", "may", "april", "march", "february"]
-const FIELD_VISIT_MONTHS := ["august", "july", "june"]
+const MONTH_CHAPTER_ORDER := ["october1249", "september1249", "august", "july", "june", "may", "april", "march", "february"]
+const FIELD_VISIT_MONTHS := ["october1249", "september1249", "august", "july", "june"]
 const MONTH_CHAPTER_PAGES := {
 	"february": {
 		"chapter": FEBRUARY_CHAPTER, "month": "февраль", "month_genitive": "февраля", "previous": "january", "next": "march",
@@ -69,11 +73,27 @@ const MONTH_CHAPTER_PAGES := {
 		"guide": ["Выбрать путь для груза", "К спорному сбору", "К переговорам с Маркой", "К договору о проезде"]
 	},
 	"august": {
-		"chapter": AUGUST_CHAPTER, "month": "август", "month_genitive": "августа", "previous": "july",
+		"chapter": AUGUST_CHAPTER, "month": "август", "month_genitive": "августа", "previous": "july", "next": "september1249",
 		"previous_label": "← К итогам июля", "receipt": "august_convoy_register", "arrival_name": "AugustConvoyArrival",
 		"guide": ["Выбрать путь на торг", "К делу о рыночной мерке", "К расчёту с возчиками", "К уставу торга"]
+	},
+	"september1249": {
+		"chapter": SEPTEMBER_1249_CHAPTER, "month": "сентябрь", "month_genitive": "сентября", "previous": "august", "next": "october1249",
+		"previous_label": "← К итогам августа", "receipt": "september1249_harvest_register", "arrival_name": "SeptemberHarvestArrival",
+		"guide": ["К обмеру урожая", "К уговору о семенах", "К первому осеннему торгу", "К расчёту после торга"]
+	},
+	"october1249": {
+		"chapter": OCTOBER_1249_CHAPTER, "month": "октябрь", "month_genitive": "октября", "previous": "september1249",
+		"previous_label": "← К итогам сентября", "receipt": "october1249_reserve_register", "arrival_name": "OctoberReserveArrival",
+		"guide": ["К раскладке зерна", "К делу о ночлеге", "К слушанию о выдаче", "К решению о зимнем запасе"]
 	}
 }
+const RESERVE_DESTINATIONS := {
+	"winter": "Запечатать на зиму",
+	"villages": "Отправить в деревни",
+	"bakers": "Выдать городским пекарям"
+}
+const RESERVE_COLORS := {"winter": Color("d9bd72"), "villages": Color("9db98a"), "bakers": Color("8fbfc7")}
 const CASE_RECORD_LINKS := {
 	"dead_prince_order": {"id": "transfer_order", "caption": "Прочитать грамоту в деле"},
 	"aglaia_letter": {"id": "milena_letter", "caption": "Открыть запись о письме Милены"},
@@ -144,6 +164,14 @@ const CASE_RECORD_LINKS := {
 	JULY_CHAPTER.FINAL_CASE: {"id": "july_passage_order", "caption": "Открыть июльское распоряжение о проезде"},
 	"august_convoy_register": {"id": "august_convoy_register", "caption": "Открыть ведомость прибытия на торг"},
 	AUGUST_CHAPTER.FINAL_CASE: {"id": "august_trade_charter", "caption": "Открыть устав торга"},
+	"september1249_harvest_register": {"id": "september1249_harvest_register", "caption": "Открыть ведомость урожая"},
+	SEPTEMBER_1249_CHAPTER.SECOND_CASE: {"id": "september1249_seed_record", "caption": "Открыть запись о семенах"},
+	SEPTEMBER_1249_CHAPTER.THIRD_CASE: {"id": "september1249_fair_record", "caption": "Открыть запись об осеннем торге"},
+	SEPTEMBER_1249_CHAPTER.FINAL_CASE: {"id": "september1249_account_record", "caption": "Открыть расчёт после торга"},
+	"october1249_reserve_register": {"id": "october1249_reserve_register", "caption": "Открыть ведомость выдачи зерна"},
+	OCTOBER_1249_CHAPTER.SECOND_CASE: {"id": "october1249_shelter_record", "caption": "Открыть запись о ночлеге"},
+	OCTOBER_1249_CHAPTER.THIRD_CASE: {"id": "october1249_hearing_record", "caption": "Открыть запись слушания"},
+	OCTOBER_1249_CHAPTER.FINAL_CASE: {"id": "october1249_winter_record", "caption": "Открыть зимнее распоряжение"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const CHAPTER_VISITS := {
@@ -260,6 +288,10 @@ var secretary_introduction: Label
 var resolve_opening_button: Button
 var chapter_advance_button: Button
 var chapter_archive_menu: MenuButton
+var reserve_plan_seal: Button
+var reserve_plan_status: Label
+var reserve_plan_rows: Dictionary = {}
+var reserve_plan_measures: Array[ColorRect] = []
 var expanded_city_receipts: String = ""
 var cases_button: Button
 var advance_button: Button
@@ -1153,6 +1185,13 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 	chapter_advance_button.pressed.connect(_advance_from_chapter_footer)
 	chapter_advance_button.hide()
 	root.add_child(chapter_advance_button)
+	reserve_plan_seal = Button.new()
+	reserve_plan_seal.name = "ReservePlanSeal"
+	reserve_plan_seal.text = "Скрепить раскладку печатью"
+	reserve_plan_seal.custom_minimum_size.y = 48
+	reserve_plan_seal.pressed.connect(_seal_reserve_plan)
+	reserve_plan_seal.hide()
+	root.add_child(reserve_plan_seal)
 
 func _open_secretary() -> void:
 	_play_ui_sound("click")
@@ -1198,6 +1237,9 @@ func _close_secretary() -> void:
 
 func _refresh_secretary_case() -> void:
 	chapter_advance_button.hide()
+	reserve_plan_seal.hide()
+	reserve_plan_rows.clear()
+	reserve_plan_measures.clear()
 	_refresh_chapter_archive()
 	for child in secretary_case_body.get_children():
 		secretary_case_body.remove_child(child)
@@ -1212,6 +1254,9 @@ func _refresh_secretary_case() -> void:
 			_add_month_chapter_case(month)
 			return
 	match secretary_page:
+		"october1249_reserve_plan":
+			_add_reserve_plan()
+			return
 		"dossier":
 			_add_seal_dossier()
 			return
@@ -2047,6 +2092,10 @@ func _add_seal_dossier() -> void:
 		"july_chapter": back.text = "← К делам июля"
 		"august_case": back.text = "← К августовскому делу"
 		"august_chapter": back.text = "← К делам августа"
+		"september1249_case": back.text = "← К сентябрьскому делу"
+		"september1249_chapter": back.text = "← К делам сентября"
+		"october1249_case": back.text = "← К октябрьскому делу"
+		"october1249_chapter": back.text = "← К делам октября"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2755,18 +2804,119 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 	if entry.is_empty():
 		return false
 	if not record.is_empty():
-		_add_case_result(record, month.capitalize() + "CaseResult")
+		_add_case_result(record, month.to_pascal_case() + "CaseResult")
 	else:
 		_add_secretary_text(str(entry["context"]))
 		if _chapter_visit_available(case_id):
 			var visit := _add_secretary_button(_chapter_contact(case_id)["caption"], _visit_chapter_contact.bind(case_id))
 			if month in FIELD_VISIT_MONTHS:
-				visit.name = month.capitalize() + "Visit"
-		_add_case_options(entry["options"], choose)
+				visit.name = month.to_pascal_case() + "Visit"
+		var options: Dictionary = entry["options"]
+		if case_id == OCTOBER_1249_CHAPTER.FIRST_CASE and options.has("custom_plan"):
+			_add_secretary_button("Распределить зерно вручную", _set_secretary_page.bind("october1249_reserve_plan")).name = "OpenReservePlan"
+			options = options.duplicate()
+			options.erase("custom_plan")
+		_add_case_options(options, choose)
 	var evidence := _available_record_link(case_id)
 	if not evidence.is_empty():
 		_add_secretary_button(evidence["caption"], _set_seal_dossier.bind(true, month + "_case", evidence["id"]))
 	return true
+
+func _add_reserve_plan() -> void:
+	secretary_title.text = "Распределить зерно"
+	secretary_introduction.text = "За неделю можно отмерить до шести мер. Разложите зерно по назначению и скрепите раскладку печатью."
+	resolve_opening_button.hide()
+	_add_secretary_page_link("← К вариантам выдачи", "october1249_case")
+	for destination: String in RESERVE_DESTINATIONS:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		secretary_case_body.add_child(row)
+		var title := Label.new()
+		title.text = RESERVE_DESTINATIONS[destination]
+		title.modulate = RESERVE_COLORS[destination]
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(title)
+		var less := Button.new()
+		less.name = "Reserve" + destination.capitalize() + "Decrease"
+		less.text = "−"
+		less.tooltip_text = "Убрать одну меру"
+		less.custom_minimum_size = Vector2(48, 48)
+		less.pressed.connect(_adjust_reserve_plan.bind(destination, -1))
+		row.add_child(less)
+		var amount := Label.new()
+		amount.add_theme_font_size_override("font_size", 22)
+		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		amount.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		amount.custom_minimum_size.x = 34
+		row.add_child(amount)
+		var more := Button.new()
+		more.name = "Reserve" + destination.capitalize() + "Increase"
+		more.text = "+"
+		more.tooltip_text = "Назначить одну меру"
+		more.custom_minimum_size = Vector2(48, 48)
+		more.pressed.connect(_adjust_reserve_plan.bind(destination, 1))
+		row.add_child(more)
+		reserve_plan_rows[destination] = {"amount": amount, "less": less, "more": more}
+	var meter := HBoxContainer.new()
+	meter.name = "ReservePlanMeter"
+	meter.add_theme_constant_override("separation", 6)
+	secretary_case_body.add_child(meter)
+	for _index in OCTOBER_RESERVE.WEEKLY_MEASURES:
+		var measure := ColorRect.new()
+		measure.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		measure.custom_minimum_size.y = 9
+		meter.add_child(measure)
+		reserve_plan_measures.append(measure)
+	reserve_plan_status = _add_secretary_text("", Color("d9bd72"))
+	reserve_plan_status.name = "ReservePlanStatus"
+	_add_secretary_button("Сбросить раскладку", _reset_reserve_plan).name = "ResetReservePlan"
+	reserve_plan_seal.show()
+	_refresh_reserve_plan_controls()
+
+func _refresh_reserve_plan_controls() -> void:
+	var plan := OCTOBER_RESERVE.plan(state)
+	var capacity := OCTOBER_RESERVE.capacity(state)
+	var stock := int(state.resources.get("grain", 0))
+	var allocated := int(plan["winter"]) + int(plan["villages"]) + int(plan["bakers"])
+	var filled: Array[String] = []
+	for destination: String in RESERVE_DESTINATIONS:
+		var row: Dictionary = reserve_plan_rows[destination]
+		var amount := int(plan[destination])
+		row["amount"].text = str(amount)
+		row["less"].disabled = amount == 0
+		row["more"].disabled = allocated >= capacity
+		for _unit in amount:
+			filled.append(destination)
+	for index in reserve_plan_measures.size():
+		var measure := reserve_plan_measures[index]
+		if index < filled.size():
+			measure.color = RESERVE_COLORS[filled[index]]
+			measure.tooltip_text = RESERVE_DESTINATIONS[filled[index]]
+		else:
+			measure.color = Color("3c4c43") if index < capacity else Color("202a25")
+			measure.tooltip_text = "Свободная мера" if index < capacity else "Меры нет в амбаре"
+	var available: Dictionary = OCTOBER_1249_CHAPTER.case_for(state, OCTOBER_1249_CHAPTER.FIRST_CASE)
+	var option: Dictionary = available.get("options", {}).get("custom_plan", {})
+	reserve_plan_seal.disabled = not option.get("enabled", false)
+	reserve_plan_status.text = "Назначено %d из %d · в открытом запасе после печати %d" % [allocated, capacity, stock - allocated]
+	var reason := str(option.get("reason", ""))
+	if not reason.is_empty():
+		reserve_plan_status.text += "\n" + reason
+
+func _adjust_reserve_plan(destination: String, delta: int) -> void:
+	var plan := OCTOBER_RESERVE.plan(state)
+	plan[destination] = int(plan[destination]) + delta
+	OCTOBER_RESERVE.set_plan(state, plan)
+	_refresh_reserve_plan_controls()
+
+func _reset_reserve_plan() -> void:
+	OCTOBER_RESERVE.set_plan(state, {"winter": 0, "villages": 0, "bakers": 0})
+	_refresh_reserve_plan_controls()
+
+func _seal_reserve_plan() -> void:
+	if not _choose_month_chapter_option("custom_plan", "october1249"):
+		_refresh_reserve_plan_controls()
 
 func _month_back_caption(month: String) -> String:
 	var genitive: String = MONTH_CHAPTER_PAGES.get(month, {}).get("month_genitive", "")
@@ -3059,19 +3209,21 @@ func _add_month_chapter(month: String) -> void:
 	secretary_introduction.text = "%s · %d" % [chapter.date_caption(state), chapter.year(state)]
 	resolve_opening_button.hide()
 	if complete:
-		_add_secretary_text(chapter.closing_scene(state)).name = month.capitalize() + "ClosingScene"
+		_add_secretary_text(chapter.closing_scene(state)).name = month.to_pascal_case() + "ClosingScene"
 		if month == "june":
 			_add_secretary_text("Конец первой книги", Color("d9bd72")).name = "FirstBookEndNotice"
+		elif month == "august":
+			_add_secretary_text("Летняя глава завершена", Color("d9bd72")).name = "SummerEndNotice"
 		var next_month := str(page.get("next", ""))
 		if not next_month.is_empty():
 			var next_page: Dictionary = MONTH_CHAPTER_PAGES[next_month]
 			var next_chapter: GDScript = next_page["chapter"]
 			if next_chapter.can_begin(state):
-				_add_secretary_button("Начать " + str(next_page["month"]), _begin_month_chapter.bind(next_month)).name = next_month.capitalize() + "Begin"
+				_add_secretary_button("Начать " + str(next_page["month"]), _begin_month_chapter.bind(next_month)).name = next_month.to_pascal_case() + "Begin"
 			elif next_chapter.is_started(state):
 				_add_secretary_page_link("К делам " + str(next_page["month_genitive"]), next_month + "_chapter")
-		elif month == "august":
-			_add_secretary_text("Летняя глава завершена. Итоги и принятые решения доступны в канцелярии.", Color("d9bd72")).name = "CampaignEndNotice"
+		elif month == "october1249":
+			_add_secretary_text("Осенняя глава завершена. Итоги и принятые решения доступны в летописи.", Color("d9bd72")).name = "CampaignEndNotice"
 		_add_city_work_report(month)
 	elif chapter.week(state) == 2:
 		_add_secretary_text(chapter.arrival(state)).name = page["arrival_name"]
@@ -3150,13 +3302,14 @@ func _add_month_chapter_case(month: String) -> void:
 	elif month_case_id == chapter.SECOND_CASE and page.has("note"):
 		_add_chapter_record_link(page["note"], month + "_case")
 
-func _choose_month_chapter_option(choice_id: String, month: String) -> void:
+func _choose_month_chapter_option(choice_id: String, month: String) -> bool:
 	var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
 	if chapter.choose(state, month_case_id, choice_id).is_empty():
-		return
+		return false
 	_play_ui_sound("decision")
 	_autosave_with_notice("Распоряжение записано.")
 	_set_secretary_page(month + "_case")
+	return true
 
 func _add_month_chapter_advance_button(month: String) -> void:
 	var page: Dictionary = MONTH_CHAPTER_PAGES[month]
@@ -3164,11 +3317,11 @@ func _add_month_chapter_advance_button(month: String) -> void:
 	var captions := ["Ко второй неделе ", "К третьей неделе ", "К четвёртой неделе ", "Подвести итоги "]
 	var caption: String = captions[chapter.week(state) - 1] + str(page["month_genitive"])
 	if month in FIELD_VISIT_MONTHS:
-		chapter_advance_button.name = month.capitalize() + "Advance"
+		chapter_advance_button.name = month.to_pascal_case() + "Advance"
 		chapter_advance_button.text = caption
 		chapter_advance_button.show()
 		return
-	_add_secretary_button(caption, _advance_month_chapter.bind(month)).name = month.capitalize() + "Advance"
+	_add_secretary_button(caption, _advance_month_chapter.bind(month)).name = month.to_pascal_case() + "Advance"
 
 func _advance_from_chapter_footer() -> void:
 	if chapter_advance_button.is_visible_in_tree():
@@ -3660,8 +3813,11 @@ func _refresh_building_actions() -> void:
 	if selected_building.building_id == &"barracks":
 		_add_army_actions()
 		return
-	if selected_building.building_id == &"granary" and not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
-		_add_autumn_grain_actions()
+	if selected_building.building_id == &"granary":
+		if not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
+			_add_autumn_grain_actions()
+		if OCTOBER_1249_CHAPTER.is_started(state):
+			_add_october_reserve_actions()
 	var project_id := _project_for_building(selected_building.building_id)
 	if not project_id.is_empty():
 		_add_development_actions(project_id)
@@ -3728,6 +3884,27 @@ func _add_autumn_grain_actions() -> void:
 		reserve_one.custom_minimum_size.y = 42
 		reserve_one.pressed.connect(_reserve_autumn_grain.bind(1))
 		building_actions.add_child(reserve_one)
+
+func _add_october_reserve_actions() -> void:
+	var stock := Label.new()
+	stock.name = "WinterGrainStock"
+	stock.text = "Открытый запас · %d\nОпечатано на зиму · %d" % [int(state.resources.get("grain", 0)), OCTOBER_WINTER.remaining_reserve(state)]
+	stock.modulate = Color("d9bd72")
+	building_actions.add_child(stock)
+	var entry := OCTOBER_1249_CHAPTER.case_for(state, OCTOBER_1249_CHAPTER.FIRST_CASE)
+	if entry.get("options", {}).has("custom_plan"):
+		var plan := Button.new()
+		plan.name = "GranaryReservePlan"
+		plan.text = "К раскладке зерна"
+		plan.custom_minimum_size.y = 42
+		plan.pressed.connect(_open_reserve_from_granary)
+		building_actions.add_child(plan)
+
+func _open_reserve_from_granary() -> void:
+	_close_building_panel()
+	_close_location_scene()
+	_open_month_chapter_case("october1249", OCTOBER_1249_CHAPTER.FIRST_CASE)
+	_set_secretary_page("october1249_reserve_plan")
 
 func _reserve_autumn_grain(amount: int) -> void:
 	if not state.story_timeline.reserve_autumn_grain(state, amount):
@@ -4293,6 +4470,10 @@ func _add_diplomatic_terms(container: VBoxContainer, neighbor_id: String) -> voi
 	var compact: Dictionary = state.facts.get("july_compact", {})
 	var current := compact if charter.is_empty() else charter
 	var summary := str(current.get("summary", ""))
+	var fair: Dictionary = state.facts.get("september1249_fair", {})
+	if not fair.is_empty() and charter.get("signed", false):
+		summary = "Срок пропусков закончился после первого осеннего торга. Использовано %d из %d арденских пропусков." % [
+			int(fair.get("agreed_quota_used", 0)), int(charter.get("quota", 0))]
 	if summary.is_empty():
 		return
 	var terms := Label.new()
@@ -4942,6 +5123,8 @@ func _refresh_ui(message: String) -> void:
 		state.public_order,
 		state.population.unrest
 	]
+	if state.facts.has(OCTOBER_RESERVE.FACT):
+		resource_details.text += "\nЗерно под зимней печатью · %d" % OCTOBER_WINTER.remaining_reserve(state)
 	notice_label.text = message
 	advance_button.visible = not october_started
 	advance_button.disabled = state.calendar.is_demo_complete()
@@ -5034,6 +5217,8 @@ func _refresh_map_guidance() -> void:
 			if not stop.is_empty():
 				topics.append({"location_id": location_id, "label": stop["title"]})
 	var chapter_case := _current_month_case_id()
+	if chapter_case == OCTOBER_1249_CHAPTER.FIRST_CASE and not state.facts.has(OCTOBER_RESERVE.FACT):
+		topics.append({"location_id": "granary", "label": "Распределение осеннего зерна"})
 	if _chapter_visit_available(chapter_case):
 		var visit := _chapter_contact(chapter_case)
 		topics.append({"location_id": visit["location"], "label": visit["title"]})
@@ -5087,7 +5272,7 @@ func _campaign_map_step() -> Dictionary:
 		var chapter: GDScript = page["chapter"]
 		if chapter.is_started(state):
 			if chapter.is_complete(state):
-				var status := "Летняя глава завершена." if month == "august" else str(page["month"]).capitalize() + " завершён."
+				var status := "Осенняя глава завершена." if month == "october1249" else str(page["month"]).capitalize() + " завершён."
 				return {"text": status,
 					"caption": "К итогам " + str(page["month_genitive"]), "action": "month_chapter"}
 			var main_case: String = chapter.current_case_id(state)

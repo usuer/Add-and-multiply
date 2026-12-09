@@ -218,7 +218,7 @@ func _restore_city_economy_amounts() -> void:
 				sources[title] = int(sources[title])
 
 func can_start_long_term_work() -> bool:
-	var last_month: Dictionary = facts.get("august_chapter", {})
+	var last_month: Dictionary = facts.get("october1249_chapter", {})
 	return not bool(last_month.get("finished", false))
 
 func read_grain_report() -> bool:

@@ -18,7 +18,10 @@ const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
 const JUNE_CHAPTER := preload("res://simulation/june_chapter.gd")
 const JULY_CHAPTER := preload("res://simulation/july_chapter.gd")
 const AUGUST_CHAPTER := preload("res://simulation/august_chapter.gd")
-const PINNED_MONTHS := ["June", "July", "August"]
+const SEPTEMBER_1249_CHAPTER := preload("res://simulation/september1249_chapter.gd")
+const OCTOBER_1249_CHAPTER := preload("res://simulation/october1249_chapter.gd")
+const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
+const PINNED_MONTHS := ["June", "July", "August", "September1249", "October1249"]
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -4552,11 +4555,11 @@ func _check_summer_chapters(app: Node, state: WorldState, year: int) -> void:
 	if JULY_CHAPTER.week(state) != 1 or date.text != "1-я неделя июля · %d" % year:
 		failures.append("Летнее дело должно начинаться с первой недели июля")
 		return
-	if not await _play_summer_month(app, state, JULY_CHAPTER, "July", "июля"):
+	if not await _play_late_month(app, state, JULY_CHAPTER, "July", "июля"):
 		return
 	if not await _begin_spring_month(app, state, AUGUST_CHAPTER, "August", "август", "августа", year):
 		return
-	if not await _play_summer_month(app, state, AUGUST_CHAPTER, "August", "августа"):
+	if not await _play_late_month(app, state, AUGUST_CHAPTER, "August", "августа"):
 		return
 	var finale := AUGUST_CHAPTER.closing_scene(state)
 	if finale.is_empty() or not AUGUST_CHAPTER.is_complete(state) or not bool(app.call("_on_load", autosave_path)):
@@ -4567,14 +4570,104 @@ func _check_summer_chapters(app: Node, state: WorldState, year: int) -> void:
 	await process_frame
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("AugustClosingScene") as Label
-	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
+	var end_notice := body.get_node_or_null("SummerEndNotice") as Label
 	if closing == null or closing.text != finale or end_notice == null or not end_notice.is_visible_in_tree() \
 		or not AUGUST_CHAPTER.is_complete(loaded) or date.text != "4-я неделя августа · %d" % year \
-		or JSON.stringify(loaded.facts["june_chapter"]) != archive:
-		failures.append("Финал лета должен сохранять августовскую развязку и июньский архив")
+		or JSON.stringify(loaded.facts["june_chapter"]) != archive or body.get_node_or_null("September1249Begin") == null:
+		failures.append("Финал лета должен сохранять прежние решения и открывать сентябрь")
 	await _check_summer_archive_menu(app, loaded, year)
-	await _check_summer_archive_management(app, loaded)
 	await _check_summer_diplomacy(app, loaded)
+	await _check_autumn_continuation(app, loaded, year)
+
+func _check_autumn_continuation(app: Node, state: WorldState, year: int) -> void:
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var guide := app.get("guide_button") as Button
+	if not guide.is_visible_in_tree() or guide.disabled or guide.text != "Начать сентябрь":
+		failures.append("После августа карта должна предлагать переход к осеннему урожаю")
+		return
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	if not await _play_late_month(app, state, SEPTEMBER_1249_CHAPTER, "September1249", "сентября"):
+		return
+	if not await _begin_spring_month(app, state, OCTOBER_1249_CHAPTER, "October1249", "октябрь", "октября", year):
+		return
+	if not await _check_reserve_plan(app, state):
+		return
+	await _advance_spring_step(app, "October1249", "Ко второй неделе октября")
+	if OCTOBER_1249_CHAPTER.arrival(state).is_empty():
+		failures.append("На второй неделе октября должна появиться ведомость выдачи")
+	if not await _play_late_month(app, state, OCTOBER_1249_CHAPTER, "October1249", "октября", 1):
+		return
+	var body := app.get("secretary_case_body") as Control
+	var date := app.get("date_label") as Label
+	var done := body.get_node_or_null("CampaignEndNotice") as Label
+	if done == null or date.text != "4-я неделя октября · %d" % year or state.can_start_long_term_work():
+		failures.append("После осенней развязки должен открываться итог октября 1249 года")
+	var menu := (app.get("chapter_archive_menu") as MenuButton).get_popup()
+	var old_october := false
+	var new_october := false
+	for index: int in menu.item_count:
+		var title := menu.get_item_text(index)
+		old_october = old_october or title == "Октябрь %d" % (year - 1)
+		new_october = new_october or title == "Октябрь %d" % year
+	if not old_october or not new_october:
+		failures.append("В летописи должны быть видны оба октября с разными годами")
+	await _check_finished_campaign_management(app, state)
+
+func _check_reserve_plan(app: Node, state: WorldState) -> bool:
+	var stock := int(state.resources.get("grain", 0))
+	if stock < 4:
+		failures.append("Сценарий проверки должен оставить в амбаре хотя бы четыре меры для раскладки")
+		return false
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var map := app.get("illustrated_map") as Control
+	var granary: Button = (map.get("_markers") as Dictionary).get("granary")
+	_click(granary.get_global_rect().get_center())
+	await process_frame
+	var manage := _find_button(app.get("location_scene"), "Управление местом")
+	if manage == null:
+		failures.append("Из амбаров должен открываться доступ к осенней раскладке")
+		return false
+	_click(manage.get_global_rect().get_center())
+	await process_frame
+	var action := _find_button(app.get("building_actions"), "К раскладке зерна")
+	if action == null:
+		failures.append("Управление амбаром должно вести прямо к раскладке")
+		return false
+	(app.get("building_scroll") as ScrollContainer).ensure_control_visible(action)
+	await process_frame
+	_click(action.get_global_rect().get_center())
+	await process_frame
+	var body := app.get("secretary_case_body") as Control
+	var seal := app.get("reserve_plan_seal") as Button
+	_check_december_panel_fit(app, "ручная раскладка зерна")
+	for control_name: String in ["ReserveWinterIncrease", "ReserveWinterIncrease", "ReserveVillagesIncrease", "ReserveBakersIncrease"]:
+		var control := body.find_child(control_name, true, false) as Button
+		if control == null or control.disabled:
+			failures.append("Раскладка должна позволять добавить меру по каждому назначению")
+			return false
+		_click(control.get_global_rect().get_center())
+		await process_frame
+	if OCTOBER_RESERVE.plan(state) != {"winter": 2, "villages": 1, "bakers": 1} or int(state.resources.get("grain", 0)) != stock \
+		or seal.disabled or not root.get_visible_rect().encloses(seal.get_global_rect()):
+		failures.append("Редактирование раскладки должно показать четыре меры, сохранив общий запас до печати")
+		return false
+	_click(seal.get_global_rect().get_center())
+	await process_frame
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	var record := OCTOBER_1249_CHAPTER.case_for(state, OCTOBER_1249_CHAPTER.FIRST_CASE)
+	if record.get("record", {}).get("choice") != "custom_plan" or int(state.resources.get("grain", 0)) != stock - 4 \
+		or saved == null or saved.resources.get("grain") != stock - 4 or seal.is_visible_in_tree():
+		failures.append("Печать должна списывать четыре меры один раз и открывать сохранённый результат")
+		return false
+	return true
 
 func _check_summer_archive_menu(app: Node, state: WorldState, year: int) -> void:
 	var panel := app.get("secretary_panel") as Control
@@ -4631,9 +4724,9 @@ func _check_summer_diplomacy(app: Node, state: WorldState) -> void:
 		or actions.find_child("NorthernAgreementTerms", true, false) != null or state.to_data() != before:
 		failures.append("Переключение на Сарну должно показывать её предложения и сохранять состояние кампании")
 
-func _play_summer_month(app: Node, state: WorldState, chapter: GDScript, key: String, genitive: String) -> bool:
+func _play_late_month(app: Node, state: WorldState, chapter: GDScript, key: String, genitive: String, first_step: int = 0) -> bool:
 	var advance_captions := ["Ко второй неделе ", "К третьей неделе ", "К четвёртой неделе ", "Подвести итоги "]
-	for step: int in range(advance_captions.size()):
+	for step: int in range(first_step, advance_captions.size()):
 		var case_id: String = chapter.current_case_id(state)
 		var terms: Dictionary = chapter.case_for(state, case_id)
 		var options: Dictionary = terms.get("options", {})
@@ -4745,14 +4838,14 @@ func _check_june_crossing_visit(app: Node, state: WorldState, previous_options: 
 	failures.append("После осмотра должен появиться доступный способ освободить сток")
 	return ""
 
-func _check_summer_archive_management(app: Node, campaign: WorldState) -> void:
+func _check_finished_campaign_management(app: Node, campaign: WorldState) -> void:
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	var map := app.get("illustrated_map") as Control
 	var school: Button = (map.get("_markers") as Dictionary).get("school")
 	if school == null or school.disabled:
-		failures.append("После итогов августа игрок должен по-прежнему иметь доступ к школе с карты")
+		failures.append("После итогов октября игрок должен по-прежнему иметь доступ к школе с карты")
 		return
 	var before := campaign.to_data()
 	_click(school.get_global_rect().get_center())
@@ -4764,7 +4857,7 @@ func _check_summer_archive_management(app: Node, campaign: WorldState) -> void:
 		return
 	var manage := _find_button(location, "Управление местом")
 	if manage == null or not manage.is_visible_in_tree() or manage.disabled:
-		failures.append("После итогов июня сведения о школе должны оставаться доступны")
+		failures.append("После итогов октября сведения о школе должны оставаться доступны")
 		return
 	_click(manage.get_global_rect().get_center())
 	await process_frame
@@ -4774,12 +4867,12 @@ func _check_summer_archive_management(app: Node, campaign: WorldState) -> void:
 	for caption in ["Начать строительство", "Исследовать", "Осмотреть объект"]:
 		var button := _find_button(actions, caption)
 		if button != null and button.is_visible_in_tree() and not button.disabled:
-			failures.append("После итогов августа действие «%s» не должно менять итоговую кампанию" % caption)
+			failures.append("После итогов октября действие «%s» не должно менять итоговую кампанию" % caption)
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	if campaign.to_data() != before:
-		failures.append("Просмотр городской локации после августа не должен менять состояние кампании")
+		failures.append("Просмотр городской локации после октября не должен менять состояние кампании")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame

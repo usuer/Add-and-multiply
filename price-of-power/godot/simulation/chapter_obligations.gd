@@ -50,6 +50,14 @@ const AUGUST_CONVOY := preload("res://simulation/august_convoy.gd")
 const AUGUST_MARKET := preload("res://simulation/august_market.gd")
 const AUGUST_REVIEW := preload("res://simulation/august_review.gd")
 const AUGUST_CHARTER := preload("res://simulation/august_charter.gd")
+const SEPTEMBER_HARVEST := preload("res://simulation/september1249_harvest.gd")
+const SEPTEMBER_SEED := preload("res://simulation/september1249_seed.gd")
+const SEPTEMBER_FAIR := preload("res://simulation/september1249_fair.gd")
+const SEPTEMBER_ACCOUNTS := preload("res://simulation/september1249_accounts.gd")
+const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
+const OCTOBER_FIRST_FROST := preload("res://simulation/october1249_shelter.gd")
+const OCTOBER_RESERVE_HEARING := preload("res://simulation/october1249_hearing.gd")
+const OCTOBER_WINTER_COMMITMENT := preload("res://simulation/october1249_winter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -184,6 +192,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_june_obligations(result, state.facts)
 	_add_july_obligations(result, state.facts)
 	_add_august_obligations(result, state.facts)
+	_add_september1249_obligations(result, state.facts)
+	_add_october1249_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -539,11 +549,15 @@ static func _add_may_obligations(result: Array[Dictionary], facts: Dictionary) -
 	elif fields.get("finished", false):
 		var sown := int(fields.get("fields_sown", 0))
 		var total := int(fields.get("fields_total", 0))
-		if sown < total:
+		if sown < total and not facts.has("september1249_chapter"):
 			result.append({"title": "Незасеянные поля", "text": "За первую неделю засеяли %d из %d полей. Остальные пока остаются без посева." % [sown, total]})
 		var loans := int(fields.get("loan_groups", 0))
-		if loans > 0 and fields.get("loan_due") == "autumn_measure":
-			result.append({"title": "Семена, выданные в долг", "text": "Семена одолжили для %d из %d селений. Возврат назначен после осеннего обмера урожая." % [loans, total]})
+		if loans > 0 and fields.get("loan_due") == "autumn_measure" and not facts.has(SEPTEMBER_SEED.FACT):
+			var text := "Семена одолжили для %d из %d селений. Возврат назначен после осеннего обмера урожая." % [loans, total]
+			var harvest: Dictionary = facts.get(SEPTEMBER_HARVEST.FACT, {})
+			if harvest.get("finished", false):
+				text = "Осенний обмер начали. Теперь старостам и казначею предстоит сверить возврат семян, одолженных весной."
+			result.append({"title": "Семена, выданные в долг", "text": text})
 	var land: Dictionary = facts.get(MAY_LAND_RIGHTS.FACT, {})
 	var boundary: Dictionary = facts.get(JUNE_BOUNDARY.FACT, {})
 	if not land.is_empty() and not boundary.get("settled", false):
@@ -577,15 +591,29 @@ static func _add_june_obligations(result: Array[Dictionary], facts: Dictionary) 
 			result.append({"title": "Возы после ливня",
 				"text": "После ливня у пристани приняли %d из %d партий. Доставку остального груза пока не подтвердили." % [freight_received, freight_total]})
 	var boundary: Dictionary = facts.get(JUNE_BOUNDARY.FACT, {})
+	var seed: Dictionary = facts.get(SEPTEMBER_SEED.FACT, {})
 	var land_duties := PackedStringArray()
-	if boundary.get("shared_harvest_due", false):
+	if boundary.get("shared_harvest_due", false) and not seed.get("shared_harvest_settled", false):
 		land_duties.append("Ива и Левон договорились, как поделить урожай со спорной полосы. Сам раздел состоится после уборки.")
-	if boundary.get("grazing_return_due", false):
+	if boundary.get("grazing_return_due", false) and not seed.get("grazing_returned", false):
 		land_duties.append("Оба двора уберут свой посев с выгона. После уборки выгон снова откроют для скота.")
 	if not land_duties.is_empty():
 		result.append({"title": "Полоса Ивы и Левона после разбора", "text": " ".join(land_duties)})
 	var housing: Dictionary = facts.get(JUNE_HOUSING.FACT, {})
 	var housing_duty := str(housing.get("outstanding", ""))
+	var shelter: Dictionary = facts.get(OCTOBER_FIRST_FROST.FACT, {})
+	if housing.get("temporary_until") == "autumn_fair" and facts.has(SEPTEMBER_FAIR.FACT):
+		housing_duty = "Срок пользования городским сараем истёк на первом осеннем торгу. Подтверждения возврата отсека пока нет."
+		if shelter.get("shed_returned", false):
+			housing_duty = ""
+	elif housing.get("temporary_until") == "until_harvest":
+		var harvest: Dictionary = facts.get(SEPTEMBER_HARVEST.FACT, {})
+		if not shelter.is_empty():
+			housing_duty = ""
+			if shelter.get("repair_pending", false):
+				housing_duty = "Опоры второго дома ещё требуют ремонта. Ночлег семьи перед зимой учитывают отдельно."
+		elif harvest.get("finished", false):
+			housing_duty = "Срок комнаты в приходском доме закончился с жатвой. Ремонт второго дома и новый ночлег семье ещё не подтвердили."
 	if not housing_duty.is_empty():
 		result.append({"title": "Порядок на Речной улице", "text": housing_duty})
 
@@ -594,13 +622,17 @@ static func _add_july_obligations(result: Array[Dictionary], facts: Dictionary) 
 	if not trial.get("finished", false):
 		return
 	var receipt: Dictionary = facts.get(JULY_RECEIPT.FACT, {})
-	var held := int(receipt.get("held_remaining", trial.get("cargo_held", 0)))
+	var accounts: Dictionary = facts.get(SEPTEMBER_ACCOUNTS.FACT, {})
+	var held := int(accounts.get("old_hold_remaining", receipt.get("held_remaining", trial.get("cargo_held", 0))))
 	if held > 0:
-		var toll := int(receipt.get("toll_due", held * JULY_TRIAL.TOLL_PER_LOT))
+		var toll := int(accounts.get("old_toll_remaining", receipt.get("toll_due", held * JULY_TRIAL.TOLL_PER_LOT)))
 		var lots := "июльскую партию муки" if held == 1 else "%d июльские партии муки" % held
-		var text := "По последней записи северная застава удерживает %s. Сборщик требует %s за выдачу." % [
-			lots, RESOURCE_PRICE.caption({"gold": toll})]
-		if facts.has(JULY_COMPACT.FACT):
+		var text := "По последней записи северная застава удерживает %s." % lots
+		if toll > 0:
+			text += " Сборщик требует %s за выдачу." % RESOURCE_PRICE.caption({"gold": toll})
+		if not accounts.is_empty():
+			text += " После сентябрьского расчёта отметки о выдаче этой муки ещё нет."
+		elif facts.has(JULY_COMPACT.FACT):
 			text += " Порядок будущего проезда записан отдельно. Отметки о выдаче этой муки ещё нет."
 		result.append({"title": "Мука под караулом северной заставы", "text": text})
 	if int(trial.get("waiting_at_landing", 0)) > 0:
@@ -616,29 +648,92 @@ static func _add_august_obligations(result: Array[Dictionary], facts: Dictionary
 	if not convoy.get("finished", false):
 		return
 	var market: Dictionary = facts.get(AUGUST_MARKET.FACT, {})
+	var fair: Dictionary = facts.get(SEPTEMBER_FAIR.FACT, {})
+	var accounts: Dictionary = facts.get(SEPTEMBER_ACCOUNTS.FACT, {})
 	var shortage := int(market.get("shortage", convoy.get("shortage", 0)))
-	if shortage > 0:
+	if shortage > 0 and fair.is_empty():
 		var text := "К августовскому торгу не хватило партий муки — %d." % shortage
 		if int(market.get("relief_orders", 0)) > 0:
 			text += " Учтена выпечка из зерна, которое выдали пекарям после задержки."
 		result.append({"title": "Заказы пекарей на август", "text": text})
-	if not market.is_empty() and not market.get("dispute_resolved", false):
+	var dispute_open: bool = accounts.get("weights_dispute_open", not market.is_empty() and not market.get("dispute_resolved", false))
+	if dispute_open:
 		var text := "Писцы записали спор о мучной мерке. Дату сверки с продавцом ещё не назвали."
 		if int(market.get("held_lots", 0)) > 0:
 			text += " Мешки из спорной продажи стоят под печатью."
+		if not accounts.is_empty():
+			text = "Сентябрьский расчёт не закрыл спор об августовской мучной мерке. Ведомость остаётся у писцов."
 		result.append({"title": "Спор о мучной мерке", "text": text})
 	var review: Dictionary = facts.get(AUGUST_REVIEW.FACT, {})
-	var pending := int(review.get("claims_pending", 0))
+	var pending := int(accounts.get("claims_remaining", review.get("claims_pending", 0)))
 	if pending > 0:
 		var amount := RESOURCE_PRICE.caption({"gold": pending})
-		result.append({"title": "Плата за ожидание возов", "text":
-			"Августовский простой оценили в %s. До осеннего торга выборным от пристани и рынка предстоит назначить день разбора." % amount})
-	if review.get("priority_unloading", false):
+		var text := "Августовский простой оценили в %s. До осеннего торга выборным от пристани и рынка предстоит назначить день разбора." % amount
+		if not accounts.is_empty():
+			text = "После сентябрьского расчёта осталось выплатить %s за августовский простой." % amount
+		elif not fair.is_empty():
+			text = "Первый осенний торг прошёл. В книге ещё нет расписки о выплате %s за августовский простой." % amount
+		result.append({"title": "Плата за ожидание возов", "text": text})
+	if review.get("priority_unloading", false) and fair.is_empty():
 		result.append({"title": "Первое свободное место у настила",
 			"text": "На первом осеннем торгу гильдии обещана первая свободная разгрузка за поручительство по простою."})
 	var charter: Dictionary = facts.get(AUGUST_CHARTER.FACT, {})
-	if not charter.is_empty():
+	if not charter.is_empty() and fair.is_empty():
 		result.append({"title": "Порядок первого осеннего торга", "text": str(charter.get("summary", ""))})
+
+static func _add_september1249_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var harvest: Dictionary = facts.get(SEPTEMBER_HARVEST.FACT, {})
+	if harvest.get("finished", false) and int(harvest.get("fields_pending", 0)) > 0:
+		result.append({"title": "Поля, оставшиеся без обмера",
+			"text": "В сентябрьскую ведомость включили %d из %d засеянных полей. По остальным ещё нет мерной записи." % [
+				int(harvest.get("fields_measured", 0)), int(harvest.get("fields_sown", 0))]})
+	var seed: Dictionary = facts.get(SEPTEMBER_SEED.FACT, {})
+	var winter: Dictionary = facts.get(OCTOBER_WINTER_COMMITMENT.FACT, {})
+	var remaining := int(winter.get("remaining_seed_due", seed.get("remaining_seed_due", 0)))
+	if remaining <= 0:
+		return
+	var text := "Остаток весеннего займа — %s." % RESOURCE_PRICE.caption({"grain": remaining})
+	if seed.get("deadline") == SEPTEMBER_SEED.NEXT_PAYMENT:
+		var october: Dictionary = facts.get("october1249_chapter", {})
+		if winter.get("seed_deadline_missed", false) or october.get("finished", false):
+			text += " Срок пришёлся на четвёртую неделю октября. Расписки о возврате остатка нет."
+		else:
+			text += " Срок возврата назначен на четвёртую неделю октября."
+	result.append({"title": "Семена, выданные в долг", "text": text})
+
+static func _add_october1249_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var reserve: Dictionary = facts.get(OCTOBER_RESERVE.FACT, {})
+	var winter: Dictionary = facts.get(OCTOBER_WINTER_COMMITMENT.FACT, {})
+	var sealed := int(winter.get("winter_reserved_remaining", reserve.get("winter_reserved", 0)))
+	if sealed > 0:
+		result.append({"title": "Зерно под зимней печатью",
+			"text": "В отдельном отсеке под зимней печатью %s. Эти меры не входят в свободный запас." % RESOURCE_PRICE.caption({"grain": sealed})})
+	var plan: Dictionary = reserve.get("allocated", {})
+	if not reserve.get("finished", false):
+		var shipments := PackedStringArray()
+		if int(plan.get("villages", 0)) > 0:
+			shipments.append("для селений — " + RESOURCE_PRICE.caption({"grain": plan["villages"]}))
+		if int(plan.get("bakers", 0)) > 0:
+			shipments.append("для пекарей — " + RESOURCE_PRICE.caption({"grain": plan["bakers"]}))
+		if not shipments.is_empty():
+			result.append({"title": "Октябрьская выдача из амбаров",
+				"text": "В ведомости " + ", ".join(shipments) + ". Получатели пока не подтвердили выдачу."})
+	var shelter: Dictionary = facts.get(OCTOBER_FIRST_FROST.FACT, {})
+	var housing_duty := str(shelter.get("outstanding", ""))
+	if not winter.is_empty():
+		housing_duty = ""
+		var pending := int(winter.get("winter_housing_pending", 0))
+		var temporary := int(winter.get("temporary_households", 0))
+		if pending > 0:
+			housing_duty = "Место на зиму ещё нужно для %s." % _family_count(pending)
+			if temporary > 0:
+				housing_duty += " Приход давал временное место для %s. Записи о продлении нет." % _family_count(temporary)
+	if not housing_duty.is_empty():
+		result.append({"title": "Ночлег перед морозами", "text": housing_duty})
+	var hearing: Dictionary = facts.get(OCTOBER_RESERVE_HEARING.FACT, {})
+	if winter.get("hearing_open", hearing.get("hearing_open", false)):
+		result.append({"title": "Разбор октябрьской выдачи",
+			"text": "Жалобу и обе ведомости передали судьям. Их выводов в канцелярии пока нет."})
 
 static func _add_may_land_obligations(result: Array[Dictionary], land: Dictionary) -> void:
 	var settled := int(land.get("families_settled", 0))

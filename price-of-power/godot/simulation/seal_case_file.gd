@@ -44,6 +44,14 @@ const JULY_RECEIPT := preload("res://simulation/july_receipt.gd")
 const JULY_COMPACT := preload("res://simulation/july_compact.gd")
 const AUGUST_CONVOY := preload("res://simulation/august_convoy.gd")
 const AUGUST_CHARTER := preload("res://simulation/august_charter.gd")
+const SEPTEMBER_HARVEST := preload("res://simulation/september1249_harvest.gd")
+const SEPTEMBER_SEED := preload("res://simulation/september1249_seed.gd")
+const SEPTEMBER_FAIR := preload("res://simulation/september1249_fair.gd")
+const SEPTEMBER_ACCOUNTS := preload("res://simulation/september1249_accounts.gd")
+const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
+const OCTOBER_FIRST_FROST := preload("res://simulation/october1249_shelter.gd")
+const OCTOBER_RESERVE_HEARING := preload("res://simulation/october1249_hearing.gd")
+const OCTOBER_WINTER_COMMITMENT := preload("res://simulation/october1249_winter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -186,6 +194,8 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_may_records(result, state)
 	_add_june_records(result, state)
 	_add_summer_records(result, state)
+	_add_september1249_records(result, state.facts)
+	_add_october1249_records(result, state.facts)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -383,6 +393,28 @@ static func _add_summer_records(result: Array[Dictionary], state: WorldState) ->
 	var charter: Dictionary = state.facts.get(AUGUST_CHARTER.FACT, {})
 	var august_status := "Договор до первого осеннего торга" if charter.get("signed", false) else "Порядок осенней разгрузки"
 	_add_chapter_record(result, august_records, AUGUST_CHARTER.CASE_ID, "august_trade_charter", august_status)
+
+static func _add_september1249_records(result: Array[Dictionary], facts: Dictionary) -> void:
+	var chapter: Dictionary = facts.get("september1249_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	var harvest: Dictionary = facts.get(SEPTEMBER_HARVEST.FACT, {})
+	var arrival := str(harvest.get("arrival_text", ""))
+	if records.has(SEPTEMBER_HARVEST.CASE_ID) and harvest.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Ведомость обмера урожая", "Сентябрь 1249 года · отчёт первой недели", arrival, "september1249_harvest_register"))
+	_add_chapter_record(result, records, SEPTEMBER_SEED.CASE_ID, "september1249_seed_record", "Сентябрь 1249 года · записи старост")
+	_add_chapter_record(result, records, SEPTEMBER_FAIR.CASE_ID, "september1249_fair_record", "Сентябрь 1249 года · первый осенний торг")
+	_add_chapter_record(result, records, SEPTEMBER_ACCOUNTS.CASE_ID, "september1249_account_record", "Сентябрь 1249 года · расчёт после торга")
+
+static func _add_october1249_records(result: Array[Dictionary], facts: Dictionary) -> void:
+	var chapter: Dictionary = facts.get("october1249_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	var reserve: Dictionary = facts.get(OCTOBER_RESERVE.FACT, {})
+	var arrival := str(reserve.get("arrival_text", ""))
+	if records.has(OCTOBER_RESERVE.CASE_ID) and reserve.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Ведомость осенней выдачи", "Октябрь 1249 года · проверка амбарного запаса", arrival, "october1249_reserve_register"))
+	_add_chapter_record(result, records, OCTOBER_FIRST_FROST.CASE_ID, "october1249_shelter_record", "Октябрь 1249 года · распоряжение о жилье")
+	_add_chapter_record(result, records, OCTOBER_RESERVE_HEARING.CASE_ID, "october1249_hearing_record", "Октябрь 1249 года · разбор ведомости")
+	_add_chapter_record(result, records, OCTOBER_WINTER_COMMITMENT.CASE_ID, "october1249_winter_record", "Октябрь 1249 года · порядок зимней выдачи")
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})
