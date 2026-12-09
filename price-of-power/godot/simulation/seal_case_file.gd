@@ -39,6 +39,11 @@ const MAY_LAND_RIGHTS := preload("res://simulation/may_land_rights.gd")
 const MAY_COMMON_WORK := preload("res://simulation/may_common_work.gd")
 const MAY_SETTLEMENT := preload("res://simulation/may_settlement.gd")
 const JUNE_CROSSING := preload("res://simulation/june_crossing.gd")
+const JULY_TRIAL := preload("res://simulation/july_trial.gd")
+const JULY_RECEIPT := preload("res://simulation/july_receipt.gd")
+const JULY_COMPACT := preload("res://simulation/july_compact.gd")
+const AUGUST_CONVOY := preload("res://simulation/august_convoy.gd")
+const AUGUST_CHARTER := preload("res://simulation/august_charter.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -180,6 +185,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_april_records(result, state)
 	_add_may_records(result, state)
 	_add_june_records(result, state)
+	_add_summer_records(result, state)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -352,6 +358,31 @@ static func _add_june_records(result: Array[Dictionary], state: WorldState) -> v
 	var arrival := str(crossing.get("arrival_text", ""))
 	if records.has(JUNE_CROSSING.CASE_ID) and crossing.get("finished", false) and not arrival.is_empty():
 		result.append(_entry("Июньская запись о подвозе", "Записано после ливня", arrival, "june_crossing_register"))
+
+static func _add_summer_records(result: Array[Dictionary], state: WorldState) -> void:
+	var july: Dictionary = state.facts.get("july_chapter", {})
+	var july_records: Dictionary = july.get("records", {})
+	var arrival := JULY_TRIAL.arrival(state)
+	if july_records.has(JULY_TRIAL.CASE_ID) and not arrival.is_empty():
+		result.append(_entry("Запись о подвозе на июльский торг", "Подтверждена при разгрузке", arrival, "july_trial_register"))
+	var receipt: Dictionary = state.facts.get(JULY_RECEIPT.FACT, {})
+	var receipt_status := "Ответ двора"
+	if int(receipt.get("toll_paid", 0)) > 0:
+		receipt_status = "Расписка об уплате"
+	elif receipt.get("proof", false):
+		receipt_status = "Заверенная копия требования"
+	_add_chapter_record(result, july_records, JULY_RECEIPT.CASE_ID, "july_toll_record", receipt_status)
+	var compact: Dictionary = state.facts.get(JULY_COMPACT.FACT, {})
+	var july_status := "Пропуска до конца августа" if compact.get("signed", false) else "Подвоз своим берегом"
+	_add_chapter_record(result, july_records, JULY_COMPACT.CASE_ID, "july_passage_order", july_status)
+	var august: Dictionary = state.facts.get("august_chapter", {})
+	var august_records: Dictionary = august.get("records", {})
+	var convoy_arrival := AUGUST_CONVOY.arrival(state)
+	if august_records.has(AUGUST_CONVOY.CASE_ID) and not convoy_arrival.is_empty():
+		result.append(_entry("Запись о подвозе на августовский торг", "Сверено по прибывшему грузу", convoy_arrival, "august_convoy_register"))
+	var charter: Dictionary = state.facts.get(AUGUST_CHARTER.FACT, {})
+	var august_status := "Договор до первого осеннего торга" if charter.get("signed", false) else "Порядок осенней разгрузки"
+	_add_chapter_record(result, august_records, AUGUST_CHARTER.CASE_ID, "august_trade_charter", august_status)
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

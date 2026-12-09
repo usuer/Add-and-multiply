@@ -54,6 +54,11 @@ const JUNE_CROSSING := preload("res://simulation/june_crossing.gd")
 const JUNE_BOUNDARY := preload("res://simulation/june_boundary.gd")
 const JUNE_HOUSING := preload("res://simulation/june_housing.gd")
 const JUNE_SETTLEMENT := preload("res://simulation/june_settlement.gd")
+const JULY := preload("res://simulation/july_chapter.gd")
+const JULY_TRIAL := preload("res://simulation/july_trial.gd")
+const JULY_COMPACT := preload("res://simulation/july_compact.gd")
+const AUGUST := preload("res://simulation/august_chapter.gd")
+const AUGUST_CONVOY := preload("res://simulation/august_convoy.gd")
 
 var failures: Array[String] = []
 
@@ -210,11 +215,15 @@ func _initialize() -> void:
 	_test_june_crossing_visits_and_delivery_survive_reload()
 	_test_june_boundary_holds_prior_agreements()
 	_test_june_housing_and_finale_follow_actual_state()
+	_test_july_opens_after_june_and_routes_cargo_after_the_turn()
+	_test_july_contract_preserves_verified_quota_and_diplomacy()
+	_test_august_local_and_northern_convoys_have_distinct_finances()
+	_test_exports_restore_monthly_receipts_and_refuse_hostile_buyers()
 	_test_end_to_end_when_resources_run_out()
 	_test_city_work_resumes_on_actual_story_months()
 	_test_save_round_trip()
 	if failures.is_empty():
-		print("PASS Godot foundation: 155 checks")
+		print("PASS Godot foundation: 159 checks")
 		quit(0)
 	else:
 		for failure in failures:
@@ -6015,7 +6024,7 @@ func _test_end_to_end_when_resources_run_out() -> void:
 		_expect(false, "С пустой казной должно оставаться решение для каждого сентябрьского дела")
 		return
 
-	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE]:
+	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST]:
 		if not chapter.begin(state):
 			_expect(false, "После сохранения предыдущего месяца должна открываться глава «%s»" % chapter.TITLE)
 			return
@@ -6041,15 +6050,15 @@ func _test_end_to_end_when_resources_run_out() -> void:
 			return
 		_expect(chapter.is_complete(state) and not closing.is_empty() and chapter.closing_scene(state) == closing,
 			"Загрузка сохраняет завершённую главу «%s»" % chapter.TITLE)
-	_expect(JUNE.is_complete(state) and JUNE.week(state) == 4 and JUNE.year(state) == 1249 and not JUNE.can_advance(state),
-		"Игрок может дойти от пролога до сохранённого финала июня при пустой казне перед каждым поздним распоряжением")
+	_expect(AUGUST.is_complete(state) and AUGUST.week(state) == 4 and AUGUST.year(state) == 1249 and not AUGUST.can_advance(state),
+		"Игрок может дойти от пролога до сохранённого финала августа при пустой казне перед каждым поздним распоряжением")
 	state.state_treasury = 100
 	state.resources["wood"] = 100
 	state.resources["stone"] = 100
 	var finished := state.to_data()
 	_expect(not state.can_start_long_term_work() and not state.development.start(state, "school")
 		and not state.technology.start(state, "crop_rotation") and state.to_data() == finished,
-		"После окончания июня свободные деньги и материалы нельзя потратить на проекты без следующего хода")
+		"После окончания августа свободные деньги и материалы нельзя потратить на проекты без следующего хода")
 
 func _check_june_family_debt_is_payable(source: WorldState) -> void:
 	var state := WorldState.from_data(source.to_data())
@@ -6603,8 +6612,8 @@ func _test_june_housing_and_finale_follow_actual_state() -> void:
 		var ending := JUNE.closing_scene(state)
 		var accounts := state.city_economy_report("june").duplicate(true)
 		_expect(not ending.is_empty() and finale.get("choice") == route[3] and int(finale.get("grain_delivered", -1)) == 0
-			and not accounts.is_empty() and int(accounts["gold_before"]) == 0 and not state.can_start_long_term_work(),
-			"Финал отражает принятое решение, а июньский городской расчёт выполняется только при закрытии")
+			and not accounts.is_empty() and int(accounts["gold_before"]) == 0 and state.can_start_long_term_work(),
+			"Июньский городской расчёт выполняется только при закрытии, а в княжестве ещё можно начинать работы")
 		endings.append(ending)
 		state = _spring_reload(state, "june_finale_%s" % route[1])
 		if state == null:
@@ -6617,3 +6626,196 @@ func _test_june_housing_and_finale_follow_actual_state() -> void:
 			"Итоги июня и месячный расчёт переживают загрузку и не повторяют выдачу")
 	_expect(endings.size() == 3 and endings[0] != endings[1],
 		"Решения о ночлеге и открытии книги ведут к различимым финальным сценам")
+
+func _summer_june_signed() -> WorldState:
+	var state := _june_may_signed("restore_old_line")
+	if not MAY.advance(state) or not JUNE.begin(state) or JUNE.visit(state, "embassy").is_empty() \
+			or not _spring_complete_week(JUNE, state, "clear_stone_outlet") \
+			or not _spring_complete_week(JUNE, state, "agree_crop_rights") \
+			or not _spring_complete_week(JUNE, state, "hall_until_harvest") \
+			or JUNE.choose(state, JUNE.FINAL_CASE, "close_open_account").is_empty():
+		_expect(false, "Летней главе предшествуют завершённые дела мая и подписанные дела июня")
+		return null
+	return state
+
+func _test_july_opens_after_june_and_routes_cargo_after_the_turn() -> void:
+	var state := _summer_june_signed()
+	if state == null:
+		return
+	var pending := state.to_data()
+	_expect(not JULY.can_begin(state) and not JULY.begin(state) and not JULY.advance(state)
+		and not AUGUST.can_begin(state) and state.to_data() == pending,
+		"Подписанный июньский итог ещё не открывает июль и август")
+	_expect(JUNE.advance(state), "Переход после июньского решения завершает первую книгу")
+	state = _spring_reload(state, "july_from_june")
+	if state == null:
+		return
+	state.state_treasury = 0
+	var june_book: Dictionary = state.facts[JUNE.FACT].duplicate(true)
+	var june_ledger := state.city_economy_report("june").duplicate(true)
+	_expect(JULY.can_begin(state) and JULY.begin(state) and JULY.date_caption(state) == "1-я неделя июля"
+		and JULY.year(state) == 1249 and state.can_start_long_term_work()
+		and state.facts[JUNE.FACT] == june_book and state.city_economy_report("june") == june_ledger,
+		"Прямое продолжение из июньского слота хранит первую книгу и её расчёт")
+	var unvisited := state.to_data()
+	_expect(JULY.visit(state, "temple").is_empty()
+		and JULY.choose(state, JULY.FIRST_CASE, "charter_extra_boat").is_empty()
+		and JULY.choose(state, JULY.FIRST_CASE, "split_consignment").is_empty() and state.to_data() == unvisited,
+		"Казна без денег и пропущенная встреча не позволяют нанять лодку или разделить груз по непроверенным накладным")
+	_expect(JULY.can_visit(state, "granary") and not JULY.visit(state, "granary").is_empty(),
+		"Посещение амбаров с Мартой открывает отдельный маршрут для уже привезённой муки")
+	var inspected := state.to_data()
+	_expect(not JULY.can_visit(state, "granary") and JULY.visit(state, "granary").is_empty()
+		and state.to_data() == inspected and not JULY.choose(state, JULY.FIRST_CASE, "split_consignment").is_empty()
+		and not state.facts.get(JULY_TRIAL.FACT, {}).get("finished", true) and JULY.arrival(state).is_empty(),
+		"Осмотр и подпись записываются один раз, груз отмечается прибывшим после завершения недели")
+	state = _spring_reload(state, "july_split_departure")
+	if state == null:
+		return
+	_expect(JULY.advance(state) and JULY.week(state) == 2, "Переход довозит подписанный обоз после загрузки")
+	var trial: Dictionary = state.facts.get(JULY_TRIAL.FACT, {})
+	var completed := state.to_data()
+	JULY_TRIAL.finish(state)
+	_expect(trial.get("finished", false) and trial.get("route") == "split" and int(trial.get("delivered", 0)) == 3
+		and not JULY.arrival(state).is_empty() and not JULY.advance(state) and state.state_treasury == 0
+		and state.to_data() == completed,
+		"Три партии по проверенному маршруту учитываются один раз, отдельный рейс без платы")
+
+func _test_july_contract_preserves_verified_quota_and_diplomacy() -> void:
+	var state := _summer_june_signed()
+	if state == null:
+		return
+	state.diplomacy.relations["north_march"] = -11
+	if not JUNE.advance(state) or not JULY.begin(state) or not _spring_complete_week(JULY, state, "road_convoy") \
+			or JULY.visit(state, "barracks").is_empty() or not _spring_complete_week(JULY, state, "take_attested_copy"):
+		_expect(false, "Три первых июльских дела доводят проверенное требование до переговоров с писцами")
+		return
+	state.state_treasury = 0
+	var paid := WorldState.from_data(state.to_data())
+	_expect(_spring_complete_week(JULY, paid, "ask_fixed_fee"), "Запросить цену пропусков можно без денег")
+	var unpaid := paid.to_data()
+	_expect(JULY.choose(paid, JULY.FINAL_CASE, "pay_for_transit").is_empty() and paid.to_data() == unpaid,
+		"Предложение писца само по себе не забирает из казны пошлину")
+	paid.state_treasury = 5
+	_expect(not JULY.choose(paid, JULY.FINAL_CASE, "pay_for_transit").is_empty() and paid.state_treasury == 2
+		and paid.facts.get(JULY_COMPACT.FACT, {}).get("mode") == "paid"
+		and int(paid.facts.get(JULY_COMPACT.FACT, {}).get("quota", 0)) == 3,
+		"Одна выплата в три монеты оплачивает три пропуска, не половину старого сбора и не повторную плату")
+	if JULY.visit(state, "embassy").is_empty() or not _spring_complete_week(JULY, state, "propose_clerk_exchange"):
+		_expect(false, "Сверка с Илвой подтверждает готовность писцов проверять первый воз")
+		return
+	var domestic := WorldState.from_data(state.to_data())
+	var standing := int(state.diplomacy.relations["north_march"])
+	var merchandise_quote := state.diplomacy.pack_price("north_march", "wood")
+	var history_size := state.diplomacy.action_history.size()
+	_expect(not AUGUST.can_begin(state) and not JULY.choose(state, JULY.FINAL_CASE, "seal_reciprocal_register").is_empty()
+		and not AUGUST.can_begin(state), "После подписи ещё нужно закрыть июль, прежде чем начинать пробный августовский рейс")
+	state = _spring_reload(state, "july_signed_compact")
+	if state == null:
+		return
+	var signed := state.to_data()
+	var contract: Dictionary = state.facts.get(JULY_COMPACT.FACT, {})
+	_expect(contract.get("signed", false) and contract.get("mode") == "reciprocal" and int(contract.get("quota", 0)) == 3
+		and contract.get("review_first_load", false) and int(contract.get("legacy_toll_due", 0)) > 0
+		and int(state.diplomacy.relations["north_march"]) > standing
+		and state.diplomacy.action_history.size() == history_size + 1 and state.diplomacy.pack_price("north_march", "wood") < merchandise_quote
+		and JULY.choose(state, JULY.FINAL_CASE, "seal_reciprocal_register").is_empty() and state.to_data() == signed,
+		"Обмен пропусками меняет цену, не оплачивает старую задержку и не повторяет дипломатическое событие после загрузки")
+	_expect(_spring_complete_week(JULY, domestic, "publish_domestic_schedule")
+		and domestic.facts.get(JULY_COMPACT.FACT, {}).get("mode") == "domestic"
+		and not domestic.facts.get(JULY_COMPACT.FACT, {}).get("signed", true)
+		and domestic.diplomacy.action_history.size() == history_size
+		and JULY.advance(state) and AUGUST.begin(state) and AUGUST.begin(domestic),
+		"Илва может готовить проезд, но князь сохраняет право отказаться и открыть август без соглашения")
+	var open_foreign: Dictionary = AUGUST.case_for(state, AUGUST.FIRST_CASE)
+	var open_local: Dictionary = AUGUST.case_for(domestic, AUGUST.FIRST_CASE)
+	_expect(AUGUST.date_caption(state) == "1-я неделя августа" and AUGUST.year(state) == 1249
+		and not open_foreign.is_empty() and not open_local.is_empty() and open_foreign.get("context") != open_local.get("context")
+		and state.city_economy_report("july").size() > 0 and state.city_economy_report("august").is_empty(),
+		"Состоявшийся и отвергнутый договор начинают реальные разные августовские подвозы")
+
+func _test_august_local_and_northern_convoys_have_distinct_finances() -> void:
+	var state := _summer_june_signed()
+	if state == null:
+		return
+	state.diplomacy.relations["north_march"] = -24
+	if not JUNE.advance(state) or not JULY.begin(state) or not _spring_complete_week(JULY, state, "river_carriers") \
+			or not _spring_complete_week(JULY, state, "ask_warrant") or JULY.visit(state, "embassy").is_empty() \
+			or not _spring_complete_week(JULY, state, "propose_clerk_exchange"):
+		_expect(false, "Речная поставка и встреча с Илвой открывают обе летние торговые линии")
+		return
+	var local := WorldState.from_data(state.to_data())
+	if not _spring_complete_week(JULY, state, "seal_reciprocal_register") or not AUGUST.begin(state) \
+			or not _spring_complete_week(JULY, local, "publish_domestic_schedule") or not AUGUST.begin(local):
+		_expect(false, "Июльское соглашение и самостоятельный график завершают первую часть торга")
+		return
+	state.state_treasury = 0
+	local.state_treasury = 0
+	var witnessed := WorldState.from_data(state.to_data())
+	witnessed.diplomacy.relations["north_march"] = -10
+	_expect(_spring_complete_week(AUGUST, witnessed, "honor_compact")
+		and int(witnessed.facts.get(AUGUST_CONVOY.FACT, {}).get("delivered", 0)) == 3 and witnessed.state_treasury == 3,
+		"Совместная сверка писцов помогает всем трём возам пройти заставу даже при прохладных отношениях")
+	_expect(not AUGUST.case_for(local, AUGUST.FIRST_CASE).get("options", {}).has("honor_compact")
+		and AUGUST.visit(local, "granary") != "" and _spring_complete_week(AUGUST, local, "split_local_transfers"),
+		"Без пропусков нельзя ехать по договору, а сверка у Марты открывает разделённый местный подвоз")
+	_expect(not AUGUST.choose(state, AUGUST.FIRST_CASE, "honor_compact").is_empty()
+		and state.state_treasury == 0 and AUGUST.arrival(state).is_empty(),
+		"Подписанный августовский рейс ещё не начисляет деньги за места на торгу")
+	state = _spring_reload(state, "august_signed_departure")
+	if state == null:
+		return
+	_expect(AUGUST.advance(state), "Пропуска и отправленный рейс сохраняются до первого торга")
+	var foreign_trip: Dictionary = state.facts.get(AUGUST_CONVOY.FACT, {})
+	var local_trip: Dictionary = local.facts.get(AUGUST_CONVOY.FACT, {})
+	var completed := state.to_data()
+	AUGUST_CONVOY.finish(state)
+	_expect(int(foreign_trip.get("ordered", 0)) == 3 and int(foreign_trip.get("delivered", 0)) == 2
+		and foreign_trip.get("compact_delay", false) and state.state_treasury == 2
+		and int(local_trip.get("delivered", 0)) == 3 and local.state_treasury == 0
+		and not AUGUST.arrival(state).is_empty() and state.to_data() == completed,
+		"При настороженной заставе одна партия задерживается, а местный смешанный рейс довозит весь груз ценой утренних сборов")
+
+func _test_exports_restore_monthly_receipts_and_refuse_hostile_buyers() -> void:
+	var state := _summer_june_signed()
+	if state == null:
+		return
+	var buyer := "north_march"
+	state.state_treasury = 0
+	state.resources["tools"] = 15
+	state.diplomacy.relations[buyer] = -12
+	var june_offer := state.diplomacy.export_offer(state, buyer)
+	var june_price := int(june_offer.get("gold", 0))
+	_expect(june_offer.get("good_id") == "tools" and int(june_offer.get("quantity", 0)) == 5
+		and state.diplomacy.sell_pack(state, buyer) == june_offer and state.state_treasury == june_price
+		and int(state.resources["tools"]) == 10,
+		"Продажа одной июньской партии даёт казне ровно указанную цену за пять инструментов")
+	state = _spring_reload(state, "june_export")
+	if state == null:
+		return
+	var june_entry: Dictionary = state.diplomacy.action_history.back() if not state.diplomacy.action_history.is_empty() else {}
+	var before := state.to_data()
+	_expect(june_entry.get("kind") == "export" and june_entry.get("neighbor") == buyer and june_entry.get("trade_month") == "1249-06"
+		and int(june_entry.get("gold", 0)) == june_price and state.diplomacy.sell_pack(state, buyer).is_empty()
+		and state.to_data() == before,
+		"Загрузка сохраняет июньский расчёт и месячный предел покупателя")
+	state.resources["grain"] = 5
+	_expect(str(state.diplomacy.export_offer(state, "sarna").get("reason", "нет предложения")).is_empty(),
+		"Июньская поставка Марке не занимает отдельный заказ Сарны")
+	if not JUNE.advance(state) or not JULY.begin(state):
+		_expect(false, "Летняя торговая проверка открывает июль обычным переходом")
+		return
+	state.diplomacy.relations[buyer] = -40
+	var hostile := state.to_data()
+	_expect(not str(state.diplomacy.export_offer(state, buyer).get("reason", "")).is_empty()
+		and state.diplomacy.sell_pack(state, buyer).is_empty() and state.to_data() == hostile,
+		"В новом месяце враждебная Марка отказывается покупать, сохраняя товар в Ардене")
+	state.diplomacy.relations[buyer] = 20
+	var july_offer := state.diplomacy.export_offer(state, buyer)
+	var july_price := int(july_offer.get("gold", 0))
+	var gold_before := state.state_treasury
+	var tools_before := int(state.resources["tools"])
+	_expect(july_price > june_price and state.diplomacy.sell_pack(state, buyer) == july_offer
+		and state.state_treasury == gold_before + july_price and int(state.resources["tools"]) == tools_before - 5
+		and state.diplomacy.action_history.back().get("trade_month") == "1249-07",
+		"Улучшенные отношения повышают июльскую цену, а новая покупка получает отдельную расписку")

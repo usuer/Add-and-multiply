@@ -1,10 +1,26 @@
 class_name DiplomacyState
 extends Resource
 
+const SPY_COST := 5
+const SABOTAGE_COST := 9
+const MAX_INTELLIGENCE := 3
+const EXPORT_QUANTITY := 5
+const EXPORT_MIN_RELATION := -25
 const NEIGHBORS: Dictionary = {
 	"velgrad": {"name": "Велеградское княжество", "leader": "Князь Мстислав Зубр", "character": "Старая военная знать; уважает силу и исполненные договоры.", "goal": "Получить безопасный путь к южным рынкам", "fear": "Оказаться окружённым союзом соседей", "strength": 68, "goods": {"grain": 10, "wood": 8}},
 	"sarna": {"name": "Сарнская торговая республика", "leader": "Первая консул Агата Вельс", "character": "Совет купеческих домов; ищет прибыль и избегает открытой войны.", "goal": "Закрепить привилегии своих купцов в Ардене", "fear": "Потерять караванные пути из-за войны", "strength": 42, "goods": {"tools": 5, "worked_iron": 6}},
 	"north_march": {"name": "Северная марка", "leader": "Маркграф Отмар Ренн", "character": "Пограничные бароны спорят между собой, но быстро объединяются перед угрозой.", "goal": "Расширить влияние на спорные северные земли", "fear": "Что слабость баронов станет известна чужой разведке", "strength": 57, "goods": {"weapons": 4, "wood": 10}}
+}
+const EXPORT_DEMAND := {
+	"velgrad": {"good_id": "worked_iron", "gold": 5},
+	"sarna": {"good_id": "grain", "gold": 3},
+	"north_march": {"good_id": "tools", "gold": 4}
+}
+# Start with the latest month because completed chapter records are kept in the campaign.
+const STORY_TRADE_MONTHS := {
+	"august_chapter": 8, "july_chapter": 7, "june_chapter": 6, "may_chapter": 5,
+	"april_chapter": 4, "march_chapter": 3, "february_chapter": 2, "january_chapter": 1,
+	"december_chapter": 12, "november_chapter": 11, "october_chapter": 10
 }
 
 @export var relations: Dictionary = {"velgrad": 4, "sarna": 16, "north_march": -12}
@@ -43,14 +59,70 @@ func buy_pack(state: WorldState, neighbor_id: String, good_id: String) -> bool:
 	state.add_fatigue(1)
 	return true
 
+func export_offer(state: WorldState, neighbor_id: String) -> Dictionary:
+	var demand: Dictionary = EXPORT_DEMAND.get(neighbor_id, {})
+	if demand.is_empty():
+		return {}
+	var good_id: String = demand["good_id"]
+	var relation := int(relations.get(neighbor_id, 0))
+	var adjustment := clampi(floori(float(relation) / 20.0), -2, 2)
+	var stock := int(state.resources.get(good_id, 0))
+	var receipt := _export_receipt(neighbor_id, _trade_month(state))
+	var reason := ""
+	if not state.can_govern():
+		reason = "Князь пока не может скрепить сделку."
+	elif not receipt.is_empty():
+		reason = "В этом месяце покупатель уже получил партию."
+	elif relation < EXPORT_MIN_RELATION:
+		reason = "Сосед приостановил закупки из-за отношений с Арденом."
+	elif stock < EXPORT_QUANTITY:
+		reason = "В запасе %d из %d необходимых единиц." % [stock, EXPORT_QUANTITY]
+	var offer := {"good_id": good_id, "quantity": EXPORT_QUANTITY, "gold": int(demand["gold"]) + adjustment, "reason": reason}
+	if not receipt.is_empty():
+		offer["sold_for"] = int(receipt["gold"])
+	return offer
+
+func sell_pack(state: WorldState, neighbor_id: String) -> Dictionary:
+	var offer := export_offer(state, neighbor_id)
+	if offer.is_empty() or not str(offer["reason"]).is_empty():
+		return {}
+	var good_id: String = offer["good_id"]
+	state.resources[good_id] = int(state.resources[good_id]) - int(offer["quantity"])
+	state.state_treasury += int(offer["gold"])
+	_log(state, neighbor_id, "export", {
+		"trade_month": _trade_month(state), "good_id": good_id,
+		"quantity": offer["quantity"], "gold": offer["gold"]
+	})
+	state.add_fatigue(1)
+	return offer
+
+func _export_receipt(neighbor_id: String, trade_month: String) -> Dictionary:
+	for record: Dictionary in action_history:
+		if record.get("kind") == "export" and record.get("neighbor") == neighbor_id \
+				and record.get("trade_month") == trade_month:
+			return record
+	return {}
+
+func _trade_month(state: WorldState) -> String:
+	var year := state.calendar.year
+	for chapter: String in STORY_TRADE_MONTHS:
+		if state.facts.has(chapter):
+			var month: int = STORY_TRADE_MONTHS[chapter]
+			return "%04d-%02d" % [year + int(month <= 8), month]
+	# The original calendar advances from March to the September epilogue.
+	return "%04d-%02d" % [year, state.calendar.month_index + 3]
+
 func can_spy(state: WorldState, neighbor_id: String) -> bool:
-	if not state.can_govern() or not NEIGHBORS.has(neighbor_id) or state.state_treasury < 5: return false
+	if not state.can_govern() or not NEIGHBORS.has(neighbor_id) or state.state_treasury < SPY_COST:
+		return false
+	if int(intelligence.get(neighbor_id, 0)) >= MAX_INTELLIGENCE:
+		return false
 	return not str(state.council.appointments.get("intelligence", "")).is_empty() or not state.justice.informants.is_empty()
 
 func spy(state: WorldState, neighbor_id: String) -> bool:
 	if not can_spy(state, neighbor_id): return false
-	state.state_treasury -= 5
-	intelligence[neighbor_id] = mini(3, int(intelligence.get(neighbor_id, 0)) + 1)
+	state.state_treasury -= SPY_COST
+	intelligence[neighbor_id] = int(intelligence.get(neighbor_id, 0)) + 1
 	_log(state, neighbor_id, "spy")
 	state.add_fatigue(2)
 	return true
@@ -70,11 +142,12 @@ func threaten(state: WorldState, neighbor_id: String) -> bool:
 	return true
 
 func can_sabotage(state: WorldState, neighbor_id: String) -> bool:
-	return state.can_govern() and NEIGHBORS.has(neighbor_id) and int(intelligence.get(neighbor_id, 0)) >= 2 and state.state_treasury >= 9
+	return state.can_govern() and NEIGHBORS.has(neighbor_id) \
+		and int(intelligence.get(neighbor_id, 0)) >= 2 and state.state_treasury >= SABOTAGE_COST
 
 func sabotage(state: WorldState, neighbor_id: String) -> bool:
 	if not can_sabotage(state, neighbor_id): return false
-	state.state_treasury -= 9
+	state.state_treasury -= SABOTAGE_COST
 	intelligence[neighbor_id] = maxi(0, int(intelligence[neighbor_id]) - 1)
 	relations[neighbor_id] = clampi(int(relations[neighbor_id]) - 15, -100, 100)
 	state.facts["sabotage_%s" % neighbor_id] = true
@@ -87,9 +160,17 @@ func last_action(neighbor_id: String) -> String:
 		if action_history[index]["neighbor"] == neighbor_id: return str(action_history[index]["kind"])
 	return ""
 
-func _log(state: WorldState, neighbor_id: String, kind: String) -> void:
-	action_history.append({"cycle": state.calendar.cycle, "neighbor": neighbor_id, "kind": kind})
-	state.consequence_log.append({"cycle": state.calendar.cycle, "kind": "diplomacy", "neighbor": neighbor_id, "action": kind})
+func record_agreement(state: WorldState, neighbor_id: String, kind: String, relation_delta: int) -> void:
+	if not NEIGHBORS.has(neighbor_id):
+		return
+	relations[neighbor_id] = clampi(int(relations.get(neighbor_id, 0)) + relation_delta, -100, 100)
+	_log(state, neighbor_id, kind)
+
+func _log(state: WorldState, neighbor_id: String, kind: String, details: Dictionary = {}) -> void:
+	action_history.append({"cycle": state.calendar.cycle, "neighbor": neighbor_id, "kind": kind}.merged(details))
+	state.consequence_log.append({
+		"cycle": state.calendar.cycle, "kind": "diplomacy", "neighbor": neighbor_id, "action": kind
+	}.merged(details))
 
 func to_data() -> Dictionary:
 	return {"relations": relations.duplicate(true), "intelligence": intelligence.duplicate(true), "coerced_discount": coerced_discount.duplicate(true), "action_history": action_history.duplicate(true)}

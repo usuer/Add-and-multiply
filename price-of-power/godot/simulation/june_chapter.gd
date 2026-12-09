@@ -92,22 +92,16 @@ static func closing_scene(state: WorldState) -> String:
 	return SETTLEMENT.closing_scene(state) if is_complete(state) else ""
 
 static func note_for(state: WorldState, case_id: String) -> String:
-	var contact: Dictionary = VISITS.get(case_id, {})
-	return str(BOOK.progress(state, FACT).get(contact.get("note_key", ""), ""))
+	return BOOK.contact_note(state, FACT, VISITS.get(case_id, {}))
 
 static func can_visit(state: WorldState, location_id: String) -> bool:
 	var case_id := current_case_id(state)
 	var contact: Dictionary = VISITS.get(case_id, {})
-	if contact.is_empty() or contact["location"] != location_id or not state.can_govern():
-		return false
-	return note_for(state, case_id).is_empty() and case_for(state, case_id).has("options") \
-		and state.conversations.people_at(location_id, state).has(contact["person"])
+	return BOOK.can_visit(state, FACT, contact, case_id, location_id) and case_for(state, case_id).has("options")
 
 static func visit(state: WorldState, location_id: String) -> String:
 	if not can_visit(state, location_id):
 		return ""
 	var case_id := current_case_id(state)
 	var service: GDScript = RULES[case_id]
-	var note: String = service.visit_text(state)
-	BOOK.progress(state, FACT)[VISITS[case_id]["note_key"]] = note
-	return note
+	return BOOK.record_visit(state, FACT, VISITS[case_id], service.visit_text(state))

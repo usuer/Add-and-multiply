@@ -26,12 +26,15 @@ const MARCH_CHAPTER := preload("res://simulation/march_chapter.gd")
 const APRIL_CHAPTER := preload("res://simulation/april_chapter.gd")
 const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
 const JUNE_CHAPTER := preload("res://simulation/june_chapter.gd")
+const JULY_CHAPTER := preload("res://simulation/july_chapter.gd")
+const AUGUST_CHAPTER := preload("res://simulation/august_chapter.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
 const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const WINTER_EVIDENCE := {"public": "public_witness_testimony", "sealed": "witness_testimony"}
-const MONTH_CHAPTER_ORDER := ["june", "may", "april", "march", "february"]
+const MONTH_CHAPTER_ORDER := ["august", "july", "june", "may", "april", "march", "february"]
+const FIELD_VISIT_MONTHS := ["august", "july", "june"]
 const MONTH_CHAPTER_PAGES := {
 	"february": {
 		"chapter": FEBRUARY_CHAPTER, "month": "февраль", "month_genitive": "февраля", "previous": "january", "next": "march",
@@ -56,9 +59,19 @@ const MONTH_CHAPTER_PAGES := {
 		"guide": ["К делу о посеве", "К спору о поле", "К работам у канав", "К решению о дороге"]
 	},
 	"june": {
-		"chapter": JUNE_CHAPTER, "month": "июнь", "month_genitive": "июня", "previous": "may",
+		"chapter": JUNE_CHAPTER, "month": "июнь", "month_genitive": "июня", "previous": "may", "next": "july",
 		"previous_label": "← К итогам мая", "receipt": "june_crossing_register", "arrival_name": "JuneCrossingArrival",
 		"guide": ["К делу о проезде", "К разбору межи", "К семьям с Речной улицы", "К летнему решению"]
+	},
+	"july": {
+		"chapter": JULY_CHAPTER, "month": "июль", "month_genitive": "июля", "previous": "june", "next": "august",
+		"previous_label": "← К итогам июня", "receipt": "july_trial_register", "arrival_name": "JulyTrialArrival",
+		"guide": ["Выбрать путь для груза", "К спорному сбору", "К переговорам с Маркой", "К договору о проезде"]
+	},
+	"august": {
+		"chapter": AUGUST_CHAPTER, "month": "август", "month_genitive": "августа", "previous": "july",
+		"previous_label": "← К итогам июля", "receipt": "august_convoy_register", "arrival_name": "AugustConvoyArrival",
+		"guide": ["Выбрать путь на торг", "К делу о рыночной мерке", "К расчёту с возчиками", "К уставу торга"]
 	}
 }
 const CASE_RECORD_LINKS := {
@@ -126,6 +139,11 @@ const CASE_RECORD_LINKS := {
 	"may_fields_receipt": {"id": "may_fields_receipt", "caption": "Открыть донесение о севе"},
 	"may_miron_note": {"id": "may_miron_note", "caption": "Открыть запись разговора с Мироном"},
 	"june_crossing_register": {"id": "june_crossing_register", "caption": "Открыть запись о проезде"},
+	"july_trial_register": {"id": "july_trial_register", "caption": "Открыть ведомость июльских партий"},
+	JULY_CHAPTER.SECOND_CASE: {"id": "july_toll_record", "caption": "Открыть запись о спорном сборе"},
+	JULY_CHAPTER.FINAL_CASE: {"id": "july_passage_order", "caption": "Открыть июльское распоряжение о проезде"},
+	"august_convoy_register": {"id": "august_convoy_register", "caption": "Открыть ведомость прибытия на торг"},
+	AUGUST_CHAPTER.FINAL_CASE: {"id": "august_trade_charter", "caption": "Открыть устав торга"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const CHAPTER_VISITS := {
@@ -240,7 +258,8 @@ var secretary_title: Label
 var secretary_close_button: Button
 var secretary_introduction: Label
 var resolve_opening_button: Button
-var june_advance_button: Button
+var chapter_advance_button: Button
+var chapter_archive_menu: MenuButton
 var expanded_city_receipts: String = ""
 var cases_button: Button
 var advance_button: Button
@@ -314,6 +333,9 @@ var interface_root: VBoxContainer
 var modal_shade: ColorRect
 var panel_tween: Tween
 var selected_army_unit: String = "retinue"
+var selected_neighbor: String = ""
+var diplomacy_tab: int = 0
+var diplomacy_feedback: String = ""
 var new_campaign_button: Button
 var confirmation_timer: Timer
 var new_campaign_confirmation: bool = false
@@ -1085,6 +1107,13 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 	heading.add_theme_font_size_override("font_size", 14)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
+	chapter_archive_menu = MenuButton.new()
+	chapter_archive_menu.name = "ChapterArchiveMenu"
+	chapter_archive_menu.text = "Летопись"
+	chapter_archive_menu.tooltip_text = "Открыть текущий или уже пройденный месяц"
+	chapter_archive_menu.get_popup().index_pressed.connect(_open_archived_chapter)
+	chapter_archive_menu.hide()
+	top.add_child(chapter_archive_menu)
 	secretary_close_button = Button.new()
 	secretary_close_button.text = "Вернуться к карте"
 	secretary_close_button.pressed.connect(_close_secretary)
@@ -1118,13 +1147,12 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 	resolve_opening_button.pressed.connect(_resolve_opening_decision)
 	root.add_child(resolve_opening_button)
 
-	june_advance_button = Button.new()
-	june_advance_button.name = "JuneAdvance"
-	june_advance_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	june_advance_button.custom_minimum_size.y = 48
-	june_advance_button.pressed.connect(_advance_month_chapter.bind("june"))
-	june_advance_button.hide()
-	root.add_child(june_advance_button)
+	chapter_advance_button = Button.new()
+	chapter_advance_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	chapter_advance_button.custom_minimum_size.y = 48
+	chapter_advance_button.pressed.connect(_advance_from_chapter_footer)
+	chapter_advance_button.hide()
+	root.add_child(chapter_advance_button)
 
 func _open_secretary() -> void:
 	_play_ui_sound("click")
@@ -1169,10 +1197,20 @@ func _close_secretary() -> void:
 		cases_button.grab_focus()
 
 func _refresh_secretary_case() -> void:
-	june_advance_button.hide()
+	chapter_advance_button.hide()
+	_refresh_chapter_archive()
 	for child in secretary_case_body.get_children():
 		secretary_case_body.remove_child(child)
 		child.queue_free()
+	var month := secretary_page.get_slice("_", 0)
+	if MONTH_CHAPTER_PAGES.has(month):
+		var section := secretary_page.get_slice("_", 1)
+		if section == "chapter":
+			_add_month_chapter(month)
+			return
+		if section == "case":
+			_add_month_chapter_case(month)
+			return
 	match secretary_page:
 		"dossier":
 			_add_seal_dossier()
@@ -1212,12 +1250,6 @@ func _refresh_secretary_case() -> void:
 			return
 		"january_case":
 			_add_january_case()
-			return
-		"february_chapter", "march_chapter", "april_chapter", "may_chapter", "june_chapter":
-			_add_month_chapter(secretary_page.get_slice("_", 0))
-			return
-		"february_case", "march_case", "april_case", "may_case", "june_case":
-			_add_month_chapter_case(secretary_page.get_slice("_", 0))
 			return
 		"miller_claim":
 			_add_millers_claim()
@@ -2011,6 +2043,10 @@ func _add_seal_dossier() -> void:
 		"may_chapter": back.text = "← К делам мая"
 		"june_case": back.text = "← К июньскому делу"
 		"june_chapter": back.text = "← К делам июня"
+		"july_case": back.text = "← К июльскому делу"
+		"july_chapter": back.text = "← К делам июля"
+		"august_case": back.text = "← К августовскому делу"
+		"august_chapter": back.text = "← К делам августа"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2514,8 +2550,10 @@ func _extend_october_chapter() -> void:
 	_set_secretary_page("october_chapter")
 
 func _chapter_visit_available(case_id: String) -> bool:
-	if JUNE_CHAPTER.VISITS.has(case_id):
-		return case_id == JUNE_CHAPTER.current_case_id(state) and JUNE_CHAPTER.can_visit(state, JUNE_CHAPTER.VISITS[case_id]["location"])
+	var month := _field_visit_month(case_id)
+	if not month.is_empty():
+		var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+		return case_id == chapter.current_case_id(state) and chapter.can_visit(state, chapter.VISITS[case_id]["location"])
 	match case_id:
 		OCTOBER_CHAPTER.FIRST_CASE: return OCTOBER_CHAPTER.can_visit_granary(state)
 		OCTOBER_CHAPTER.NEXT_CASE: return OCTOBER_CHAPTER.can_visit_market(state)
@@ -2529,8 +2567,19 @@ func _chapter_visit_available(case_id: String) -> bool:
 		MAY_CHAPTER.SECOND_CASE: return MAY_CHAPTER.can_visit_market(state)
 	return false
 
+func _field_visit_month(case_id: String) -> String:
+	for month: String in FIELD_VISIT_MONTHS:
+		var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+		if chapter.VISITS.has(case_id):
+			return month
+	return ""
+
 func _chapter_contact(case_id: String) -> Dictionary:
-	return CHAPTER_VISITS.get(case_id, JUNE_CHAPTER.VISITS.get(case_id, {}))
+	var month := _field_visit_month(case_id)
+	if month.is_empty():
+		return CHAPTER_VISITS.get(case_id, {})
+	var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+	return chapter.VISITS[case_id]
 
 func _visit_chapter_contact(case_id: String) -> void:
 	if not _chapter_visit_available(case_id):
@@ -2544,7 +2593,11 @@ func _show_chapter_contact(case_id: String) -> void:
 	var person_id: String = visit["person"]
 	var character: CharacterState = state.characters[person_id]
 	var profile: Dictionary = state.conversations.profile(person_id, state)
-	var note := JUNE_CHAPTER.note_for(state, case_id) if JUNE_CHAPTER.VISITS.has(case_id) else ""
+	var month := _field_visit_month(case_id)
+	var note := ""
+	if not month.is_empty():
+		var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+		note = chapter.note_for(state, case_id)
 	match case_id:
 		OCTOBER_CHAPTER.FIRST_CASE: note = OCTOBER_CHAPTER.granary_note(state)
 		OCTOBER_CHAPTER.NEXT_CASE: note = OCTOBER_CHAPTER.market_note(state)
@@ -2577,7 +2630,11 @@ func _show_chapter_contact(case_id: String) -> void:
 func _inspect_chapter_evidence(case_id: String) -> void:
 	if not _chapter_visit_available(case_id):
 		return
-	var note := JUNE_CHAPTER.visit(state, JUNE_CHAPTER.VISITS[case_id]["location"]) if JUNE_CHAPTER.VISITS.has(case_id) else ""
+	var month := _field_visit_month(case_id)
+	var note := ""
+	if not month.is_empty():
+		var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
+		note = chapter.visit(state, chapter.VISITS[case_id]["location"])
 	match case_id:
 		OCTOBER_CHAPTER.FIRST_CASE: note = OCTOBER_CHAPTER.visit_granary(state)
 		OCTOBER_CHAPTER.NEXT_CASE: note = OCTOBER_CHAPTER.visit_market(state)
@@ -2596,8 +2653,9 @@ func _inspect_chapter_evidence(case_id: String) -> void:
 
 func _return_from_chapter_contact(case_id: String) -> void:
 	_close_location_scene()
-	if JUNE_CHAPTER.VISITS.has(case_id):
-		_open_month_chapter_case("june", case_id)
+	var month := _field_visit_month(case_id)
+	if not month.is_empty():
+		_open_month_chapter_case(month, case_id)
 	elif case_id == MAY_CHAPTER.SECOND_CASE:
 		_open_month_chapter_case("may", case_id)
 	elif case_id == MARCH_CHAPTER.SECOND_CASE:
@@ -2693,12 +2751,7 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 	var record: Dictionary = entry.get("record", {})
 	secretary_introduction.text = chapter.caption_for_week(int(record.get("week", chapter.week(state))))
 	resolve_opening_button.hide()
-	var back_caption: String = {
-		"november": "← К делам ноября", "december": "← К делам декабря", "january": "← К делам января",
-		"february": "← К делам февраля", "march": "← К делам марта",
-		"april": "← К делам апреля", "may": "← К делам мая", "june": "← К делам июня"
-	}[month]
-	_add_secretary_page_link(back_caption, month + "_chapter")
+	_add_secretary_page_link(_month_back_caption(month), month + "_chapter")
 	if entry.is_empty():
 		return false
 	if not record.is_empty():
@@ -2707,13 +2760,52 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 		_add_secretary_text(str(entry["context"]))
 		if _chapter_visit_available(case_id):
 			var visit := _add_secretary_button(_chapter_contact(case_id)["caption"], _visit_chapter_contact.bind(case_id))
-			if JUNE_CHAPTER.VISITS.has(case_id):
-				visit.name = "JuneVisit"
+			if month in FIELD_VISIT_MONTHS:
+				visit.name = month.capitalize() + "Visit"
 		_add_case_options(entry["options"], choose)
 	var evidence := _available_record_link(case_id)
 	if not evidence.is_empty():
 		_add_secretary_button(evidence["caption"], _set_seal_dossier.bind(true, month + "_case", evidence["id"]))
 	return true
+
+func _month_back_caption(month: String) -> String:
+	var genitive: String = MONTH_CHAPTER_PAGES.get(month, {}).get("month_genitive", "")
+	if genitive.is_empty():
+		genitive = {"october": "октября", "november": "ноября", "december": "декабря", "january": "января"}.get(month, "")
+	return "← К делам " + genitive
+
+func _refresh_chapter_archive() -> void:
+	chapter_archive_menu.visible = OCTOBER_CHAPTER.is_started(state)
+	if not chapter_archive_menu.visible:
+		return
+	var popup := chapter_archive_menu.get_popup()
+	popup.clear()
+	for month: String in MONTH_CHAPTER_ORDER:
+		var page: Dictionary = MONTH_CHAPTER_PAGES[month]
+		var chapter: GDScript = page["chapter"]
+		if chapter.is_started(state):
+			_add_archive_month(popup, str(page["month"]).capitalize(), chapter.year(state), month + "_chapter")
+	var early_months := [
+		["Январь", "january_chapter", JANUARY_CHAPTER],
+		["Декабрь", "december_chapter", DECEMBER_CHAPTER],
+		["Ноябрь", "november_chapter", NOVEMBER_CHAPTER],
+		["Октябрь", "october_chapter", OCTOBER_CHAPTER]
+	]
+	for entry: Array in early_months:
+		var chapter: GDScript = entry[2]
+		if chapter.is_started(state):
+			var year := JANUARY_CHAPTER.year(state) if entry[1] == "january_chapter" else state.calendar.year
+			_add_archive_month(popup, entry[0], year, entry[1])
+	popup.add_separator()
+	_add_archive_month(popup, "Итоги первой главы ·", state.calendar.year, "epilogue")
+
+func _add_archive_month(popup: PopupMenu, month: String, year: int, page: String) -> void:
+	var index := popup.item_count
+	popup.add_item("%s %d" % [month, year])
+	popup.set_item_metadata(index, page)
+
+func _open_archived_chapter(index: int) -> void:
+	_set_secretary_page(str(chapter_archive_menu.get_popup().get_item_metadata(index)))
 
 func _add_chapter_history(previous_cases: Array[Dictionary], open_case: Callable) -> void:
 	if previous_cases.is_empty():
@@ -2968,6 +3060,8 @@ func _add_month_chapter(month: String) -> void:
 	resolve_opening_button.hide()
 	if complete:
 		_add_secretary_text(chapter.closing_scene(state)).name = month.capitalize() + "ClosingScene"
+		if month == "june":
+			_add_secretary_text("Конец первой книги", Color("d9bd72")).name = "FirstBookEndNotice"
 		var next_month := str(page.get("next", ""))
 		if not next_month.is_empty():
 			var next_page: Dictionary = MONTH_CHAPTER_PAGES[next_month]
@@ -2976,8 +3070,8 @@ func _add_month_chapter(month: String) -> void:
 				_add_secretary_button("Начать " + str(next_page["month"]), _begin_month_chapter.bind(next_month)).name = next_month.capitalize() + "Begin"
 			elif next_chapter.is_started(state):
 				_add_secretary_page_link("К делам " + str(next_page["month_genitive"]), next_month + "_chapter")
-		elif month == "june":
-			_add_secretary_text("Конец первой книги. На карте можно вернуться к принятым решениям.", Color("d9bd72")).name = "CampaignEndNotice"
+		elif month == "august":
+			_add_secretary_text("Летняя глава завершена. Итоги и принятые решения доступны в канцелярии.", Color("d9bd72")).name = "CampaignEndNotice"
 		_add_city_work_report(month)
 	elif chapter.week(state) == 2:
 		_add_secretary_text(chapter.arrival(state)).name = page["arrival_name"]
@@ -3069,11 +3163,16 @@ func _add_month_chapter_advance_button(month: String) -> void:
 	var chapter: GDScript = page["chapter"]
 	var captions := ["Ко второй неделе ", "К третьей неделе ", "К четвёртой неделе ", "Подвести итоги "]
 	var caption: String = captions[chapter.week(state) - 1] + str(page["month_genitive"])
-	if month == "june":
-		june_advance_button.text = caption
-		june_advance_button.show()
+	if month in FIELD_VISIT_MONTHS:
+		chapter_advance_button.name = month.capitalize() + "Advance"
+		chapter_advance_button.text = caption
+		chapter_advance_button.show()
 		return
 	_add_secretary_button(caption, _advance_month_chapter.bind(month)).name = month.capitalize() + "Advance"
+
+func _advance_from_chapter_footer() -> void:
+	if chapter_advance_button.is_visible_in_tree():
+		_advance_month_chapter(secretary_page.get_slice("_", 0))
 
 func _advance_month_chapter(month: String) -> void:
 	var chapter: GDScript = MONTH_CHAPTER_PAGES[month]["chapter"]
@@ -3104,24 +3203,8 @@ func _add_chapter_obligations() -> void:
 	secretary_introduction.text = "Какие дела ещё ждут решения или исполнения."
 	resolve_opening_button.visible = false
 	var back := "← К осенним решениям" if obligations_return_page == "autumn_council" else "← К итогу главы"
-	if obligations_return_page == "october_chapter":
-		back = "← К делам октября"
-	elif obligations_return_page == "november_chapter":
-		back = "← К делам ноября"
-	elif obligations_return_page == "december_chapter":
-		back = "← К делам декабря"
-	elif obligations_return_page == "january_chapter":
-		back = "← К делам января"
-	elif obligations_return_page == "february_chapter":
-		back = "← К делам февраля"
-	elif obligations_return_page == "march_chapter":
-		back = "← К делам марта"
-	elif obligations_return_page == "april_chapter":
-		back = "← К делам апреля"
-	elif obligations_return_page == "may_chapter":
-		back = "← К делам мая"
-	elif obligations_return_page == "june_chapter":
-		back = "← К делам июня"
+	if obligations_return_page.ends_with("_chapter"):
+		back = _month_back_caption(obligations_return_page.get_slice("_", 0))
 	_add_secretary_page_link(back, obligations_return_page)
 	for entry: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
 		secretary_case_body.add_child(HSeparator.new())
@@ -3293,10 +3376,11 @@ func _on_building_selected(building: CityBuilding) -> void:
 		battle_view.refresh(state.army, selected_army_unit)
 	if battle_view != null:
 		battle_view.visible = show_battle
-	building_picture.visible = not show_battle
-	building_title.visible = not show_battle
-	building_status.visible = not show_battle
-	building_description.visible = not show_battle
+	var show_overview := not show_battle and building.building_id != &"embassy"
+	building_picture.visible = show_overview
+	building_title.visible = show_overview
+	building_status.visible = show_overview
+	building_description.visible = show_overview
 	building_close_button.text = "← В локацию" if management_from_location else "← К городу"
 	building_close_button.grab_focus()
 	building_title.text = building.display_name
@@ -3329,7 +3413,7 @@ func _building_context(building_id: StringName) -> String:
 		&"granary": "ЗАПАСЫ И СНАБЖЕНИЕ",
 		&"market": "ТОРГОВЛЯ И ГОРОЖАНЕ",
 		&"temple": "ОБЩИНА И ЗДОРОВЬЕ",
-		&"embassy": "ДИПЛОМАТИЯ И РАЗВЕДКА",
+		&"embassy": "СОСЕДНИЕ ГОСУДАРСТВА",
 		&"school": "ОБРАЗОВАНИЕ И ЗНАНИЯ"
 	}.get(building_id, "ГОРОДСКОЙ ОБЪЕКТ")
 
@@ -3389,7 +3473,8 @@ func _open_character_dialogue(person_id: String, requested_topic: String = "") -
 		return
 	var main_case := _current_month_case_id()
 	var visit := _chapter_contact(main_case)
-	if requested_topic.is_empty() and visit.get("person") == person_id and _chapter_visit_available(main_case):
+	if requested_topic.is_empty() and visit.get("location") == selected_location_id \
+			and visit.get("person") == person_id and _chapter_visit_available(main_case):
 		_show_chapter_contact(main_case)
 		return
 	var cases: Array[Dictionary] = state.conversations.decision_cases(person_id, state)
@@ -4049,100 +4134,206 @@ func _judge_case(case_id: String, option_id: String) -> void:
 		_refresh_building_actions()
 
 func _add_diplomacy_actions() -> void:
-	var heading := Label.new()
-	heading.text = "СОСЕДНИЕ ГОСУДАРСТВА"
-	heading.modulate = Color("d9bd72")
-	building_actions.add_child(heading)
-	for neighbor_id: String in DiplomacyState.NEIGHBORS:
-		var neighbor: Dictionary = DiplomacyState.NEIGHBORS[neighbor_id]
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", _card_style())
-		building_actions.add_child(card)
-		var card_margin := MarginContainer.new()
-		card_margin.add_theme_constant_override("margin_left", 14)
-		card_margin.add_theme_constant_override("margin_top", 12)
-		card_margin.add_theme_constant_override("margin_right", 14)
-		card_margin.add_theme_constant_override("margin_bottom", 14)
-		card.add_child(card_margin)
-		var card_content := VBoxContainer.new()
-		card_content.add_theme_constant_override("separation", 7)
-		card_margin.add_child(card_content)
-		var title := Label.new()
-		title.text = "%s · %s" % [neighbor["name"], state.diplomacy.relation_label(neighbor_id)]
-		title.add_theme_font_size_override("font_size", 18)
-		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		card_content.add_child(title)
-		var leader := Label.new()
-		leader.text = str(neighbor["leader"])
-		leader.modulate = Color("d9bd72")
-		card_content.add_child(leader)
-		var profile := Label.new()
-		profile.text = "%s\nИзвестно о войске: %s" % [neighbor["character"], state.diplomacy.known_strength(neighbor_id)]
-		profile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		profile.modulate = Color("b9c2b3")
-		card_content.add_child(profile)
-		if int(state.diplomacy.intelligence.get(neighbor_id, 0)) >= 1:
-			var intent := Label.new()
-			intent.text = "Их интерес: %s\nИх опасение: %s" % [neighbor["goal"], neighbor["fear"]]
-			intent.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			intent.modulate = Color("c7d0c3")
-			card_content.add_child(intent)
-		var trade_heading := Label.new()
-		trade_heading.text = "ТОРГОВЫЕ ПРЕДЛОЖЕНИЯ"
-		trade_heading.modulate = Color("d9bd72")
-		card_content.add_child(trade_heading)
-		for good_id: String in neighbor["goods"]:
-			var trade := Button.new()
-			var price := {"gold": state.diplomacy.pack_price(neighbor_id, good_id)}
-			var shortfall := RESOURCE_PRICE.shortfall(price, {"gold": state.state_treasury})
-			trade.text = "Купить 10 ед. %s · %s" % [_resource_name(good_id), RESOURCE_PRICE.caption(price)]
-			trade.disabled = not shortfall.is_empty()
-			if trade.disabled:
-				trade.text += "\n" + shortfall
-			trade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			trade.pressed.connect(_buy_diplomatic_pack.bind(neighbor_id, good_id))
-			card_content.add_child(trade)
-		var actions := HBoxContainer.new()
-		actions.add_theme_constant_override("separation", 4)
-		card_content.add_child(actions)
-		var spy := Button.new()
-		spy.text = "Разведать"
-		spy.disabled = not state.diplomacy.can_spy(state, neighbor_id)
-		spy.pressed.connect(_spy_neighbor.bind(neighbor_id))
-		actions.add_child(spy)
-		var threaten := Button.new()
-		threaten.text = "Надавить"
-		threaten.pressed.connect(_threaten_neighbor.bind(neighbor_id))
-		actions.add_child(threaten)
-		var sabotage := Button.new()
-		sabotage.text = "Диверсия"
-		sabotage.disabled = not state.diplomacy.can_sabotage(state, neighbor_id)
-		sabotage.pressed.connect(_sabotage_neighbor.bind(neighbor_id))
-		actions.add_child(sabotage)
+	if selected_neighbor.is_empty():
+		selected_neighbor = "north_march" if JULY_CHAPTER.is_started(state) else "velgrad"
+	var selection := HBoxContainer.new()
+	building_actions.add_child(selection)
+	var picker := OptionButton.new()
+	picker.name = "DiplomacyNeighborPicker"
+	picker.custom_minimum_size.y = 42
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var names := {"velgrad": "Велеград", "sarna": "Сарна", "north_march": "Северная марка"}
+	for id: String in DiplomacyState.NEIGHBORS:
+		var index := picker.item_count
+		picker.add_item(names[id])
+		picker.set_item_metadata(index, id)
+		if id == selected_neighbor:
+			picker.select(index)
+	picker.item_selected.connect(func(index: int): _select_diplomacy_neighbor(str(picker.get_item_metadata(index))))
+	selection.add_child(picker)
+	var treasury := Label.new()
+	treasury.name = "DiplomacyTreasury"
+	treasury.text = "Казна %d" % state.state_treasury
+	treasury.modulate = Color("d9bd72")
+	treasury.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	selection.add_child(treasury)
+	var tabs := TabBar.new()
+	tabs.name = "DiplomacyTabs"
+	tabs.add_tab("Торговля")
+	tabs.add_tab("Переговоры")
+	tabs.current_tab = diplomacy_tab
+	tabs.tab_changed.connect(_select_diplomacy_tab)
+	building_actions.add_child(tabs)
+	if not diplomacy_feedback.is_empty():
+		var feedback := Label.new()
+		feedback.name = "DiplomacyFeedback"
+		feedback.text = diplomacy_feedback
+		feedback.modulate = Color("e8ca8b")
+		feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		building_actions.add_child(feedback)
+	var neighbor_id := selected_neighbor
+	var neighbor: Dictionary = DiplomacyState.NEIGHBORS[neighbor_id]
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _card_style())
+	building_actions.add_child(card)
+	var card_margin := MarginContainer.new()
+	card_margin.add_theme_constant_override("margin_left", 14)
+	card_margin.add_theme_constant_override("margin_top", 12)
+	card_margin.add_theme_constant_override("margin_right", 14)
+	card_margin.add_theme_constant_override("margin_bottom", 14)
+	card.add_child(card_margin)
+	var card_content := VBoxContainer.new()
+	card_content.add_theme_constant_override("separation", 7)
+	card_margin.add_child(card_content)
+	var title := Label.new()
+	title.text = "%s · %s" % [neighbor["name"], state.diplomacy.relation_label(neighbor_id)]
+	title.add_theme_font_size_override("font_size", 18)
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card_content.add_child(title)
+	_add_diplomatic_terms(card_content, neighbor_id)
+	if diplomacy_tab == 0:
+		_add_diplomacy_trade(card_content, neighbor_id, neighbor["goods"])
+	else:
+		_add_diplomacy_negotiations(card_content, neighbor_id, neighbor)
+
+func _add_diplomacy_negotiations(card_content: VBoxContainer, neighbor_id: String, neighbor: Dictionary) -> void:
+	var leader := Label.new()
+	leader.text = str(neighbor["leader"])
+	leader.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	leader.modulate = Color("d9bd72")
+	card_content.add_child(leader)
+	var profile := Label.new()
+	profile.text = "%s\nИзвестно о войске: %s" % [neighbor["character"], state.diplomacy.known_strength(neighbor_id)]
+	profile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	profile.modulate = Color("b9c2b3")
+	card_content.add_child(profile)
+	if int(state.diplomacy.intelligence.get(neighbor_id, 0)) >= 1:
+		var intent := Label.new()
+		intent.text = "Их интерес: %s\nИх опасение: %s" % [neighbor["goal"], neighbor["fear"]]
+		intent.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		intent.modulate = Color("c7d0c3")
+		card_content.add_child(intent)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	card_content.add_child(actions)
+	var spy := Button.new()
+	spy.text = "Разведать\n%s" % RESOURCE_PRICE.caption({"gold": DiplomacyState.SPY_COST})
+	spy.tooltip_text = "Разведка уточняет силы соседа. Нужен назначенный советник по разведке или осведомитель."
+	if int(state.diplomacy.intelligence.get(neighbor_id, 0)) >= DiplomacyState.MAX_INTELLIGENCE:
+		spy.tooltip_text = "Сведения об этом соседе уже собраны."
+	spy.disabled = not state.diplomacy.can_spy(state, neighbor_id)
+	spy.pressed.connect(_spy_neighbor.bind(neighbor_id))
+	actions.add_child(spy)
+	var threaten := Button.new()
+	threaten.text = "Надавить"
+	threaten.tooltip_text = "Можно потребовать уступки в цене. Угроза осложнит отношения с соседом."
+	threaten.pressed.connect(_threaten_neighbor.bind(neighbor_id))
+	actions.add_child(threaten)
+	var sabotage := Button.new()
+	sabotage.text = "Диверсия\n%s" % RESOURCE_PRICE.caption({"gold": DiplomacyState.SABOTAGE_COST})
+	sabotage.tooltip_text = "Нужны подробные сведения. Действия разведки могут сорвать сотрудничество."
+	sabotage.disabled = not state.diplomacy.can_sabotage(state, neighbor_id)
+	sabotage.pressed.connect(_sabotage_neighbor.bind(neighbor_id))
+	actions.add_child(sabotage)
+
+func _add_diplomacy_trade(card_content: VBoxContainer, neighbor_id: String, goods: Dictionary) -> void:
+	for good_id: String in goods:
+		var trade := Button.new()
+		var price := {"gold": state.diplomacy.pack_price(neighbor_id, good_id)}
+		var shortfall := RESOURCE_PRICE.shortfall(price, {"gold": state.state_treasury})
+		trade.text = "Купить 10 ед. %s · %s" % [_resource_name(good_id), RESOURCE_PRICE.caption(price)]
+		trade.disabled = not shortfall.is_empty()
+		if trade.disabled:
+			trade.text += "\n" + shortfall
+		trade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		trade.custom_minimum_size.y = 42
+		trade.pressed.connect(_buy_diplomatic_pack.bind(neighbor_id, good_id))
+		card_content.add_child(trade)
+	var offer := state.diplomacy.export_offer(state, neighbor_id)
+	if offer.is_empty():
+		return
+	var sale := Button.new()
+	sale.name = "DiplomaticExportOffer"
+	sale.text = "Продать %d ед. %s · получить %s" % [offer["quantity"], _resource_name(offer["good_id"]),
+		RESOURCE_PRICE.caption({"gold": offer["gold"]})]
+	sale.custom_minimum_size.y = 42
+	sale.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var stock := int(state.resources.get(offer["good_id"], 0))
+	sale.tooltip_text = "В запасе %d ед. %s. Одна поставка этому покупателю за месяц." % [stock, _resource_name(offer["good_id"])]
+	var restriction := str(offer["reason"])
+	sale.disabled = not restriction.is_empty()
+	if offer.has("sold_for"):
+		sale.text = "Продано %d ед. %s · получено %s\nПоставка за этот месяц записана" % [offer["quantity"],
+			_resource_name(offer["good_id"]), RESOURCE_PRICE.caption({"gold": offer["sold_for"]})]
+		sale.add_theme_color_override("font_disabled_color", Color("d9bd72"))
+	elif sale.disabled:
+		sale.text += "\n" + restriction
+	sale.pressed.connect(_sell_diplomatic_pack.bind(neighbor_id))
+	card_content.add_child(sale)
+
+func _select_diplomacy_tab(index: int) -> void:
+	diplomacy_tab = index
+	_refresh_building_actions()
+	var tabs := building_actions.get_node_or_null("DiplomacyTabs") as TabBar
+	if tabs != null:
+		tabs.grab_focus()
+
+func _select_diplomacy_neighbor(neighbor_id: String) -> void:
+	selected_neighbor = neighbor_id
+	diplomacy_feedback = ""
+	_refresh_building_actions()
+	var picker := building_actions.find_child("DiplomacyNeighborPicker", true, false) as OptionButton
+	if picker != null:
+		picker.grab_focus()
+
+func _add_diplomatic_terms(container: VBoxContainer, neighbor_id: String) -> void:
+	if neighbor_id != "north_march":
+		return
+	var charter: Dictionary = state.facts.get("august_charter", {})
+	var compact: Dictionary = state.facts.get("july_compact", {})
+	var current := compact if charter.is_empty() else charter
+	var summary := str(current.get("summary", ""))
+	if summary.is_empty():
+		return
+	var terms := Label.new()
+	terms.name = "NorthernAgreementTerms"
+	terms.text = summary
+	terms.modulate = Color("e8ca8b")
+	terms.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	container.add_child(terms)
 
 func _resource_name(good_id: String) -> String:
 	return {"grain": "зерна", "wood": "древесины", "tools": "инструментов", "worked_iron": "железа", "weapons": "оружия"}.get(good_id, good_id)
 
 func _buy_diplomatic_pack(neighbor_id: String, good_id: String) -> void:
+	var price := state.diplomacy.pack_price(neighbor_id, good_id)
 	if state.diplomacy.buy_pack(state, neighbor_id, good_id):
-		_refresh_ui("Сделка заключена. Цена следующих переговоров уже учитывает новые отношения.")
-		_refresh_building_actions()
+		_set_diplomacy_feedback("Получено 10 ед. %s · оплачено %s." % [_resource_name(good_id), RESOURCE_PRICE.caption({"gold": price})])
+
+func _sell_diplomatic_pack(neighbor_id: String) -> void:
+	var sale := state.diplomacy.sell_pack(state, neighbor_id)
+	if not sale.is_empty():
+		_set_diplomacy_feedback("Продано %d ед. %s · получено %s." % [sale["quantity"], _resource_name(sale["good_id"]),
+			RESOURCE_PRICE.caption({"gold": sale["gold"]})])
 
 func _spy_neighbor(neighbor_id: String) -> void:
 	if state.diplomacy.spy(state, neighbor_id):
-		_refresh_ui("Разведка вернулась с более точной оценкой сил соседа.")
-		_refresh_building_actions()
+		_set_diplomacy_feedback("В донесении указаны силы соседа: %s." % state.diplomacy.known_strength(neighbor_id))
 
 func _threaten_neighbor(neighbor_id: String) -> void:
 	if state.diplomacy.threaten(state, neighbor_id):
 		var succeeded := state.diplomacy.last_action(neighbor_id) == "threat_succeeded"
-		_refresh_ui("Сосед уступил и снизил цены." if succeeded else "Угроза не подкреплена достаточной силой; отношения ухудшились.")
-		_refresh_building_actions()
+		var result := "Сосед снизил цены. Отношения ухудшились." if succeeded else "Сосед отказался уступить. Отношения ухудшились."
+		_set_diplomacy_feedback(result)
 
 func _sabotage_neighbor(neighbor_id: String) -> void:
 	if state.diplomacy.sabotage(state, neighbor_id):
-		_refresh_ui("Операция проведена. Её политическая цена проявится, если исполнителей раскроют.")
-		_refresh_building_actions()
+		_set_diplomacy_feedback("Действия разведки ухудшили отношения. Часть сведений о соседе потеряна.")
+
+func _set_diplomacy_feedback(message: String) -> void:
+	_autosave_with_notice(message)
+	diplomacy_feedback = notice_label.text
+	_refresh_building_actions()
 
 func _add_army_actions() -> void:
 	if state.army.status == ArmyState.BattleStatus.NONE:
@@ -4648,6 +4839,9 @@ func _reset_city_view() -> void:
 	january_case_id = ""
 	month_case_id = ""
 	expanded_city_receipts = ""
+	selected_neighbor = ""
+	diplomacy_tab = 0
+	diplomacy_feedback = ""
 	tracked_task_id = "relief"
 	tracking_locations_shown = false
 	illustrated_map.set_tracked_locations([])
@@ -4893,7 +5087,7 @@ func _campaign_map_step() -> Dictionary:
 		var chapter: GDScript = page["chapter"]
 		if chapter.is_started(state):
 			if chapter.is_complete(state):
-				var status := "Первая книга завершена." if month == "june" else str(page["month"]).capitalize() + " завершён."
+				var status := "Летняя глава завершена." if month == "august" else str(page["month"]).capitalize() + " завершён."
 				return {"text": status,
 					"caption": "К итогам " + str(page["month_genitive"]), "action": "month_chapter"}
 			var main_case: String = chapter.current_case_id(state)

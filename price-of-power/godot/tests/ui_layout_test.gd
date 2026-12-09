@@ -16,6 +16,9 @@ const MARCH_CHAPTER := preload("res://simulation/march_chapter.gd")
 const APRIL_CHAPTER := preload("res://simulation/april_chapter.gd")
 const MAY_CHAPTER := preload("res://simulation/may_chapter.gd")
 const JUNE_CHAPTER := preload("res://simulation/june_chapter.gd")
+const JULY_CHAPTER := preload("res://simulation/july_chapter.gd")
+const AUGUST_CHAPTER := preload("res://simulation/august_chapter.gd")
+const PINNED_MONTHS := ["June", "July", "August"]
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -4515,22 +4518,173 @@ func _check_june_chapter(app: Node, state: WorldState, year: int) -> void:
 	_check_december_panel_fit(app, "итоги июня")
 	var loaded := app.get("state") as WorldState
 	var closing := body.get_node_or_null("JuneClosingScene") as Label
-	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
+	var end_notice := body.get_node_or_null("FirstBookEndNotice") as Label
 	if closing == null or closing.text != finale or end_notice == null or not end_notice.is_visible_in_tree() \
 		or not JUNE_CHAPTER.is_complete(loaded) or JUNE_CHAPTER.can_advance(loaded) \
+		or body.get_node_or_null("JulyBegin") == null or not loaded.can_start_long_term_work() \
 		or date.text != "4-я неделя июня · %d" % year or JSON.stringify(loaded.facts["may_chapter"]) != may:
-		failures.append("Итоги июня должны сохранять развязку, границу кампании и подписанные дела мая")
+		failures.append("Итоги июня должны сохранять развязку первой книги, открывать июль и помнить дела мая")
 	await _check_june_economy(app, loaded)
 	var before_archive := loaded.to_data()
 	await _click_secretary_choice(body, scroll, "← К итогам мая")
 	var first_may: Dictionary = MAY_CHAPTER.case_for(loaded, MAY_CHAPTER.FIRST_CASE)
 	await _click_secretary_choice(body, scroll, str(first_may["title"]) + " · решение записано")
 	var archived := body.get_node_or_null("MayCaseResult") as Label
-	var advance := app.get("june_advance_button") as Button
+	var advance := app.get("chapter_advance_button") as Button
 	if archived == null or archived.text != first_may["record"]["outcome"] or body.get_node_or_null("MayAdvance") != null \
 		or advance.is_visible_in_tree() or date.text != "4-я неделя июня · %d" % year or loaded.to_data() != before_archive:
 		failures.append("Майское распоряжение в архиве июня должно быть доступно только для чтения")
-	await _check_june_archive_management(app, loaded)
+	await _check_summer_chapters(app, loaded, year)
+
+func _check_summer_chapters(app: Node, state: WorldState, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var date := app.get("date_label") as Label
+	var archive := JSON.stringify(state.facts["june_chapter"])
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var guide := app.get("guide_button") as Button
+	if not guide.is_visible_in_tree() or guide.disabled or guide.text != "Начать июль":
+		failures.append("С карты после итогов июня должен открываться июль")
+		return
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	if JULY_CHAPTER.week(state) != 1 or date.text != "1-я неделя июля · %d" % year:
+		failures.append("Летнее дело должно начинаться с первой недели июля")
+		return
+	if not await _play_summer_month(app, state, JULY_CHAPTER, "July", "июля"):
+		return
+	if not await _begin_spring_month(app, state, AUGUST_CHAPTER, "August", "август", "августа", year):
+		return
+	if not await _play_summer_month(app, state, AUGUST_CHAPTER, "August", "августа"):
+		return
+	var finale := AUGUST_CHAPTER.closing_scene(state)
+	if finale.is_empty() or not AUGUST_CHAPTER.is_complete(state) or not bool(app.call("_on_load", autosave_path)):
+		failures.append("Августовский итог должен пережить автосохранение")
+		return
+	await process_frame
+	_click((app.get("cases_button") as Button).get_global_rect().get_center())
+	await process_frame
+	var loaded := app.get("state") as WorldState
+	var closing := body.get_node_or_null("AugustClosingScene") as Label
+	var end_notice := body.get_node_or_null("CampaignEndNotice") as Label
+	if closing == null or closing.text != finale or end_notice == null or not end_notice.is_visible_in_tree() \
+		or not AUGUST_CHAPTER.is_complete(loaded) or date.text != "4-я неделя августа · %d" % year \
+		or JSON.stringify(loaded.facts["june_chapter"]) != archive:
+		failures.append("Финал лета должен сохранять августовскую развязку и июньский архив")
+	await _check_summer_archive_menu(app, loaded, year)
+	await _check_summer_archive_management(app, loaded)
+	await _check_summer_diplomacy(app, loaded)
+
+func _check_summer_archive_menu(app: Node, state: WorldState, year: int) -> void:
+	var panel := app.get("secretary_panel") as Control
+	var menu := panel.find_child("ChapterArchiveMenu", true, false) as MenuButton
+	if menu == null or not menu.is_visible_in_tree():
+		failures.append("В итогах лета должен быть доступен список пройденных месяцев")
+		return
+	var popup := menu.get_popup()
+	var july_index := -1
+	for index: int in popup.item_count:
+		if popup.get_item_metadata(index) == "july_chapter" and popup.get_item_text(index) == "Июль %d" % year:
+			july_index = index
+	if july_index < 0:
+		failures.append("В летописи должен быть указан июль текущего года")
+		return
+	var before := state.to_data()
+	popup.index_pressed.emit(july_index)
+	await process_frame
+	var body := app.get("secretary_case_body") as Control
+	var date := app.get("date_label") as Label
+	if body.get_node_or_null("JulyClosingScene") == null or date.text != "4-я неделя августа · %d" % year \
+		or (app.get("chapter_advance_button") as Button).is_visible_in_tree() or state.to_data() != before:
+		failures.append("Выбор месяца в летописи открывает архив, сохраняя текущую дату и решения")
+
+func _check_summer_diplomacy(app: Node, state: WorldState) -> void:
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var map := app.get("illustrated_map") as Control
+	var embassy: Button = (map.get("_markers") as Dictionary).get("embassy")
+	_click(embassy.get_global_rect().get_center())
+	await process_frame
+	var location := app.get("location_scene") as Control
+	var manage := _find_button(location, "Управление местом")
+	if not location.visible or manage == null:
+		failures.append("Двор послов должен вести к управлению отношениями с соседями")
+		return
+	_click(manage.get_global_rect().get_center())
+	await process_frame
+	var actions := app.get("building_actions") as Control
+	var picker := actions.find_child("DiplomacyNeighborPicker", true, false) as OptionButton
+	var terms := actions.find_child("NorthernAgreementTerms", true, false) as Label
+	var treasury := actions.find_child("DiplomacyTreasury", true, false) as Label
+	if picker == null or picker.item_count != 3 or picker.get_selected_metadata() != "north_march" \
+		or terms == null or terms.text != state.facts["august_charter"]["summary"] \
+		or treasury == null or treasury.text != "Казна %d" % state.state_treasury:
+		failures.append("Во дворе послов должны быть три соседа, актуальные условия Марки и остаток казны")
+		return
+	var before := state.to_data()
+	picker.item_selected.emit(1)
+	await process_frame
+	picker = actions.find_child("DiplomacyNeighborPicker", true, false) as OptionButton
+	if picker == null or picker.get_selected_metadata() != "sarna" \
+		or actions.find_child("NorthernAgreementTerms", true, false) != null or state.to_data() != before:
+		failures.append("Переключение на Сарну должно показывать её предложения и сохранять состояние кампании")
+
+func _play_summer_month(app: Node, state: WorldState, chapter: GDScript, key: String, genitive: String) -> bool:
+	var advance_captions := ["Ко второй неделе ", "К третьей неделе ", "К четвёртой неделе ", "Подвести итоги "]
+	for step: int in range(advance_captions.size()):
+		var case_id: String = chapter.current_case_id(state)
+		var terms: Dictionary = chapter.case_for(state, case_id)
+		var options: Dictionary = terms.get("options", {})
+		var choice := ""
+		if step == 0:
+			choice = await _check_summer_contact(app, state, chapter, key, case_id, terms)
+		else:
+			for option_id: String in options:
+				var option: Dictionary = options[option_id]
+				if option.get("enabled", false) and option.get("cost", {}).is_empty():
+					choice = option_id
+					break
+		if choice.is_empty() or not await _sign_month_case(app, state, chapter, key, case_id, choice, step == 0):
+			failures.append("Дело «%s» должно завершаться доступным распоряжением" % case_id)
+			return false
+		await _advance_spring_step(app, key, advance_captions[step] + genitive)
+		if step == 0 and chapter.arrival(state).is_empty():
+			failures.append("Первая неделя %s должна завершаться донесением о грузе" % genitive)
+			return false
+	return chapter.is_complete(state)
+
+func _check_summer_contact(app: Node, state: WorldState, chapter: GDScript, key: String, case_id: String, terms: Dictionary) -> String:
+	var body := app.get("secretary_case_body") as Control
+	var scroll := app.get("secretary_scroll") as ScrollContainer
+	var contact: Dictionary = chapter.VISITS[case_id]
+	await _click_secretary_choice(body, scroll, str(terms["title"]))
+	if body.get_node_or_null(key + "Visit") == null:
+		failures.append("Летнее дело должно вести к выезду за сведениями")
+		return ""
+	await _click_secretary_choice(body, scroll, str(contact["caption"]))
+	var location := app.get("location_scene") as Control
+	var dialogue := location.get("dialogue_scroll") as ScrollContainer
+	var options := location.get("dialogue_options") as Control
+	if not location.visible or location.get("location_id") != contact["location"] \
+		or not root.get_visible_rect().encloses(location.get("dialogue_panel").get_global_rect()):
+		failures.append("Диалог перед отправлением должен открыться в нужном месте и поместиться в окно")
+		return ""
+	await _click_secretary_choice(options, dialogue, str(contact["action"]))
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	var note: String = chapter.note_for(state, case_id)
+	if note.is_empty() or saved == null or chapter.note_for(saved, case_id) != note:
+		failures.append("Во время выезда должны сохраняться полученные сведения")
+		return ""
+	await _click_secretary_choice(options, dialogue, str(contact["return"]))
+	var updated: Dictionary = chapter.case_for(state, case_id)
+	for id: String in updated.get("options", {}):
+		var option: Dictionary = updated["options"][id]
+		if not terms["options"].has(id) and option.get("enabled", false) and option.get("cost", {}).is_empty():
+			return id
+	failures.append("Сведения о грузе должны открыть доступный новый вариант")
+	return ""
 
 func _check_june_economy(app: Node, state: WorldState) -> void:
 	var body := app.get("secretary_case_body") as Control
@@ -4591,14 +4745,14 @@ func _check_june_crossing_visit(app: Node, state: WorldState, previous_options: 
 	failures.append("После осмотра должен появиться доступный способ освободить сток")
 	return ""
 
-func _check_june_archive_management(app: Node, campaign: WorldState) -> void:
+func _check_summer_archive_management(app: Node, campaign: WorldState) -> void:
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	var map := app.get("illustrated_map") as Control
 	var school: Button = (map.get("_markers") as Dictionary).get("school")
 	if school == null or school.disabled:
-		failures.append("После итогов июня игрок должен по-прежнему иметь доступ к школе с карты")
+		failures.append("После итогов августа игрок должен по-прежнему иметь доступ к школе с карты")
 		return
 	var before := campaign.to_data()
 	_click(school.get_global_rect().get_center())
@@ -4620,12 +4774,12 @@ func _check_june_archive_management(app: Node, campaign: WorldState) -> void:
 	for caption in ["Начать строительство", "Исследовать", "Осмотреть объект"]:
 		var button := _find_button(actions, caption)
 		if button != null and button.is_visible_in_tree() and not button.disabled:
-			failures.append("После итогов июня действие «%s» не должно менять итоговую кампанию" % caption)
+			failures.append("После итогов августа действие «%s» не должно менять итоговую кампанию" % caption)
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	if campaign.to_data() != before:
-		failures.append("Просмотр городской локации после июня не должен менять состояние кампании")
+		failures.append("Просмотр городской локации после августа не должен менять состояние кампании")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
@@ -4668,9 +4822,9 @@ func _advance_spring_step(app: Node, key: String, caption: String) -> void:
 	var body := app.get("secretary_case_body") as Control
 	var scroll := app.get("secretary_scroll") as ScrollContainer
 	await process_frame
-	if key == "June":
-		var pinned := app.get("june_advance_button") as Button
-		if not pinned.is_visible_in_tree() or pinned.disabled or pinned.text != caption \
+	if key in PINNED_MONTHS:
+		var pinned := app.get("chapter_advance_button") as Button
+		if pinned == null or not pinned.is_visible_in_tree() or pinned.disabled or pinned.text != caption \
 			or not root.get_visible_rect().encloses(pinned.get_global_rect()) \
 			or scroll.get_global_rect().intersects(pinned.get_global_rect()):
 			failures.append("Кнопка «%s» должна оставаться видимой рядом с делом при прокрутке" % caption)
@@ -4778,7 +4932,7 @@ func _sign_month_case(app: Node, state: WorldState, chapter: GDScript, month: St
 	await _click_secretary_choice(body, scroll, str(option["title"]))
 	var record: Dictionary = chapter.case_for(state, case_id).get("record", {})
 	var result := body.get_node_or_null(month + "CaseResult") as Label
-	var advance := (app.get("june_advance_button") if month == "June" else body.get_node_or_null(month + "Advance")) as Button
+	var advance := (app.get("chapter_advance_button") if month in PINNED_MONTHS else body.get_node_or_null(month + "Advance")) as Button
 	if record.get("choice") != choice or result == null or result.text != record.get("outcome") \
 		or advance == null or not advance.is_visible_in_tree():
 		failures.append("Из принятого решения по делу %s должна открываться следующая неделя" % case_id)
