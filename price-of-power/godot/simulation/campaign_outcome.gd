@@ -251,6 +251,8 @@ func _battle_summary(state: WorldState) -> String:
 		ArmyState.BattleStatus.DEFEAT:
 			return "Первое столкновение у каменной переправы закончилось поражением дружины."
 		ArmyState.BattleStatus.RETREATED:
+			if bool(state.facts.get("northern_ordered_withdrawal", false)):
+				return "По вашему приказу воевода отвёл войско от каменной переправы к арденским заставам."
 			return "После первого боя у каменной переправы дружина отвела уцелевшие отряды к своим заставам."
 		ArmyState.BattleStatus.DEPLOYMENT:
 			return "По первой тревоге у каменной переправы войско вышло на позиции, но приказа начать бой не получило."

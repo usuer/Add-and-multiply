@@ -310,6 +310,10 @@ var building_scroll: ScrollContainer
 var building_close_button: Button
 var battle_primary_button: Button
 var battle_order_status: Label
+var battle_movement_planning := false
+var battle_playing_turn := false
+var battle_confirming_withdrawal := false
+var battle_save_error := OK
 var authority_confirmation: ConfirmationDialog
 var authority_selected_person: String
 var authority_selected_action: String
@@ -452,6 +456,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_show_pause_menu()
 		elif period_report_panel.visible:
 			_close_period_report()
+		elif building_panel.visible and battle_confirming_withdrawal:
+			_set_battle_withdrawal_confirmation(false)
+		elif building_panel.visible and battle_movement_planning:
+			_set_battle_movement_planning(false)
 		elif building_panel.visible:
 			_close_building_panel()
 		elif secretary_panel.visible:
@@ -1112,6 +1120,8 @@ func _create_building_panel(layer: CanvasLayer) -> void:
 	battle_primary_button.visible = false
 	battle_primary_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	battle_primary_button.custom_minimum_size.y = 44
+	_style_hud_action(battle_primary_button)
+	battle_primary_button.add_theme_color_override("font_disabled_color", Color("bfc7ba"))
 	battle_primary_button.pressed.connect(_use_battle_primary_action)
 	column.add_child(battle_primary_button)
 	battle_order_status = Label.new()
@@ -1152,6 +1162,8 @@ func _create_building_panel(layer: CanvasLayer) -> void:
 	building_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.add_child(building_actions)
 	get_viewport().size_changed.connect(_layout_building_panel)
+	# Wrapped text can briefly report its height before the panel width has been assigned.
+	building_panel.minimum_size_changed.connect(_layout_building_panel, CONNECT_DEFERRED)
 	_layout_building_panel()
 
 func _layout_building_panel() -> void:
@@ -1160,6 +1172,7 @@ func _layout_building_panel() -> void:
 	var show_battle := battle_view != null and battle_view.visible
 	if show_battle:
 		panel_size.x = minf(panel_size.x, viewport_rect.size.x * 0.42)
+		panel_size.y = viewport_rect.size.y - 36.0
 	building_picture.custom_minimum_size.y = minf(170, panel_size.y * 0.26)
 	building_panel.size = panel_size
 	building_panel.position = viewport_rect.position + Vector2(viewport_rect.size.x - panel_size.x - 28, (viewport_rect.size.y - panel_size.y) * 0.5)
@@ -1258,7 +1271,7 @@ func _open_secretary() -> void:
 	_play_ui_sound("click")
 	_close_period_report()
 	building_panel.visible = false
-	if battle_view != null: battle_view.visible = false
+	_hide_battle_view()
 	illustrated_map.visible = true
 	illustrated_map.hold_view()
 	secretary_panel.visible = true
@@ -3652,12 +3665,13 @@ func _on_building_selected(building: CityBuilding) -> void:
 	secretary_panel.visible = false
 	modal_shade.visible = true
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
-	var show_battle := building.building_id == &"barracks" and state.army.status != ArmyState.BattleStatus.NONE
+	var show_battle := building.building_id == &"barracks" and state.army.status != ArmyState.BattleStatus.NONE and not state.is_campaign_complete()
 	if show_battle:
 		_ensure_battle_view()
-		battle_view.refresh(state.army, selected_army_unit)
-	if battle_view != null:
-		battle_view.visible = show_battle
+		battle_view.show()
+		interface_root.hide()
+	else:
+		_hide_battle_view()
 	var show_overview := not show_battle and building.building_id != &"embassy"
 	building_picture.visible = show_overview
 	building_title.visible = show_overview
@@ -3721,6 +3735,7 @@ func _open_location_scene(location_id: String) -> void:
 	selected_location_id = location_id
 	management_from_location = false
 	building_panel.visible = false
+	_hide_battle_view()
 	secretary_panel.visible = false
 	modal_shade.visible = false
 	var texture: Texture2D = illustrated_map.preview_for(StringName(location_id))
@@ -3899,20 +3914,56 @@ func _ensure_battle_view() -> void:
 	battle_view.z_index = 65
 	battle_view.connect("friendly_unit_selected", _on_battle_unit_selected)
 	battle_view.connect("deployment_lane_selected", _on_battle_deployment_lane_selected)
+	battle_view.connect("enemy_target_selected", _on_battle_enemy_target_selected)
+	battle_view.connect("combat_cell_selected", _on_battle_combat_cell_selected)
+	battle_view.connect("turn_playback_finished", _finish_battle_playback)
+	battle_view.connect("combat_sound_requested", _play_ui_sound)
 	var layer := building_panel.get_parent()
 	layer.add_child(battle_view)
 	layer.move_child(battle_view, building_panel.get_index())
 	battle_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+func _hide_battle_view() -> void:
+	interface_root.show()
+	battle_movement_planning = false
+	battle_confirming_withdrawal = false
+	if battle_playing_turn:
+		building_actions.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
+		building_actions.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	battle_playing_turn = false
+	if battle_view != null:
+		battle_view.hide()
+		battle_view.cancel_playback()
+		battle_view.set_movement_planning(false)
+		_set_battle_field_input(true)
+
 func _on_battle_unit_selected(unit_id: String) -> void:
+	if battle_playing_turn or state.is_campaign_complete():
+		return
+	battle_movement_planning = false
 	selected_army_unit = unit_id
 	if building_panel.visible and selected_building != null and selected_building.building_id == &"barracks":
 		_refresh_building_actions()
 		building_scroll.set_deferred("scroll_vertical", 0)
 
 func _on_battle_deployment_lane_selected(lane: int) -> void:
-	if state.can_govern() and state.army.redeploy(selected_army_unit, lane):
+	if not state.is_campaign_complete() and state.army.redeploy(selected_army_unit, lane):
 		_refresh_building_actions()
+
+func _on_battle_enemy_target_selected(target_id: String) -> void:
+	if battle_playing_turn or battle_movement_planning or state.is_campaign_complete():
+		return
+	if state.army.set_order_target(selected_army_unit, target_id):
+		_play_ui_sound("click")
+		_refresh_building_actions()
+		building_scroll.set_deferred("scroll_vertical", 0)
+
+func _on_battle_combat_cell_selected(cell: Vector2i) -> void:
+	if not battle_movement_planning or battle_playing_turn or state.is_campaign_complete():
+		return
+	if state.army.plan_movement(selected_army_unit, cell):
+		_play_ui_sound("click")
+		_set_battle_movement_planning(false)
 
 func _refresh_building_actions() -> void:
 	battle_primary_button.visible = false
@@ -3927,6 +3978,9 @@ func _refresh_building_actions() -> void:
 		record.text = "Кампания завершена. Итоговые решения доступны в летописи."
 		record.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		building_actions.add_child(record)
+		return
+	if selected_building.building_id == &"barracks" and (state.can_govern() or _battle_in_progress()):
+		_add_army_actions()
 		return
 	if not state.can_govern():
 		var illness := Label.new()
@@ -3948,9 +4002,6 @@ func _refresh_building_actions() -> void:
 		return
 	if selected_building.building_id == &"embassy":
 		_add_diplomacy_actions()
-		return
-	if selected_building.building_id == &"barracks":
-		_add_army_actions()
 		return
 	if selected_building.building_id == &"granary":
 		if not state.calendar.is_demo_complete() and state.story_timeline.has_autumn_grain_commitment(state):
@@ -4666,7 +4717,13 @@ func _add_army_actions() -> void:
 	if selected_army_unit not in active_units and not active_units.is_empty():
 		selected_army_unit = active_units[0]
 	battle_view.refresh(state.army, selected_army_unit)
+	battle_view.set_movement_planning(battle_movement_planning)
+	if battle_confirming_withdrawal:
+		_add_battle_withdrawal_confirmation()
+		return
+	building_context.text = "ИТОГ БОЯ"
 	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
+		building_context.text = "РАССТАНОВКА"
 		battle_primary_button.text = "Начать бой"
 		battle_primary_button.disabled = false
 		battle_primary_button.visible = true
@@ -4675,27 +4732,49 @@ func _add_army_actions() -> void:
 		battle_order_status.visible = true
 		_add_selected_army_orders()
 	elif state.army.status == ArmyState.BattleStatus.FIGHTING:
+		building_context.text = "ХОД %d ИЗ %d" % [state.army.turn, ArmyState.TURN_LIMIT]
 		battle_primary_button.text = "Завершить ход"
-		battle_primary_button.disabled = not state.army.ready_to_resolve()
+		battle_primary_button.disabled = battle_movement_planning or not state.army.ready_to_resolve()
 		battle_primary_button.visible = true
 		var waiting := PackedStringArray()
 		for unit_id: String in state.army.waiting_unit_ids():
 			waiting.append(ArmyState.UNIT_NAMES[unit_id])
 		battle_order_status.text = "Все приказы готовы." if waiting.is_empty() else "Ждут приказа: %s." % ", ".join(waiting)
 		battle_order_status.modulate = Color("a9d8a6") if waiting.is_empty() else Color("f5d490")
+		if battle_movement_planning:
+			battle_order_status.text = "Выберите подсвеченную клетку. Отряд пойдёт туда в конце хода."
+			battle_order_status.modulate = Color("f5d490")
+		elif not state.army.battle_log.is_empty():
+			battle_order_status.text = _battle_round_caption(state.army.battle_log.back()) + "\n" + battle_order_status.text
 		battle_order_status.visible = true
 		_add_selected_army_orders()
+	if _battle_in_progress() and not state.can_govern():
+		battle_order_status.text = "Воевода командует, пока князь болен.\n" + battle_order_status.text
 	var stage: String = {
-		ArmyState.BattleStatus.DEPLOYMENT: "Расстановка",
-		ArmyState.BattleStatus.FIGHTING: "Ход %d/%d" % [state.army.turn, ArmyState.TURN_LIMIT],
 		ArmyState.BattleStatus.VICTORY: "Победа",
 		ArmyState.BattleStatus.DEFEAT: "Поражение",
 		ArmyState.BattleStatus.RETREATED: "Войско отступило"
 	}.get(state.army.status, "")
 	var terrain := Label.new()
-	terrain.text = "%s · провиант %d\n%s" % [stage, state.army.supplies, state.army.terrain.capitalize()]
+	terrain.text = "%s · провиант %d" % [state.army.terrain.capitalize(), state.army.supplies] if stage.is_empty() else stage
 	terrain.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	building_actions.add_child(terrain)
+	if state.army.status == ArmyState.BattleStatus.VICTORY:
+		var explanation := Label.new()
+		explanation.text = "Два вражеских отряда покинули поле. Нападение сорвано." if state.army.victory_reason == "enemy_broke" else "Дружина удержала рубеж до конца боя."
+		explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		building_actions.add_child(explanation)
+	elif state.army.status == ArmyState.BattleStatus.RETREATED and state.facts.get("northern_ordered_withdrawal", false):
+		var explanation := Label.new()
+		explanation.text = "Воевода отвёл войско к заставам по вашему приказу. Переправа осталась без арденского прикрытия."
+		explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		building_actions.add_child(explanation)
+	if battle_save_error != OK:
+		var error := Label.new()
+		error.text = "Автосохранение не записалось. Сохраните кампанию через меню."
+		error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		error.modulate = Color("e8b190")
+		building_actions.add_child(error)
 	if state.army.status in [ArmyState.BattleStatus.DEPLOYMENT, ArmyState.BattleStatus.FIGHTING]:
 		var objective := Label.new()
 		objective.text = state.army.objective_text()
@@ -4705,23 +4784,125 @@ func _add_army_actions() -> void:
 		objective.modulate = Color("c7d0c3")
 		building_actions.add_child(objective)
 	if not state.army.battle_log.is_empty():
-		var last: Dictionary = state.army.battle_log.back()
-		var log := Label.new()
-		log.text = "Итог хода %d · наши потери: %s · потери врага: %s" % [last["turn"], _loss_total(last["friendly_losses"]), _loss_total(last["enemy_losses"])]
-		log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		building_actions.add_child(log)
+		_add_battle_round(state.army.battle_log.back())
+	if _battle_in_progress() and not battle_movement_planning:
+		var withdrawal := Button.new()
+		withdrawal.name = "BattleWithdrawalButton"
+		withdrawal.text = "Отвести войско"
+		withdrawal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		withdrawal.custom_minimum_size.y = 42
+		withdrawal.pressed.connect(_set_battle_withdrawal_confirmation.bind(true))
+		building_actions.add_child(withdrawal)
+
+func _add_battle_withdrawal_confirmation() -> void:
+	building_context.text = "ОТВОД ВОЙСКА"
+	battle_primary_button.text = "Подтвердить отвод"
+	battle_primary_button.disabled = false
+	battle_primary_button.show()
+	battle_order_status.text = "Этот приказ завершит бой. Войско отойдёт к заставам, а переправа останется без прикрытия."
+	battle_order_status.modulate = Color("f5d490")
+	battle_order_status.show()
+	var cancel := Button.new()
+	cancel.name = "BattleWithdrawalCancel"
+	cancel.text = "Отменить отвод"
+	cancel.custom_minimum_size.y = 44
+	cancel.pressed.connect(_set_battle_withdrawal_confirmation.bind(false))
+	building_actions.add_child(cancel)
+	cancel.grab_focus()
+
+func _set_battle_field_input(enabled: bool) -> void:
+	battle_view.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED if enabled else Control.MOUSE_BEHAVIOR_DISABLED
+	battle_view.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED if enabled else Control.FOCUS_BEHAVIOR_DISABLED
+
+func _set_battle_withdrawal_confirmation(enabled: bool) -> void:
+	if battle_playing_turn or not _battle_in_progress():
+		return
+	battle_confirming_withdrawal = enabled
+	battle_movement_planning = false
+	_set_battle_field_input(not enabled)
+	_refresh_building_actions()
+	if not enabled:
+		battle_view.focus_selected_unit()
+
+func _withdraw_army() -> void:
+	if not state.army.withdraw_from_battle():
+		return
+	battle_confirming_withdrawal = false
+	_set_battle_field_input(true)
+	state.facts["northern_ordered_withdrawal"] = true
+	battle_save_error = _write_autosave()
+	_refresh_ui("Воевода отвёл войско от переправы.")
+	_refresh_building_actions()
+	building_close_button.grab_focus()
+
+func _battle_round_caption(round_record: Dictionary) -> String:
+	return "Ход %d · наши потери %d · потери врага %d" % [
+		round_record["turn"], _loss_total(round_record["friendly_losses"]), _loss_total(round_record["enemy_losses"])
+	]
+
+func _add_battle_round(round_record: Dictionary) -> void:
+	var summary := Button.new()
+	summary.name = "BattleRoundSummary"
+	summary.text = "Разбор хода %d" % round_record["turn"] if _battle_in_progress() else _battle_round_caption(round_record)
+	summary.tooltip_text = "Показать исполненные приказы и потери по отрядам"
+	summary.toggle_mode = true
+	summary.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.custom_minimum_size.y = 42
+	summary.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	building_actions.add_child(summary)
+	var details := Label.new()
+	details.name = "BattleRoundDetails"
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.text = _battle_round_details(round_record)
+	details.hide()
+	building_actions.add_child(details)
+	summary.toggled.connect(func(expanded: bool):
+		details.visible = expanded
+		if expanded:
+			building_scroll.call_deferred("ensure_control_visible", details)
+	)
+
+func _battle_round_details(round_record: Dictionary) -> String:
+	var targets: Dictionary = round_record.get("order_targets", {})
+	var movements: Dictionary = round_record.get("movements", {})
+	var orders: Dictionary = round_record.get("orders", {})
+	var lines := PackedStringArray()
+	for unit_id: String in ArmyState.UNIT_NAMES:
+		var order := str(orders.get(unit_id, ""))
+		if order.is_empty():
+			continue
+		var title := str(ArmyState.ORDERS[unit_id].get(order, ArmyState.REPOSITION_TITLE))
+		if movements.has(unit_id):
+			var destination: Array = movements[unit_id]["to"]
+			title += " → " + ArmyState.cell_caption(Vector2i(destination[0], destination[1]))
+		var target := str(targets.get(unit_id, ""))
+		if not target.is_empty():
+			title += " → " + str(state.army.enemy.get(target, {}).get("name", target))
+		lines.append("%s · %s" % [ArmyState.UNIT_NAMES[unit_id], title])
+	var losses := PackedStringArray()
+	for side: String in ["friendly_losses", "enemy_losses"]:
+		for unit_id: String in round_record[side]:
+			var lost := int(round_record[side][unit_id])
+			if lost > 0:
+				var name := str(ArmyState.UNIT_NAMES.get(unit_id, state.army.enemy.get(unit_id, {}).get("name", unit_id)))
+				losses.append("%s −%d" % [name, lost])
+	lines.append("Потери · " + (", ".join(losses) if not losses.is_empty() else "нет"))
+	return "\n".join(lines)
 
 func _add_selected_army_orders() -> void:
 	var unit: Dictionary = state.army.friendly.get(selected_army_unit, {})
 	if unit.is_empty() or int(unit["count"]) <= 0:
 		return
 	var caption := Label.new()
-	caption.text = "%s\n%d бойцов · дух %d · усталость %d" % [ArmyState.UNIT_NAMES[selected_army_unit], unit["count"], unit["morale"], unit["fatigue"]]
+	caption.text = "%s\n%d бойцов · дух %d · усталость %d\n%s" % [
+		ArmyState.UNIT_NAMES[selected_army_unit], unit["count"], unit["morale"], unit["fatigue"],
+		ArmyState.cell_caption(state.army.formation_cell(selected_army_unit))
+	]
 	caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	caption.modulate = Color("d9bd72")
 	building_actions.add_child(caption)
 	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
-		caption.text += "\n%s" % ArmyState.LANE_NAMES[state.army.formation_lane(selected_army_unit)]
 		var deployment := HBoxContainer.new()
 		building_actions.add_child(deployment)
 		for depth: int in [1, 2, 3]:
@@ -4735,9 +4916,33 @@ func _add_selected_army_orders() -> void:
 
 	var forecast := Label.new()
 	forecast.name = "BattleSelectionBrief"
-	forecast.text = _army_forecast_text(state.army.order_forecast(selected_army_unit))
+	var current_order := state.army.order_forecast(selected_army_unit)
+	forecast.text = _army_forecast_text(current_order)
+	if battle_movement_planning:
+		forecast.text = "На задней линии меньше потерь от натиска, но слабее атака."
+	elif current_order.get("kind") in ["advance", "fire", "flank", "charge"]:
+		for enemy_id: String in ArmyState.ENEMY_TARGET_ORDER:
+			if enemy_id != current_order["target_id"] and state.army.can_set_order_target(selected_army_unit, enemy_id):
+				forecast.text += "\nДругую цель можно выбрать среди подсвеченных отрядов."
+				break
+	elif current_order.get("kind") == ArmyState.REPOSITION_ORDER and (current_order["cell"] as Vector2i).y == 1:
+		forecast.text += "\nТам меньше потерь от натиска, но слабее атака."
 	forecast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	building_actions.add_child(forecast)
+	var move := Button.new()
+	move.name = "BattleMovementButton"
+	move.text = "Отменить выбор клетки" if battle_movement_planning else "Переместить отряд"
+	move.tooltip_text = "Выбрать соседнюю свободную клетку. Перемещение займёт весь ход отряда."
+	move.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	move.custom_minimum_size.y = 42
+	move.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	move.disabled = not battle_movement_planning and state.army.movement_options(selected_army_unit).is_empty()
+	if move.disabled:
+		move.tooltip_text = "Свободных соседних клеток нет. Смените выбранный отряд или выберите боевой приказ."
+	move.pressed.connect(_set_battle_movement_planning.bind(not battle_movement_planning))
+	building_actions.add_child(move)
+	if battle_movement_planning:
+		return
 	for order_id: String in ArmyState.ORDERS[selected_army_unit]:
 		var order := Button.new()
 		order.text = str(ArmyState.ORDERS[selected_army_unit][order_id])
@@ -4756,7 +4961,7 @@ func _army_forecast_text(forecast: Dictionary) -> String:
 		return "Выберите приказ для этого отряда."
 	var lines := PackedStringArray(["Приказ: %s" % forecast["title"]])
 	if not str(forecast["target_id"]).is_empty():
-		var condition := "" if bool(forecast["target_present"]) else " · цель вышла из боя"
+		var condition := " · указана на поле" if forecast.get("target_explicit", false) else ""
 		lines.append("Цель: %s%s" % [forecast["target_name"], condition])
 	lines.append(str(forecast["movement"]))
 	return "\n".join(lines)
@@ -4767,7 +4972,11 @@ func _loss_total(losses: Dictionary) -> int:
 	return result
 
 func _use_battle_primary_action() -> void:
-	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
+	if battle_playing_turn or battle_movement_planning or state.is_campaign_complete():
+		return
+	if battle_confirming_withdrawal:
+		_withdraw_army()
+	elif state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
 		_start_army_combat()
 	elif state.army.status == ArmyState.BattleStatus.FIGHTING:
 		_resolve_army_turn()
@@ -4778,20 +4987,52 @@ func _deploy_unit(unit_id: String, depth: int) -> void:
 func _start_army_combat() -> void:
 	if state.army.start_combat():
 		_play_ui_sound("battle")
-		_autosave_with_notice("Бой начался. Выдайте отдельный приказ каждому боеспособному отряду.")
+		battle_save_error = _write_autosave()
+		_refresh_ui("Бой начался. Выдайте отдельный приказ каждому боеспособному отряду.")
 		_refresh_building_actions()
+
+func _set_battle_movement_planning(enabled: bool) -> void:
+	if battle_playing_turn or not battle_view.visible:
+		return
+	battle_movement_planning = enabled
+	_refresh_building_actions()
+	if enabled:
+		battle_view.focus_first_movement_cell()
+	else:
+		battle_view.focus_selected_unit()
 
 func _issue_army_order(unit_id: String, order_id: String) -> void:
+	if battle_playing_turn or state.is_campaign_complete():
+		return
 	if state.army.issue_order(unit_id, order_id):
+		battle_movement_planning = false
+		_play_ui_sound("click")
 		_refresh_building_actions()
+		battle_view.focus_selected_unit()
 
 func _resolve_army_turn() -> void:
-	if state.army.resolve_turn():
-		_play_ui_sound("battle")
-		_autosave_with_notice("Все приказы выполнены одновременно. Потери показаны в журнале боя.")
-		_refresh_building_actions()
-		if not state.army.battle_log.is_empty():
-			battle_view.call("play_turn", state.army.battle_log.back())
+	if battle_playing_turn or battle_view == null or not battle_view.visible or not state.army.resolve_turn():
+		return
+	battle_playing_turn = true
+	battle_primary_button.text = "Выполняются приказы…"
+	battle_primary_button.disabled = true
+	battle_order_status.text = "Отряды действуют одновременно."
+	building_actions.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+	building_actions.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+	battle_save_error = _write_autosave()
+	_refresh_ui("Ход выполнен. Потери записаны в журнале боя.")
+	battle_view.play_turn(state.army.battle_log.back())
+
+func _finish_battle_playback() -> void:
+	if not battle_playing_turn:
+		return
+	battle_playing_turn = false
+	building_actions.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
+	building_actions.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	_refresh_building_actions()
+	building_scroll.set_deferred("scroll_vertical", 0)
+	if not pause_overlay.visible:
+		battle_view.focus_selected_unit()
 
 func _add_council_actions() -> void:
 	var heading := Label.new()
@@ -4903,9 +5144,10 @@ func _inspect_selected_building() -> void:
 		_refresh_ui("Осмотрено: %s. Новых срочных проблем не обнаружено." % selected_building.display_name)
 
 func _close_building_panel() -> void:
+	var was_battle := battle_view != null and battle_view.visible
 	building_panel.visible = false
 	interface_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
-	if battle_view != null: battle_view.visible = false
+	_hide_battle_view()
 	if selected_building != null:
 		selected_building.set_highlighted(false)
 	selected_building = null
@@ -4917,6 +5159,8 @@ func _close_building_panel() -> void:
 	modal_shade.visible = secretary_panel.visible
 	illustrated_map.visible = true
 	camera_rig.overview()
+	if was_battle and guide_button.is_visible_in_tree() and not secretary_panel.visible:
+		guide_button.grab_focus()
 
 func _on_advance_period(finish_confirmed: bool = false) -> void:
 	if period_report_panel.visible or pause_overlay.visible or intro_overlay.visible or campaign_help.visible:
@@ -5156,6 +5400,7 @@ func _reset_city_view() -> void:
 	_close_secretary()
 	_close_location_scene()
 	_close_building_panel()
+	battle_save_error = OK
 	october_case_id = ""
 	november_case_id = ""
 	december_case_id = ""

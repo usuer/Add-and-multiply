@@ -10,7 +10,9 @@ static func make_streams() -> Dictionary:
 		"decision": _seal_stamp(),
 		"period": _turn_transition(),
 		"alert": _announcement(),
-		"battle": _battle_impact()
+		"battle": _battle_impact(),
+		"battle_bow": _bow_release(),
+		"battle_move": _formation_march()
 	}
 
 
@@ -60,6 +62,23 @@ static func _battle_impact() -> AudioStreamWAV:
 	_add_resonance(samples, 0.024, 1411.0, 0.064, 0.024)
 	_add_texture(samples, 0.058, Vector2(480.0, 2300.0), 0.13, 0.032, 25847, 0.012)
 	return _to_stream(samples, 0.32)
+
+static func _bow_release() -> AudioStreamWAV:
+	var samples := _new_signal(0.30)
+	for shot in range(3):
+		var onset := float(shot) * 0.032
+		_add_resonance(samples, onset, 337.0 - shot * 13.0, 0.13, 0.017)
+		_add_resonance(samples, onset, 795.0 - shot * 17.0, 0.058, 0.013)
+		_add_texture(samples, onset + 0.012, Vector2(940.0, 2750.0), 0.21, 0.025, 35963 + shot * 177)
+	return _to_stream(samples, 0.23)
+
+static func _formation_march() -> AudioStreamWAV:
+	var samples := _new_signal(0.34)
+	for step in range(3):
+		var onset := float(step) * 0.073
+		_add_resonance(samples, onset, 101.0 + step * 6.0, 0.12, 0.023, 0.006)
+		_add_texture(samples, onset + 0.009, Vector2(180.0, 1700.0), 0.24, 0.038, 11969 + step * 719, 0.013)
+	return _to_stream(samples, 0.20)
 
 
 static func _new_signal(duration: float) -> PackedFloat32Array:

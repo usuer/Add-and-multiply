@@ -5813,6 +5813,31 @@ func _test_army_uses_unit_specific_simultaneous_orders() -> void:
 	_expect(not reopened.redeploy("cavalry", 1) and reopened.order_forecast("cavalry", "flank")["target_id"] == "spears"
 		and reopened.order_forecast("retinue", "advance")["target_id"] == "bows",
 		"Расстановка меняет прогноз обеих целей и закрывается после начала боя")
+	var tactics := ArmyState.new()
+	tactics.begin_border_battle("ambush")
+	tactics.start_combat()
+	tactics.issue_order("archers", "volley")
+	_expect(tactics.set_order_target("archers", "bows") and tactics.order_forecast("archers")["target_id"] == "bows",
+		"Ручная цель залпа должна изменить прогноз")
+	_expect(not tactics.plan_movement("cavalry", Vector2i(1, 0)) and tactics.plan_movement("cavalry", Vector2i(2, 1))
+		and tactics.formation_cell("cavalry") == Vector2i(2, 0) and not tactics.resolve_turn(),
+		"До завершения хода позиция прежняя, занятая клетка недоступна, остальных ещё ждут")
+	var checkpoint := JSON.parse_string(JSON.stringify(tactics.to_data())) as Dictionary
+	tactics.load_data(checkpoint)
+	_expect(tactics.order_forecast("archers")["target_id"] == "bows" and tactics.order_forecast("cavalry")["cell"] == Vector2i(2, 1),
+		"Сохранение должно хранить намеченную цель и клетку до исполнения")
+	tactics.issue_order("retinue", "shield")
+	_expect(tactics.resolve_turn() and tactics.formation_cell("cavalry") == Vector2i(2, 1),
+		"Когда приказы готовы, перемещение и залп выполняются одним ходом")
+	var executed: Dictionary = tactics.battle_log.back()
+	_expect(executed["order_targets"]["archers"] == "bows" and executed["enemy_losses"]["bows"] > 0
+		and executed["enemy_losses"]["spears"] == 0 and executed["movements"]["cavalry"]["to"] == [2, 1],
+		"В журнале должны остаться выбранная цель залпа и фактическая новая клетка")
+	tactics.load_data(checkpoint)
+	_expect(tactics.withdraw_from_battle() and tactics.status == ArmyState.BattleStatus.RETREATED
+		and tactics.pending_orders.is_empty() and not tactics.to_data().has("pending_targets")
+		and not tactics.to_data().has("pending_movements") and tactics.battle_log.is_empty(),
+		"При отводе войска отменяются намеченные цели и перемещения без исполнения хода")
 
 func _test_campaign_guide_tracks_real_actions() -> void:
 	var state := WorldState.new()

@@ -194,6 +194,7 @@ func _run() -> void:
 	await _check_compact_dialogue(location, state)
 	await _check_battle_report_shortcut(app, state)
 	await _check_battle_clicks(app, state)
+	await _check_battle_map_orders(app, state)
 	await _check_castle_people_picker(app, state)
 	await _check_authority_confirmation(app, state)
 	await _check_family_letter_from_secretary(app, state)
@@ -946,12 +947,14 @@ func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	state.army.begin_border_battle("ambush")
 	app.call("_on_illustrated_building_selected", &"barracks")
 	await process_frame
+	await process_frame
 	var field := app.get("battle_view") as Control
 	var battle_controls := app.get("building_panel") as Control
 	var orders := app.get("battle_primary_button") as Button
 	var units: Dictionary = field.get("_friendly_buttons")
-	if field.get_global_rect().intersects(battle_controls.get_global_rect()):
-		failures.append("Поле и панель приказов должны иметь отдельные области")
+	if field.get_global_rect().intersects(battle_controls.get_global_rect()) \
+		or not root.get_visible_rect().encloses(battle_controls.get_global_rect()):
+		failures.append("Поле и панель приказов должны находиться в отдельных областях целиком внутри окна")
 	for unit_id in ["archers", "cavalry"]:
 		var unit := units.get(unit_id) as Control
 		if unit == null or not unit.is_visible_in_tree():
@@ -1027,7 +1030,9 @@ func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	root.size = Vector2i(720, 440)
 	await process_frame
 	await process_frame
-	if not root.get_visible_rect().encloses(orders.get_global_rect()) or field.get_global_rect().intersects(battle_controls.get_global_rect()):
+	if not root.get_visible_rect().encloses(orders.get_global_rect()) \
+		or not root.get_visible_rect().encloses(battle_controls.get_global_rect()) \
+		or field.get_global_rect().intersects(battle_controls.get_global_rect()):
 		failures.append("В компактном окне поле и панель должны быть раздельны, а завершение хода доступно")
 	var compact_cavalry := units["cavalry"] as Control
 	_click(compact_cavalry.get_global_rect().get_center())
@@ -1043,6 +1048,84 @@ func _check_battle_clicks(app: Node, state: WorldState) -> void:
 	if state.army.battle_log.size() != 1:
 		failures.append("Видимая команда должна выполнить все три приказа одним ходом")
 	app.call("_close_building_panel")
+
+func _check_battle_map_orders(app: Node, original: WorldState) -> void:
+	var campaign := WorldState.new()
+	campaign.incapacitated_periods = 2
+	campaign.army.begin_border_battle("ambush")
+	app.set("state", campaign)
+	app.call("_refresh_ui", "Воевода ведёт войско")
+	await process_frame
+	var guide := app.get("guide_button") as Button
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	var end := app.get("battle_primary_button") as Button
+	var status := app.get("battle_order_status") as Label
+	if not end.is_visible_in_tree() or end.text != "Начать бой" or not status.text.contains("Воевода"):
+		failures.append("Воевода должен скомандовать войском, когда князь заболел и время нельзя перевести")
+		app.call("_close_building_panel")
+		app.set("state", original)
+		app.call("_refresh_ui", "Кампания продолжается")
+		return
+	_click(end.get_global_rect().get_center())
+	await process_frame
+	var field := app.get("battle_view") as Control
+	var units: Dictionary = field.get("_friendly_buttons")
+	var actions := app.get("building_actions") as Control
+	var scroll := app.get("building_scroll") as ScrollContainer
+	_click(units["archers"].get_global_rect().get_center())
+	await process_frame
+	await _click_secretary_choice(actions, scroll, "Прицельный залп")
+	var target := field.get_node("EnemyTargetBows") as Control
+	_click(target.get_global_rect().get_center())
+	await process_frame
+	_check_battle_preview(campaign.army, "archers", "bows", field, actions)
+	_click(units["cavalry"].get_global_rect().get_center())
+	await process_frame
+	await _click_secretary_choice(actions, scroll, "Переместить отряд")
+	var destination := field.get_node("BattleCell2_1") as Button
+	if not destination.is_visible_in_tree() or destination.disabled or not end.disabled:
+		failures.append("Поле должно показывать доступную запасную клетку, а ход ждать её выбора")
+	_click(destination.get_global_rect().get_center())
+	await process_frame
+	if campaign.army.formation_cell("cavalry") != Vector2i(2, 0) or not end.disabled \
+		or campaign.army.order_forecast("cavalry").get("cell") != Vector2i(2, 1):
+		failures.append("Щелчок по полю должен записать путь, сохранив отряд на месте до действий остальных")
+	_click(units["retinue"].get_global_rect().get_center())
+	await process_frame
+	await _click_secretary_choice(actions, scroll, "Сомкнуть щиты")
+	_click(end.get_global_rect().get_center())
+	if not end.disabled or not end.text.contains("Выполняются"):
+		failures.append("Во время исполнения приказов кнопка должна показывать, что ход уже идёт")
+	await create_timer(1.05).timeout
+	if campaign.army.battle_log.size() != 1 or campaign.army.formation_cell("cavalry") != Vector2i(2, 1):
+		failures.append("Один ход должен и выполнить залп, и поставить конницу в новую клетку")
+	else:
+		await _click_secretary_choice(actions, scroll, "Разбор хода")
+		var details := actions.get_node_or_null("BattleRoundDetails") as Label
+		if details == null or not details.is_visible_in_tree() or not details.text.contains("Лесные стрелки") \
+			or not details.text.contains(ArmyState.cell_caption(Vector2i(2, 1))):
+			failures.append("Разбор должен показывать выбранную цель залпа и фактическую позицию конницы")
+	await _click_secretary_choice(actions, scroll, "Отвести войско")
+	var cancel := actions.get_node_or_null("BattleWithdrawalCancel") as Button
+	if cancel == null or not cancel.has_focus() or campaign.army.status != ArmyState.BattleStatus.FIGHTING:
+		failures.append("Первый щелчок по отводу войска должен показать последствия и поставить фокус на отмене")
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if end.text != "Завершить ход" or campaign.army.status != ArmyState.BattleStatus.FIGHTING:
+		failures.append("Escape должен отменить отвод и вернуться к приказам")
+	await _click_secretary_choice(actions, scroll, "Отвести войско")
+	_click(end.get_global_rect().get_center())
+	await process_frame
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	if campaign.army.status != ArmyState.BattleStatus.RETREATED or campaign.army.battle_log.size() != 1 \
+		or saved == null or not saved.facts.get("northern_ordered_withdrawal", false) \
+		or saved.army.status != ArmyState.BattleStatus.RETREATED:
+		failures.append("Подтверждённый отвод должен завершить бой и сразу сохраниться")
+	app.call("_close_building_panel")
+	app.set("state", original)
+	app.call("_refresh_ui", "Кампания продолжается")
 
 func _check_battle_preview(army: ArmyState, unit_id: String, target_id: String, field: Control, actions: Control) -> void:
 	var forecast := army.order_forecast(unit_id)
@@ -5662,7 +5745,7 @@ func _check_pause_menu(app: Node) -> void:
 		failures.append("Переключатель звука должен менять состояние и сразу обновлять подпись")
 	app.call("_toggle_sound")
 	var streams: Dictionary = app.get("sound_streams")
-	for sound_id in ["click", "decision", "period", "alert", "battle"]:
+	for sound_id in ["click", "decision", "period", "alert", "battle", "battle_bow", "battle_move"]:
 		var stream := streams.get(sound_id) as AudioStreamWAV
 		if stream == null or stream.data.is_empty():
 			failures.append("Звуковой сигнал «%s» должен содержать реальные аудиоданные" % sound_id)
