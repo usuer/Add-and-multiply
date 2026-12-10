@@ -9,8 +9,7 @@ func next_step(state: WorldState) -> Dictionary:
 	if state.calendar.is_demo_complete():
 		return {}
 	if not state.can_govern():
-		var caption := "Завершить первый период" if cycle == 1 else "Завершить период"
-		return _step("Князь пока болен. Завершите период, чтобы дать ему время восстановиться.", caption, "advance")
+		return _step("Князь пока болен. Нажмите «Завершить период» вверху, чтобы дать ему время восстановиться.", "", "advance")
 	if cycle > 5:
 		return {}
 	var decision := state.opening_decision
@@ -25,7 +24,7 @@ func next_step(state: WorldState) -> Dictionary:
 			if state.opening_followup.actor_id == "spouse":
 				return _step("Адела хочет поговорить о расходах семьи. Разговор можно отложить.", "Поговорить с Аделой", "secretary")
 			return _step("Лада хочет обсудить помощь деревням. Разговор можно отложить.", "Поговорить с Ладой", "secretary")
-		return _step("При переходе пройдёт около десяти дней. В сводке будет видно, что стало с первыми распоряжениями.", "Завершить первый период", "advance")
+		return _step("Нажмите «Завершить период» вверху. Пройдёт около десяти дней, и Марек доложит о ваших распоряжениях.", "", "advance")
 	if "granary_roof" in state.story_timeline.available_events(cycle):
 		if not state.conversations.case_for_story_event("granary_keeper", state, "granary_roof").is_empty():
 			return _step("В старом амбаре течёт крыша. Марта покажет, что под угрозой.", "К делу о протечке", "roof")

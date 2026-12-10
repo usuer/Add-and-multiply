@@ -34,6 +34,8 @@ var active_case_id: String = ""
 var person_hotspots: Dictionary = {}
 var dialogue_close: Button
 var dialogue_map: Button
+var dialogue_choices_jump: Button
+var first_dialogue_choice: Button
 var dialogue_questions_open := false
 var portrait_actor: Control
 var navigation_bar: HBoxContainer
@@ -119,7 +121,7 @@ func _create_dialogue_layer() -> void:
 		margin.add_theme_constant_override("margin_" + side, 20)
 	dialogue_panel.add_child(margin)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 22)
+	row.add_theme_constant_override("separation", 20)
 	margin.add_child(row)
 	dialogue_portrait = Control.new()
 	dialogue_portrait.custom_minimum_size.x = 210
@@ -128,7 +130,7 @@ func _create_dialogue_layer() -> void:
 	row.add_child(dialogue_portrait)
 	var content := VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation", 10)
+	content.add_theme_constant_override("separation", 8)
 	row.add_child(content)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
@@ -148,6 +150,15 @@ func _create_dialogue_layer() -> void:
 	dialogue_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dialogue_map.pressed.connect(func(): back_requested.emit())
 	actions.add_child(dialogue_map)
+	dialogue_choices_jump = Button.new()
+	dialogue_choices_jump.name = "DialogueChoicesJump"
+	dialogue_choices_jump.tooltip_text = "Перейти к списку решений"
+	dialogue_choices_jump.custom_minimum_size.y = 42
+	dialogue_choices_jump.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dialogue_choices_jump.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	dialogue_choices_jump.pressed.connect(_focus_dialogue_choices)
+	dialogue_choices_jump.hide()
+	actions.add_child(dialogue_choices_jump)
 	dialogue_scroll = ScrollContainer.new()
 	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dialogue_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
@@ -156,7 +167,7 @@ func _create_dialogue_layer() -> void:
 	content.add_child(dialogue_scroll)
 	var conversation := VBoxContainer.new()
 	conversation.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	conversation.add_theme_constant_override("separation", 8)
+	conversation.add_theme_constant_override("separation", 7)
 	dialogue_scroll.add_child(conversation)
 	dialogue_name = Label.new()
 	dialogue_name.add_theme_font_size_override("font_size", 28)
@@ -277,8 +288,14 @@ func show_dialogue(person_id: String, character: CharacterState, profile: Dictio
 	dialogue_cost.visible = has_choices and not field_case
 	dialogue_cost.text = "Решение окончательное. Усталость +%d." % int(case_data.get("fatigue", 1))
 	var focus_order: Array[Control] = [dialogue_close, dialogue_map]
+	dialogue_choices_jump.visible = has_choices
+	first_dialogue_choice = null
 	if has_choices:
+		dialogue_choices_jump.text = "К вариантам · %d" % options.size()
+		focus_order.append(dialogue_choices_jump)
 		_add_dialogue_choices(options, dialogue_options, focus_order)
+		if focus_order.size() > 3:
+			first_dialogue_choice = focus_order[3] as Button
 	var next_contact: Dictionary = view.get("next_contact", {})
 	if can_reply and not next_contact.is_empty():
 		var visit := Button.new()
@@ -352,6 +369,17 @@ func _update_dialogue_focus(focus_order: Array[Control]) -> void:
 	_cycle_focus(visible_controls)
 	dialogue_close.focus_neighbor_right = dialogue_close.get_path_to(dialogue_map)
 	dialogue_map.focus_neighbor_left = dialogue_map.get_path_to(dialogue_close)
+	if dialogue_choices_jump.visible:
+		dialogue_map.focus_neighbor_right = dialogue_map.get_path_to(dialogue_choices_jump)
+		dialogue_choices_jump.focus_neighbor_left = dialogue_choices_jump.get_path_to(dialogue_map)
+
+func _focus_dialogue_choices() -> void:
+	if dialogue_options.get_child_count() == 0:
+		return
+	var first := dialogue_options.get_child(0) as Control
+	if is_instance_valid(first_dialogue_choice):
+		first_dialogue_choice.grab_focus()
+	dialogue_scroll.scroll_vertical += roundi(first.global_position.y - dialogue_scroll.global_position.y)
 
 func _dialogue_heading(text: String) -> Label:
 	var heading := Label.new()
@@ -441,7 +469,7 @@ func _layout_scene() -> void:
 func _layout_dialogue() -> void:
 	if dialogue_panel == null:
 		return
-	var panel_size := Vector2(clampf(size.x - 40.0, 0.0, 900.0), clampf(size.y - 40.0, 0.0, 590.0))
+	var panel_size := Vector2(clampf(size.x - 40.0, 0.0, 1010.0), clampf(size.y - 40.0, 0.0, 675.0))
 	dialogue_portrait.visible = panel_size.x >= 700.0 and panel_size.y >= 360.0
 	dialogue_panel.size = panel_size
 	dialogue_panel.position = (size - panel_size) * 0.5

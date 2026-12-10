@@ -5800,6 +5800,19 @@ func _test_army_uses_unit_specific_simultaneous_orders() -> void:
 	var round_report: Dictionary = restored.army.battle_log.back()
 	_expect(round_report["order_targets"].get("archers") == target and round_report["enemy_losses"].get("bows") == 0
 		and int(round_report["enemy_losses"].get(target, 0)) > 0, "Подсказка, анимация и журнал должны указывать на отряд, получивший залп")
+	var deployed := ArmyState.new()
+	deployed.begin_border_battle("ambush")
+	deployed.deploy("cavalry", 3)
+	_expect(deployed.redeploy("cavalry", 0) and deployed.formation_lane("cavalry") == 0
+		and deployed.formation_lane("retinue") == 2, "Клик по занятому флангу меняет два отряда местами")
+	var reopened := ArmyState.new()
+	reopened.load_data(deployed.to_data())
+	_expect(reopened.formation_lane("cavalry") == 0 and reopened.friendly["cavalry"]["depth"] == 3,
+		"Сохранение должно хранить позицию и глубину строя отдельно")
+	reopened.start_combat()
+	_expect(not reopened.redeploy("cavalry", 1) and reopened.order_forecast("cavalry", "flank")["target_id"] == "spears"
+		and reopened.order_forecast("retinue", "advance")["target_id"] == "bows",
+		"Расстановка меняет прогноз обеих целей и закрывается после начала боя")
 
 func _test_campaign_guide_tracks_real_actions() -> void:
 	var state := WorldState.new()

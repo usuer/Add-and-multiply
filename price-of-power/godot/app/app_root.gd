@@ -8,6 +8,7 @@ const LOCATION_CATALOG := preload("res://world/location_catalog.gd")
 const PERIOD_REPORT := preload("res://world/period_report_panel.gd")
 const CAMPAIGN_HELP := preload("res://world/campaign_help.gd")
 const PROLOGUE := preload("res://world/prologue_scene.gd")
+const UI_SOUNDS := preload("res://world/ui_sounds.gd")
 const CAPITAL_PANORAMA := preload("res://assets/art/arden_capital.png")
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
@@ -321,6 +322,7 @@ var building_actions: VBoxContainer
 var secretary_panel: PanelContainer
 var secretary_case_body: VBoxContainer
 var secretary_scroll: ScrollContainer
+var secretary_section_label: Label
 var secretary_title: Label
 var secretary_close_button: Button
 var secretary_introduction: Label
@@ -339,7 +341,6 @@ var period_report_panel: Control
 var period_report_index: int = 0
 var campaign_help: Control
 var help_button: Button
-var exit_button: Button
 var menu_button: Button
 var pause_overlay: Control
 var pause_panel: PanelContainer
@@ -410,13 +411,6 @@ var selected_army_unit: String = "retinue"
 var selected_neighbor: String = ""
 var diplomacy_tab: int = 0
 var diplomacy_feedback: String = ""
-var new_campaign_button: Button
-var confirmation_timer: Timer
-var new_campaign_confirmation: bool = false
-var exit_confirmation: bool = false
-var exit_confirmation_message: String = ""
-
-const NEW_CAMPAIGN_PROMPT := "Нажмите ещё раз, чтобы начать новую кампанию. Ручное сохранение останется доступно."
 const PEOPLE_ORDER: Array[String] = ["spouse", "sister", "secretary", "radomir", "daren", "borin", "zlata", "miron", "aglaia", "tikhon", "savva", "vardan"]
 const PEOPLE_ROLES: Dictionary = {
 	"spouse": "Княгиня, жена и распорядительница семейного двора",
@@ -436,11 +430,6 @@ const PEOPLE_ROLES: Dictionary = {
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
 	get_window().title = "Цена власти — Арденская летопись"
-	confirmation_timer = Timer.new()
-	confirmation_timer.one_shot = true
-	confirmation_timer.wait_time = 4.0
-	confirmation_timer.timeout.connect(_cancel_confirmations)
-	add_child(confirmation_timer)
 	_create_audio_feedback()
 	_create_environment()
 	_create_capital_placeholder()
@@ -449,16 +438,6 @@ func _ready() -> void:
 	_refresh_ui("Выберите место на карте Ардена.")
 	startup_menu = true
 	_show_pause_menu()
-
-func _input(event: InputEvent) -> void:
-	if not new_campaign_confirmation:
-		return
-	if event is InputEventMouseButton and event.pressed:
-		if event.button_index != MOUSE_BUTTON_LEFT or not new_campaign_button.get_global_rect().has_point(event.position):
-			_cancel_new_campaign_confirmation()
-	elif event is InputEventKey and event.pressed:
-		if get_viewport().gui_get_focus_owner() != new_campaign_button or not event.is_action("ui_accept"):
-			_cancel_new_campaign_confirmation()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
@@ -470,8 +449,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif campaign_help.visible:
 			_close_campaign_help()
 		elif intro_overlay.visible:
-			get_viewport().set_input_as_handled()
-			return
+			_show_pause_menu()
 		elif period_report_panel.visible:
 			_close_period_report()
 		elif building_panel.visible:
@@ -494,13 +472,15 @@ func _create_environment() -> void:
 	var environment := WorldEnvironment.new()
 	var settings := Environment.new()
 	settings.background_mode = Environment.BG_COLOR
-	settings.background_color = Color("8fb2bd")
+	settings.background_color = Color("8fb2bd") if USE_3D_PLACEHOLDERS else Color("0d1915")
 	settings.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	settings.ambient_light_color = Color("d9e1d0")
 	settings.ambient_light_energy = 0.62
 	settings.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.environment = settings
 	add_child(environment)
+	if not USE_3D_PLACEHOLDERS:
+		return
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52.0, -34.0, 0.0)
@@ -514,38 +494,15 @@ func _create_audio_feedback() -> void:
 	if settings.load(SETTINGS_PATH) == OK:
 		sound_enabled = bool(settings.get_value("audio", "enabled", true))
 	ui_audio = AudioStreamPlayer.new()
-	ui_audio.volume_db = -8.0
+	ui_audio.volume_db = -5.0
 	add_child(ui_audio)
-	sound_streams = {
-		"click": _make_ui_tone(520.0, 0.045, 0.22),
-		"decision": _make_ui_tone(690.0, 0.13, 0.28),
-		"period": _make_ui_tone(430.0, 0.2, 0.3, 1.5),
-		"alert": _make_ui_tone(190.0, 0.28, 0.34, 1.33),
-		"battle": _make_ui_tone(120.0, 0.34, 0.4, 1.5)
-	}
-
-func _make_ui_tone(frequency: float, duration: float, volume: float, second_ratio: float = 2.0) -> AudioStreamWAV:
-	var mix_rate := 22050
-	var sample_count := maxi(1, int(duration * mix_rate))
-	var data := PackedByteArray()
-	data.resize(sample_count * 2)
-	for index in range(sample_count):
-		var time := float(index) / float(mix_rate)
-		var progress := float(index) / float(sample_count)
-		var attack := minf(1.0, progress * 18.0)
-		var release := pow(1.0 - progress, 2.2)
-		var wave := sin(TAU * frequency * time) * 0.72 + sin(TAU * frequency * second_ratio * time) * 0.28
-		var sample := clampi(int(wave * attack * release * volume * 32767.0), -32768, 32767)
-		data.encode_s16(index * 2, sample)
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = mix_rate
-	stream.stereo = false
-	stream.data = data
-	return stream
 
 func _play_ui_sound(sound_id: String) -> void:
-	if not sound_enabled or DisplayServer.get_name() == "headless" or not sound_streams.has(sound_id):
+	if not sound_enabled:
+		return
+	if sound_streams.is_empty():
+		sound_streams = UI_SOUNDS.make_streams()
+	if DisplayServer.get_name() == "headless" or not sound_streams.has(sound_id):
 		return
 	ui_audio.stream = sound_streams[sound_id]
 	ui_audio.play()
@@ -558,6 +515,8 @@ func _toggle_sound() -> void:
 	_refresh_sound_caption()
 	if sound_enabled:
 		_play_ui_sound("decision")
+	else:
+		ui_audio.stop()
 
 func _refresh_sound_caption() -> void:
 	if is_instance_valid(sound_button):
@@ -621,35 +580,36 @@ func _create_ui() -> void:
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_top", 24)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_bottom", 24)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_bottom", 12)
 	layer.add_child(margin)
 
 	var root := VBoxContainer.new()
 	interface_root = root
-	root.add_theme_constant_override("separation", 10)
+	root.add_theme_constant_override("separation", 8)
 	margin.add_child(root)
 
 	var header := PanelContainer.new()
-	header.custom_minimum_size = Vector2(0, 126)
+	header.add_theme_stylebox_override("panel", _hud_style(Color("122620")))
 	root.add_child(header)
 
 	var header_content := VBoxContainer.new()
-	header_content.add_theme_constant_override("separation", 5)
+	header_content.add_theme_constant_override("separation", 4)
 	header.add_child(header_content)
 	var header_row := HBoxContainer.new()
 	header_row.add_theme_constant_override("separation", 8)
 	header_content.add_child(header_row)
 
 	var title_column := VBoxContainer.new()
-	title_column.custom_minimum_size = Vector2(240, 0)
+	title_column.custom_minimum_size.x = 215
 	header_row.add_child(title_column)
 
 	var title := Label.new()
 	title.text = "АРДЕНСКОЕ КНЯЖЕСТВО"
-	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_color_override("font_color", Color("d9bd72"))
 	title_column.add_child(title)
 
 	date_label = Label.new()
@@ -662,47 +622,29 @@ func _create_ui() -> void:
 	header_row.add_child(header_spacer)
 	cases_button = Button.new()
 	cases_button.text = "Дела секретаря · 1"
-	cases_button.custom_minimum_size = Vector2(145, 44)
+	cases_button.custom_minimum_size = Vector2(145, 42)
+	cases_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	cases_button.pressed.connect(_open_secretary)
 	header_row.add_child(cases_button)
 
 	advance_button = Button.new()
 	advance_button.text = "Завершить период"
-	advance_button.custom_minimum_size = Vector2(170, 44)
+	advance_button.custom_minimum_size = Vector2(170, 42)
+	_style_hud_action(advance_button)
 	advance_button.pressed.connect(_on_advance_period)
 	header_row.add_child(advance_button)
-	new_campaign_button = Button.new()
-	new_campaign_button.text = "Новая"
-	new_campaign_button.custom_minimum_size = Vector2(64, 44)
-	new_campaign_button.pressed.connect(_on_new_campaign)
-	header_row.add_child(new_campaign_button)
-	for item: Dictionary in [
-		{"text": "Сохр.", "callable": _on_save},
-		{"text": "Загр.", "callable": _show_load_slots}
-	]:
-		var button := Button.new()
-		button.text = item["text"]
-		button.custom_minimum_size = Vector2(64, 44)
-		button.pressed.connect(item["callable"])
-		header_row.add_child(button)
-	exit_button = Button.new()
-	exit_button.text = "Выход"
-	exit_button.custom_minimum_size = Vector2(68, 44)
-	exit_button.tooltip_text = "Сохранить текущую кампанию и выйти из игры"
-	exit_button.pressed.connect(_on_exit_requested)
-	header_row.add_child(exit_button)
 	menu_button = Button.new()
 	menu_button.text = "Меню"
-	menu_button.custom_minimum_size = Vector2(64, 44)
-	menu_button.tooltip_text = "Игровое меню · Esc"
+	menu_button.custom_minimum_size = Vector2(78, 42)
+	menu_button.tooltip_text = "Сохранение, загрузка, новая кампания и выход · Esc"
+	menu_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	menu_button.pressed.connect(_toggle_pause_menu)
 	header_row.add_child(menu_button)
 
 	resource_label = Label.new()
 	resource_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	resource_label.custom_minimum_size.y = 36
+	resource_label.custom_minimum_size.y = 32
 	resource_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	resource_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	resource_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	resource_label.add_theme_font_size_override("font_size", 14)
 	var resource_row := HBoxContainer.new()
@@ -711,7 +653,8 @@ func _create_ui() -> void:
 	resources_button = Button.new()
 	resources_button.text = "Показатели"
 	resources_button.toggle_mode = true
-	resources_button.custom_minimum_size = Vector2(108, 36)
+	resources_button.custom_minimum_size = Vector2(108, 32)
+	resources_button.tooltip_text = "Семейные средства, здоровье, жители и другие ресурсы"
 	resources_button.toggled.connect(func(expanded: bool): resource_details.visible = expanded)
 	resource_row.add_child(resources_button)
 	resource_details = Label.new()
@@ -729,7 +672,7 @@ func _create_ui() -> void:
 	root.add_child(illustrated_map)
 
 	var objectives_panel := PanelContainer.new()
-	objectives_panel.custom_minimum_size = Vector2(0, 42)
+	objectives_panel.add_theme_stylebox_override("panel", _hud_style(Color("1d3228")))
 	root.add_child(objectives_panel)
 	var guide_row := HBoxContainer.new()
 	guide_row.add_theme_constant_override("separation", 10)
@@ -738,10 +681,12 @@ func _create_ui() -> void:
 	objectives_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	objectives_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	objectives_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	objectives_label.add_theme_font_size_override("font_size", 17)
 	guide_row.add_child(objectives_label)
 	guide_button = Button.new()
 	guide_button.text = "К первым решениям"
-	guide_button.custom_minimum_size.y = 42
+	guide_button.custom_minimum_size = Vector2(174, 42)
+	_style_hud_action(guide_button)
 	guide_button.pressed.connect(_follow_campaign_guide)
 	guide_row.add_child(guide_button)
 	var task_row := HBoxContainer.new()
@@ -764,26 +709,26 @@ func _create_ui() -> void:
 	task_row.add_child(task_switch_button)
 
 	var footer := PanelContainer.new()
-	footer.custom_minimum_size = Vector2(0, 62)
+	footer.add_theme_stylebox_override("panel", _hud_style(Color("122620")))
 	root.add_child(footer)
 	var footer_row := HBoxContainer.new()
 	footer_row.add_theme_constant_override("separation", 14)
 	footer.add_child(footer_row)
 	notice_label = Label.new()
 	notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice_label.add_theme_color_override("font_color", Color("c4d2c2"))
 	footer_row.add_child(notice_label)
 	help_button = Button.new()
 	help_button.text = "Как играть"
-	help_button.custom_minimum_size.y = 42
+	help_button.custom_minimum_size = Vector2(100, 34)
 	help_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	help_button.pressed.connect(_show_campaign_help)
 	footer_row.add_child(help_button)
 	period_report_button = Button.new()
 	period_report_button.text = "Итоги периода"
-	period_report_button.custom_minimum_size = Vector2(145, 42)
+	period_report_button.custom_minimum_size = Vector2(145, 34)
 	period_report_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	period_report_button.pressed.connect(_open_period_report)
 	footer_row.add_child(period_report_button)
@@ -839,12 +784,37 @@ func _panel_style() -> StyleBoxFlat:
 	style.content_margin_bottom = 8
 	return style
 
+func _hud_style(color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = Color("435950")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 5
+	style.content_margin_bottom = 5
+	return style
+
+func _style_hud_action(button: Button) -> void:
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for variant: String in ["normal", "hover", "pressed"]:
+		var fill: Color = {"normal": Color("c1a669"), "hover": Color("e1c383"), "pressed": Color("a68a55")}[variant]
+		var style := _hud_style(fill)
+		style.border_color = Color("e3cb96")
+		button.add_theme_stylebox_override(variant, style)
+	button.add_theme_color_override("font_color", Color("17221d"))
+	button.add_theme_color_override("font_hover_color", Color("17221d"))
+	button.add_theme_color_override("font_pressed_color", Color("17221d"))
+	button.add_theme_color_override("font_focus_color", Color("17221d"))
+
 func _create_intro_overlay(layer: CanvasLayer) -> void:
 	intro_overlay = PROLOGUE.new()
 	intro_overlay.z_index = 110
 	intro_overlay.finished.connect(_finish_intro)
 	intro_overlay.burial_finished.connect(_finish_burial)
 	intro_overlay.contact_met.connect(_meet_in_prologue)
+	intro_overlay.menu_requested.connect(_show_pause_menu)
 	layer.add_child(intro_overlay)
 
 func _create_pause_menu(layer: CanvasLayer) -> void:
@@ -887,6 +857,7 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	column.add_child(marker)
 	pause_title = Label.new()
 	pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pause_title.add_theme_font_size_override("font_size", 30)
 	column.add_child(pause_title)
 	pause_main = VBoxContainer.new()
@@ -921,6 +892,7 @@ func _add_pause_button(container: VBoxContainer, title: String, action: Callable
 	button.text = title
 	button.custom_minimum_size.y = 46
 	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.pressed.connect(action)
 	container.add_child(button)
 	return button
@@ -948,14 +920,14 @@ func _toggle_pause_menu() -> void:
 		_show_pause_menu()
 
 func _show_pause_menu() -> void:
-	_cancel_confirmations()
 	_refresh_fullscreen_caption()
 	pause_previous_focus = get_viewport().gui_get_focus_owner()
+	if intro_overlay.visible:
+		intro_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	pause_overlay.visible = true
 	_show_pause_main()
 
 func _show_pause_main() -> void:
-	_cancel_exit_confirmation()
 	pause_slots.hide()
 	pause_main.show()
 	var first_start := startup_menu and CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty()
@@ -972,18 +944,29 @@ func _show_pause_main() -> void:
 	pause_resume_button.text = "Продолжить кампанию" if startup_menu else "Продолжить"
 	pause_resume_button.visible = not first_start
 	pause_load_button.visible = not first_start
-	pause_save_button.visible = not startup_menu
-	pause_new_button.visible = startup_menu
+	pause_save_button.visible = not startup_menu and not intro_overlay.visible
+	pause_new_button.show()
 	pause_new_button.text = "Начать кампанию" if first_start else "Новая кампания"
-	pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
+	pause_exit_button.text = "Выйти из игры" if startup_menu or intro_overlay.visible else "Сохранить и выйти"
 	pause_status.text = ""
+	if startup_menu:
+		_style_hud_action(pause_new_button if first_start else pause_resume_button)
+	else:
+		for variant: String in ["normal", "hover", "pressed"]:
+			pause_resume_button.remove_theme_stylebox_override(variant)
+			pause_new_button.remove_theme_stylebox_override(variant)
+		for variant: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			pause_resume_button.remove_theme_color_override(variant)
+			pause_new_button.remove_theme_color_override(variant)
 	_set_pause_focus(pause_main)
 
 func _hide_pause_menu() -> void:
-	_cancel_confirmations()
 	pause_overlay.visible = false
+	intro_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	if is_instance_valid(pause_previous_focus) and pause_previous_focus.is_visible_in_tree():
 		pause_previous_focus.grab_focus()
+	elif intro_overlay.visible:
+		intro_overlay.next_button.grab_focus()
 	pause_previous_focus = null
 
 func _resume_from_menu() -> void:
@@ -993,21 +976,37 @@ func _resume_from_menu() -> void:
 		_hide_pause_menu()
 
 func _start_from_menu() -> void:
-	startup_menu = false
-	_hide_pause_menu()
-	_keep_previous_autosave()
-	_show_intro()
+	_play_ui_sound("click")
+	if startup_menu:
+		_start_new_campaign()
+		return
+	_show_pause_subpage(
+		"Начать новую кампанию?",
+		"Несохранённые решения текущей кампании будут потеряны. Ручное сохранение останется доступно. Автосохранение сменится, когда вы подпишете первые распоряжения."
+	)
+	_add_pause_button(pause_slots, "Начать новую кампанию", _start_new_campaign)
+	_cancelable_pause_page()
 
-func _show_load_slots() -> void:
+func _show_pause_subpage(title: String, description: String) -> void:
 	if not pause_overlay.visible:
 		_show_pause_menu()
 	pause_main.hide()
 	pause_slots.show()
-	pause_title.text = "Загрузить кампанию"
+	pause_title.text = title
+	pause_title.add_theme_font_size_override("font_size", 28)
+	pause_hint.text = description
 	pause_status.text = ""
 	for child in pause_slots.get_children():
 		pause_slots.remove_child(child)
 		child.queue_free()
+
+func _cancelable_pause_page() -> void:
+	var back := _add_pause_button(pause_slots, "← В меню", _show_pause_main)
+	_set_pause_focus(pause_slots)
+	back.grab_focus()
+
+func _show_load_slots() -> void:
+	_show_pause_subpage("Загрузить кампанию", "Выберите запись, с которой хотите продолжить.")
 	var latest := CampaignSaveService.latest_save_path(save_path, autosave_path)
 	for slot: Dictionary in [{"path": autosave_path, "title": "Автосохранение"}, {"path": save_path, "title": "Ручное сохранение"}]:
 		var saved := CampaignSaveService.load_campaign(slot["path"])
@@ -1195,8 +1194,10 @@ func _create_secretary_panel(layer: CanvasLayer) -> void:
 	var top := HBoxContainer.new()
 	root.add_child(top)
 	var heading := Label.new()
-	heading.text = "СЕКРЕТАРЬ КНЯЗЯ"
+	secretary_section_label = heading
+	heading.text = "КАНЦЕЛЯРИЯ"
 	heading.add_theme_font_size_override("font_size", 14)
+	heading.add_theme_color_override("font_color", Color("d9bd72"))
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	chapter_archive_menu = MenuButton.new()
@@ -1296,6 +1297,7 @@ func _close_secretary() -> void:
 		cases_button.grab_focus()
 
 func _refresh_secretary_case() -> void:
+	secretary_section_label.text = "КАНЦЕЛЯРИЯ"
 	chapter_advance_button.hide()
 	reserve_plan_seal.hide()
 	reserve_plan_rows.clear()
@@ -1462,7 +1464,7 @@ func _add_opening_visit(decision: OpeningDecision) -> void:
 	resolve_opening_button.text = "Скрепить решение печатью"
 	match opening_step:
 		0:
-			_add_secretary_text("Отец умер этим утром. Теперь Арденом правите вы. Марек, ваш секретарь, ждёт у двери. «Государь, священник Лука просит сказать, кого позвать на службу. Если нужны люди из областей, я отправлю гонцов сегодня».")
+			_add_secretary_text("Теперь, когда ваш отец умер, вам нужно распорядиться о похоронах. Марек, ваш секретарь, ждёт у двери. «Государь, кого звать на службу? Если хотите увидеть старост из областей, я пошлю за ними сегодня. За один день до нас они не доберутся».")
 			_add_choice_section(OpeningDecision.FUNERAL_PLANS, decision.funeral_plan, _choose_funeral)
 		1:
 			_add_opening_grain_request()
@@ -1571,25 +1573,38 @@ func _add_opening_followup() -> void:
 	var followup := state.opening_followup
 	if followup.status != OpeningFollowup.Status.AVAILABLE:
 		return
-	var divider := HSeparator.new()
-	secretary_case_body.add_child(divider)
 	var actor: CharacterState = state.characters[followup.actor_id]
-	var heading := Label.new()
-	heading.text = "%s · %s" % [followup.title, actor.display_name]
-	heading.add_theme_font_size_override("font_size", 20)
-	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	secretary_case_body.add_child(heading)
+	var dialogue_body := secretary_case_body
+	if secretary_page == "opening_conversation":
+		dialogue_body = _add_family_portrait(followup.actor_id, actor)
+	else:
+		dialogue_body.add_child(HSeparator.new())
+		var heading := _add_secretary_text("%s · %s" % [followup.title, actor.display_name])
+		heading.add_theme_font_size_override("font_size", 20)
 	var speech := Label.new()
 	speech.text = followup.contextual_spoken_text(state)
 	speech.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	secretary_case_body.add_child(speech)
+	speech.add_theme_font_size_override("font_size", 18)
+	dialogue_body.add_child(speech)
 	for response_id: String in followup.response_ids:
-		var response := Button.new()
-		response.text = followup.response_title(response_id)
-		response.custom_minimum_size = Vector2(0, 42)
-		response.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		response.pressed.connect(_choose_opening_followup.bind(response_id))
-		secretary_case_body.add_child(response)
+		_add_secretary_button(followup.response_title(response_id), _choose_opening_followup.bind(response_id))
+
+func _add_family_portrait(person_id: String, actor: CharacterState) -> VBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 20)
+	secretary_case_body.add_child(row)
+	var portrait := CharacterActor.new()
+	portrait.name = "FamilyPortrait"
+	portrait.configure(person_id, actor.display_name, "", false)
+	portrait.set_speaking(true)
+	portrait.custom_minimum_size = Vector2(154, 154)
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(portrait)
+	var speech := VBoxContainer.new()
+	speech.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speech.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(speech)
+	return speech
 
 func _open_opening_conversation() -> void:
 	if not secretary_panel.visible:
@@ -1599,15 +1614,22 @@ func _open_opening_conversation() -> void:
 func _add_opening_conversation() -> void:
 	var followup := state.opening_followup
 	var actor := state.characters[followup.actor_id] as CharacterState
-	secretary_title.text = actor.display_name
-	secretary_introduction.text = "Ваша жена" if followup.actor_id == "spouse" else "Ваша сестра"
+	secretary_section_label.text = "СЕМЕЙНЫЕ ПОКОИ"
+	secretary_title.text = followup.title
+	secretary_introduction.text = "%s · %s" % [actor.display_name, "ваша жена" if followup.actor_id == "spouse" else "ваша сестра"]
 	resolve_opening_button.hide()
 	match followup.status:
 		OpeningFollowup.Status.AVAILABLE:
 			_add_opening_followup()
 			_add_secretary_button("Отложить разговор", _close_secretary)
 		OpeningFollowup.Status.RESOLVED:
-			_add_secretary_text(followup.closing_text).name = "StoryResult"
+			var speech := _add_family_portrait(followup.actor_id, actor)
+			var received := Label.new()
+			received.name = "StoryResult"
+			received.text = followup.closing_text
+			received.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			received.add_theme_font_size_override("font_size", 18)
+			speech.add_child(received)
 			_add_secretary_button("К карте Ардена", _leave_first_decisions)
 
 func _choose_opening_followup(response_id: String) -> void:
@@ -3876,6 +3898,7 @@ func _ensure_battle_view() -> void:
 	battle_view.visible = false
 	battle_view.z_index = 65
 	battle_view.connect("friendly_unit_selected", _on_battle_unit_selected)
+	battle_view.connect("deployment_lane_selected", _on_battle_deployment_lane_selected)
 	var layer := building_panel.get_parent()
 	layer.add_child(battle_view)
 	layer.move_child(battle_view, building_panel.get_index())
@@ -3886,6 +3909,10 @@ func _on_battle_unit_selected(unit_id: String) -> void:
 	if building_panel.visible and selected_building != null and selected_building.building_id == &"barracks":
 		_refresh_building_actions()
 		building_scroll.set_deferred("scroll_vertical", 0)
+
+func _on_battle_deployment_lane_selected(lane: int) -> void:
+	if state.can_govern() and state.army.redeploy(selected_army_unit, lane):
+		_refresh_building_actions()
 
 func _refresh_building_actions() -> void:
 	battle_primary_button.visible = false
@@ -4643,6 +4670,9 @@ func _add_army_actions() -> void:
 		battle_primary_button.text = "Начать бой"
 		battle_primary_button.disabled = false
 		battle_primary_button.visible = true
+		battle_order_status.text = "Выберите отряд и место на поле. Если оно занято, отряды поменяются местами."
+		battle_order_status.modulate = Color("f5d490")
+		battle_order_status.visible = true
 		_add_selected_army_orders()
 	elif state.army.status == ArmyState.BattleStatus.FIGHTING:
 		battle_primary_button.text = "Завершить ход"
@@ -4691,6 +4721,7 @@ func _add_selected_army_orders() -> void:
 	caption.modulate = Color("d9bd72")
 	building_actions.add_child(caption)
 	if state.army.status == ArmyState.BattleStatus.DEPLOYMENT:
+		caption.text += "\n%s" % ArmyState.LANE_NAMES[state.army.formation_lane(selected_army_unit)]
 		var deployment := HBoxContainer.new()
 		building_actions.add_child(deployment)
 		for depth: int in [1, 2, 3]:
@@ -4890,6 +4921,9 @@ func _close_building_panel() -> void:
 func _on_advance_period(finish_confirmed: bool = false) -> void:
 	if period_report_panel.visible or pause_overlay.visible or intro_overlay.visible or campaign_help.visible:
 		return
+	if _battle_in_progress():
+		_open_active_battle()
+		return
 	if state.opening_decision.status != OpeningDecision.Status.RESOLVED and state.can_govern():
 		_open_secretary()
 		return
@@ -4910,7 +4944,7 @@ func _on_advance_period(finish_confirmed: bool = false) -> void:
 	if save_error != OK:
 		advance_message = "Период завершён. Автосохранение не записалось: %s" % error_string(save_error)
 	_play_ui_sound("alert" if unread > 0 else "period")
-	_refresh_ui(advance_message if advanced else "Демоверсия завершена — доступен эпилог")
+	_refresh_ui(advance_message if advanced else "Эта глава завершена. Итог можно открыть в канцелярии.")
 	if building_panel.visible:
 		_refresh_building_actions()
 	if advanced:
@@ -5102,23 +5136,18 @@ func _progress_snapshot() -> Dictionary:
 	(snapshot["period_report"] as Dictionary).erase("dismissed")
 	return snapshot
 
-func _on_new_campaign() -> void:
-	_cancel_exit_confirmation()
-	if not new_campaign_confirmation:
-		new_campaign_confirmation = true
-		new_campaign_button.text = "Точно?"
-		_refresh_ui(NEW_CAMPAIGN_PROMPT)
-		confirmation_timer.start()
-		return
+func _start_new_campaign() -> void:
 	_reset_city_view()
 	state = WorldState.new()
+	startup_menu = false
 	unplayed_branch_snapshot.clear()
 	_keep_previous_autosave()
+	pause_previous_focus = null
+	_hide_pause_menu()
 	_show_intro()
-	_refresh_ui("Начата новая кампания. Предыдущее ручное сохранение не удалено.")
+	_refresh_ui("Выберите место на карте Ардена.")
 
 func _reset_city_view() -> void:
-	_cancel_confirmations()
 	intro_overlay.dismiss()
 	if authority_confirmation != null:
 		authority_confirmation.hide()
@@ -5136,69 +5165,45 @@ func _reset_city_view() -> void:
 	selected_neighbor = ""
 	diplomacy_tab = 0
 	diplomacy_feedback = ""
+	resources_button.set_pressed_no_signal(false)
+	resource_details.hide()
 	tracked_task_id = "relief"
 	tracking_locations_shown = false
 	illustrated_map.set_tracked_locations([])
 	illustrated_map.reset_overview()
 
 func _on_exit_requested() -> void:
-	_cancel_new_campaign_confirmation()
 	if startup_menu:
 		get_tree().quit()
 		return
-	var keep_autosave := not unplayed_branch_snapshot.is_empty() and unplayed_branch_snapshot == _progress_snapshot()
-	if not exit_confirmation:
-		exit_confirmation = true
-		exit_button.text = "Точно?"
-		if is_instance_valid(pause_exit_button):
-			pause_exit_button.text = "Точно выйти?" if keep_autosave else "Точно сохранить и выйти?"
-		exit_confirmation_message = "Повторите нажатие, чтобы выйти. Прежнее автосохранение сохранится." if keep_autosave else "Повторите нажатие, чтобы сохранить игру и выйти."
-		if pause_overlay.visible:
-			pause_status.text = exit_confirmation_message
-		_refresh_ui(exit_confirmation_message)
-		confirmation_timer.start()
-		return
-	var error := OK if keep_autosave else _write_autosave()
+	var keep_autosave := _keep_autosave_on_exit()
+	var description := "Игра создаст автосохранение перед выходом."
+	if keep_autosave:
+		description = "При следующем запуске можно будет продолжить с прежнего сохранения."
+		if CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty():
+			description = "Кампания ещё не сохранена. При следующем запуске вступление начнётся заново."
+	_show_pause_subpage("Выйти из игры?", description)
+	_add_pause_button(pause_slots, "Выйти" if keep_autosave else "Сохранить и выйти", _save_and_quit)
+	_cancelable_pause_page()
+
+func _keep_autosave_on_exit() -> bool:
+	if intro_overlay.visible and not state.guide.prologue_seen:
+		return true
+	if unplayed_branch_snapshot.is_empty():
+		return false
+	return (state.calendar.cycle == 1 and state.opening_decision.status != OpeningDecision.Status.RESOLVED
+		or unplayed_branch_snapshot == _progress_snapshot())
+
+func _save_and_quit() -> void:
+	var error := OK if _keep_autosave_on_exit() else _write_autosave()
 	if error != OK:
-		_cancel_exit_confirmation()
-		var message := "Не удалось создать автосохранение. Выход отменён: %s" % error_string(error)
-		_refresh_ui(message)
-		if pause_overlay.visible:
-			pause_status.text = message
+		pause_status.text = "Не удалось создать автосохранение. Выход отменён (%s)." % error_string(error)
 		return
 	get_tree().quit()
-
-func _cancel_exit_confirmation() -> void:
-	if not exit_confirmation:
-		return
-	confirmation_timer.stop()
-	if pause_status.text == exit_confirmation_message:
-		pause_status.text = ""
-	if notice_label.text == exit_confirmation_message:
-		notice_label.text = ""
-	exit_confirmation = false
-	exit_confirmation_message = ""
-	exit_button.text = "Выход"
-	pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
-
-func _cancel_new_campaign_confirmation() -> void:
-	if not new_campaign_confirmation:
-		return
-	confirmation_timer.stop()
-	new_campaign_confirmation = false
-	new_campaign_button.text = "Новая"
-	if notice_label.text == NEW_CAMPAIGN_PROMPT:
-		notice_label.text = ""
-
-func _cancel_confirmations() -> void:
-	_cancel_new_campaign_confirmation()
-	_cancel_exit_confirmation()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
 		_close_campaign_help()
-		if not pause_overlay.visible:
-			_show_pause_menu()
 		_on_exit_requested()
 
 func _campaign_date(campaign: WorldState) -> String:
@@ -5239,10 +5244,12 @@ func _refresh_ui(message: String) -> void:
 	if state.facts.has(OCTOBER_RESERVE.FACT):
 		resource_details.text += "\nЗерно под зимней печатью · %d" % state.winter_grain_remaining()
 	notice_label.text = message
-	advance_button.visible = not october_started
+	advance_button.visible = not october_started and (state.opening_decision.status == OpeningDecision.Status.RESOLVED or not state.can_govern())
 	advance_button.disabled = state.calendar.is_demo_complete()
 	var final_period := state.calendar.month_index == CampaignCalendar.MONTH_NAMES.size() - 1 and state.calendar.period == CampaignCalendar.Period.END
-	if advance_button.disabled:
+	if _battle_in_progress():
+		advance_button.hide()
+	elif advance_button.disabled:
 		advance_button.text = "Глава завершена"
 		advance_button.tooltip_text = "Итог главы и осенние решения доступны в канцелярии."
 	elif final_period:
@@ -5353,6 +5360,7 @@ func _refresh_map_guidance() -> void:
 	guide_row.visible = not map_guide.is_empty()
 	objectives_label.text = str(map_guide.get("text", ""))
 	guide_button.text = str(map_guide.get("caption", ""))
+	guide_button.visible = map_guide.get("action") != "advance"
 	if show_task:
 		tracked_task_button.text = "%s · %s" % [task["title"], task["status"]]
 	(guide_row.get_parent() as Control).visible = show_task or not map_guide.is_empty()
@@ -5519,8 +5527,6 @@ func _follow_campaign_guide() -> void:
 				_open_opening_conversation()
 			else:
 				_open_secretary()
-		"advance":
-			_on_advance_period()
 		"roof":
 			_open_case_route("granary_roof")
 		"granary":

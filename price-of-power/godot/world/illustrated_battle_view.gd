@@ -2,6 +2,7 @@ class_name IllustratedBattleView
 extends Control
 
 signal friendly_unit_selected(unit_id: String)
+signal deployment_lane_selected(lane: int)
 
 const BATTLEFIELD: Texture2D = preload("res://assets/art/border_battlefield.png")
 const FORMATIONS: Texture2D = preload("res://assets/art/battle_formations.png")
@@ -18,6 +19,8 @@ const FIGURE_REGIONS: Dictionary = {
 # At most nine sprites represent a unit. The caption shows its actual headcount.
 const MAX_FIGURES: int = 9
 const CAPTION_HEIGHT: float = 56.0
+const DEPLOYMENT_BAR_HEIGHT: float = 44.0
+const DEPLOYMENT_BUTTON_NAMES := ["DeploymentLaneLeft", "DeploymentLaneCenter", "DeploymentLaneRight"]
 
 var _army: ArmyState
 var _friendly_buttons: Dictionary = {}
@@ -26,6 +29,7 @@ var _enemy_sprites: Dictionary = {}
 var _enemy_labels: Dictionary = {}
 var _figure_layers: Dictionary = {}
 var _motion_tweens: Dictionary = {}
+var _deployment_buttons: Array[Button] = []
 var _selected_unit: String = "retinue"
 var _order_overlay: Control
 var _forecast_path := PackedVector2Array()
@@ -71,6 +75,20 @@ func _ready() -> void:
 		var label := _make_label()
 		sprite.add_child(label)
 		_enemy_labels[unit_id] = label
+	for lane in range(ArmyState.LANE_NAMES.size()):
+		var button := Button.new()
+		button.name = DEPLOYMENT_BUTTON_NAMES[lane]
+		button.visible = false
+		button.clip_text = true
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		button.add_theme_font_size_override("font_size", 13)
+		button.add_theme_stylebox_override("normal", _frame_style(Color("1d352c"), Color("789985")))
+		button.add_theme_stylebox_override("hover", _frame_style(Color("38513b"), Color("f3cb73")))
+		button.add_theme_stylebox_override("disabled", _frame_style(Color("313a28"), Color("f3cb73")))
+		button.add_theme_color_override("font_disabled_color", Color("f3cb73"))
+		button.pressed.connect(func() -> void: deployment_lane_selected.emit(lane))
+		add_child(button)
+		_deployment_buttons.append(button)
 
 func _make_figures(unit: Control, unit_id: String) -> void:
 	var texture := AtlasTexture.new()
@@ -114,10 +132,11 @@ func play_turn(turn_record: Dictionary) -> void:
 	var targets: Dictionary = turn_record.get("order_targets", {})
 	for unit_id: String in orders:
 		var order := str(orders[unit_id])
+		var target_id := str(targets.get(unit_id, ArmyState.order_target_id(order)))
 		if order in ["advance", "flank", "charge"]:
-			_animate_movement(unit_id, order)
+			_animate_movement(unit_id, order, target_id)
 		elif unit_id == "archers" and order in ["volley", "suppress"]:
-			_animate_arrows(str(targets.get(unit_id, ArmyState.order_target_id(order))))
+			_animate_arrows(target_id)
 	var friendly_losses: Dictionary = turn_record.get("friendly_losses", {})
 	for unit_id: String in friendly_losses:
 		if int(friendly_losses[unit_id]) > 0: _flash_casualties(_friendly_buttons.get(unit_id))
@@ -125,25 +144,28 @@ func play_turn(turn_record: Dictionary) -> void:
 	for unit_id: String in enemy_losses:
 		if int(enemy_losses[unit_id]) > 0: _flash_casualties(_enemy_sprites.get(unit_id))
 
-func _animate_movement(unit_id: String, order: String) -> void:
+func _animate_movement(unit_id: String, order: String, target_id: String) -> void:
 	var figures := _figure_layers.get(unit_id) as Control
 	if figures == null or not figures.is_visible_in_tree():
 		return
 	var previous := _motion_tweens.get(unit_id) as Tween
 	if previous != null and previous.is_valid():
 		previous.kill()
-	var offset := _movement_offset(figures.get_parent() as Control, order)
+	var offset := _movement_offset(figures.get_parent() as Control, order, target_id)
 	figures.position = Vector2.ZERO
 	var tween := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	_motion_tweens[unit_id] = tween
 	tween.tween_property(figures, "position", offset, 0.34)
 	tween.tween_property(figures, "position", Vector2.ZERO, 0.34)
 
-func _movement_offset(group: Control, kind: String) -> Vector2:
+func _movement_offset(group: Control, kind: String, target_id: String = "") -> Vector2:
 	if kind == "flank":
-		var right_clearance := size.x - group.position.x - group.size.x - 4.0
-		return Vector2(clampf(right_clearance, 0.0, size.x * 0.05), -size.y * 0.12)
-	return Vector2(0, -size.y * (0.18 if kind == "charge" else 0.13))
+		var left := target_id == "spears" or (target_id.is_empty() and group.position.x < size.x * 0.25)
+		var clearance := group.position.x - 4.0 if left else size.x - group.position.x - group.size.x - 4.0
+		return Vector2((-1 if left else 1) * clampf(clearance, 0.0, size.x * 0.05), -size.y * 0.12)
+	var target := _enemy_sprites.get(target_id) as Control
+	var sideways := 0.0 if target == null else (target.position.x - group.position.x) * 0.22
+	return Vector2(sideways, -size.y * (0.18 if kind == "charge" else 0.13))
 
 func _animate_arrows(target_id: String) -> void:
 	var source: TextureButton = _friendly_buttons.get("archers")
@@ -182,14 +204,13 @@ func _notification(what: int) -> void:
 func _layout_units() -> void:
 	if size.x < 1.0 or size.y < 1.0:
 		return
-	var column := 0
 	for unit_id: String in FRIENDLY_CELLS:
 		var unit: Dictionary = _army.friendly.get(unit_id, {})
 		var button: TextureButton = _friendly_buttons[unit_id]
 		var label: Label = _friendly_labels[unit_id]
 		var count := int(unit.get("count", 0))
 		var depth := int(unit.get("depth", 2))
-		_layout_group(button, label, unit_id, count, depth, column, true)
+		_layout_group(button, label, unit_id, count, depth, _army.formation_lane(unit_id), true)
 		var order := str(_army.pending_orders.get(unit_id, ""))
 		var detail := "Бойцов: %d" % count
 		if _army.status == ArmyState.BattleStatus.DEPLOYMENT:
@@ -200,8 +221,7 @@ func _layout_units() -> void:
 			detail += " · ждёт приказа"
 		label.text = "%s\n%s" % [ArmyState.UNIT_NAMES[unit_id], detail]
 		_update_friendly_style(unit_id)
-		column += 1
-	column = 0
+	var column := 0
 	for unit_id: String in ENEMY_CELLS:
 		var unit: Dictionary = _army.enemy.get(unit_id, {})
 		var sprite: Control = _enemy_sprites[unit_id]
@@ -215,7 +235,30 @@ func _layout_units() -> void:
 		figures.modulate.a = 0.42 if routed else 1.0
 		_set_caption_style(label, Color("662e26"), Color("cc8570"))
 		column += 1
+	_layout_deployment_buttons()
 	_update_order_forecast()
+
+func _layout_deployment_buttons() -> void:
+	var deploying := _army.status == ArmyState.BattleStatus.DEPLOYMENT
+	for lane in range(_deployment_buttons.size()):
+		var button := _deployment_buttons[lane]
+		button.visible = deploying
+		if not deploying:
+			continue
+		var column_width := (size.x - 24.0) / 3.0
+		button.position = Vector2(18.0 + lane * column_width, size.y - DEPLOYMENT_BAR_HEIGHT)
+		button.size = Vector2(column_width - 12.0, DEPLOYMENT_BAR_HEIGHT - 6.0)
+		var current := _army.formation_lane(_selected_unit) == lane
+		var lane_name: String = ArmyState.LANE_NAMES[lane] if button.size.x >= 104.0 else ["Слева", "Центр", "Справа"][lane]
+		button.text = ("✓ " if current else "") + lane_name
+		button.disabled = current
+		var occupant := _army.unit_in_lane(lane)
+		if current:
+			button.tooltip_text = "Текущая позиция выбранного отряда"
+		elif occupant.is_empty():
+			button.tooltip_text = "Переставить выбранный отряд сюда"
+		else:
+			button.tooltip_text = "Поменять места с отрядом «%s»" % ArmyState.UNIT_NAMES[occupant]
 
 func _update_order_forecast() -> void:
 	_forecast_path.clear()
@@ -236,7 +279,7 @@ func _update_order_forecast() -> void:
 			_forecast_path = PackedVector2Array([_forecast_anchor.get_center(), _forecast_target.get_center()])
 		elif _forecast_kind in ["advance", "flank", "charge"]:
 			var origin := _forecast_anchor.position + Vector2(_forecast_anchor.size.x * 0.5, 0)
-			var destination := origin + _movement_offset(source, _forecast_kind)
+			var destination := origin + _movement_offset(source, _forecast_kind, str(forecast["target_id"]))
 			_forecast_path = PackedVector2Array([origin, destination])
 	_order_overlay.queue_redraw()
 
@@ -279,6 +322,11 @@ func _layout_group(group: Control, caption: Label, unit_id: String, count: int, 
 	group.size = Vector2(lane_width, sprites_height + CAPTION_HEIGHT)
 	var row_center := size.y * (0.72 if friendly else 0.23)
 	group.position = Vector2(18.0 + column * column_width, clampf(row_center - sprites_height * 0.5, 4.0, size.y - group.size.y - 6.0))
+	if _army.status == ArmyState.BattleStatus.DEPLOYMENT:
+		var row_height := (size.y - DEPLOYMENT_BAR_HEIGHT) * 0.5
+		sprites_height = minf(sprites_height, maxf(8.0, row_height - CAPTION_HEIGHT - 12.0))
+		group.size.y = sprites_height + CAPTION_HEIGHT
+		group.position.y = row_height * (1.5 if friendly else 0.5) - group.size.y * 0.5
 	caption.position = Vector2(0.0, sprites_height)
 	caption.size = Vector2(lane_width, CAPTION_HEIGHT)
 	caption.add_theme_font_size_override("font_size", 12 if lane_width < 112.0 else 14)
@@ -317,7 +365,7 @@ func _update_friendly_style(unit_id: String) -> void:
 	else:
 		_set_caption_style(caption, Color("1d352c"), Color("789985"))
 
-func _set_caption_style(caption: Label, background: Color, border: Color) -> void:
+func _frame_style(background: Color, border: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = background
 	style.border_color = border
@@ -325,7 +373,10 @@ func _set_caption_style(caption: Label, background: Color, border: Color) -> voi
 	style.set_corner_radius_all(6)
 	style.content_margin_left = 3
 	style.content_margin_right = 3
-	caption.add_theme_stylebox_override("normal", style)
+	return style
+
+func _set_caption_style(caption: Label, background: Color, border: Color) -> void:
+	caption.add_theme_stylebox_override("normal", _frame_style(background, border))
 
 func _select_unit(unit_id: String) -> void:
 	_selected_unit = unit_id

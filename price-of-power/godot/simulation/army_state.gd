@@ -11,6 +11,8 @@ const SURVIVING_DEFENDERS: int = 12
 const ENEMY_TARGET_ORDER := ["spears", "raiders", "bows"]
 
 const UNIT_NAMES: Dictionary = {"retinue": "Княжеская дружина", "archers": "Стрелки перевала", "cavalry": "Конные дозорные"}
+const STARTING_LANES := {"retinue": 0, "archers": 1, "cavalry": 2}
+const LANE_NAMES := ["Левый фланг", "Центр", "Правый фланг"]
 const ORDERS: Dictionary = {
 	"retinue": {"shield": "Сомкнуть щиты", "advance": "Наступать строем", "hold": "Удерживать рубеж"},
 	"archers": {"volley": "Прицельный залп", "suppress": "Подавляющий огонь", "withdraw": "Отойти за пехоту"},
@@ -18,13 +20,13 @@ const ORDERS: Dictionary = {
 }
 const ORDER_FORECASTS: Dictionary = {
 	"shield": {"kind": "hold", "movement": "Дружина держит строй и прикрывается щитами."},
-	"advance": {"kind": "advance", "target_id": "spears", "movement": "Короткое наступление прямо, затем возврат к строю."},
+	"advance": {"kind": "advance", "target_id": "spears", "movement": "Дружина идёт на врага в своём секторе или соседнем, если прямо впереди никого нет."},
 	"hold": {"kind": "hold", "target_id": "raiders", "movement": "Дружина остаётся на рубеже и встречает натиск."},
 	"volley": {"kind": "fire", "target_id": "spears", "movement": "Стрелки дают залп со своей позиции."},
 	"suppress": {"kind": "fire", "target_id": "bows", "movement": "Стрелки ведут огонь со своей позиции."},
 	"withdraw": {"kind": "hold", "movement": "На этот ход стрелки укрываются за пехотой."},
-	"flank": {"kind": "flank", "target_id": "bows", "movement": "Короткий выход по правому краю и возврат к строю."},
-	"charge": {"kind": "charge", "target_id": "spears", "movement": "Конница выходит вперёд и затем возвращается к строю."},
+	"flank": {"kind": "flank", "target_id": "bows", "movement": "Конница выходит по краю к цели и возвращается. Из центра сначала пробует правый край."},
+	"charge": {"kind": "charge", "target_id": "spears", "movement": "Конница разгоняется к намеченной цели и возвращается в строй."},
 	"reserve": {"kind": "hold", "movement": "Конница остаётся в резерве и восстанавливает боевой дух."}
 }
 
@@ -67,6 +69,27 @@ func deploy(unit_id: String, depth: int) -> bool:
 	friendly[unit_id]["depth"] = depth
 	return true
 
+func formation_lane(unit_id: String) -> int:
+	return clampi(int(friendly.get(unit_id, {}).get("lane", STARTING_LANES.get(unit_id, 0))), 0, LANE_NAMES.size() - 1)
+
+func unit_in_lane(lane: int) -> String:
+	for unit_id: String in UNIT_NAMES:
+		if friendly.has(unit_id) and formation_lane(unit_id) == lane:
+			return unit_id
+	return ""
+
+func redeploy(unit_id: String, lane: int) -> bool:
+	if status != BattleStatus.DEPLOYMENT or not friendly.has(unit_id) or lane < 0 or lane >= LANE_NAMES.size():
+		return false
+	var current := formation_lane(unit_id)
+	if lane == current:
+		return false
+	var other := unit_in_lane(lane)
+	if not other.is_empty():
+		friendly[other]["lane"] = current
+	friendly[unit_id]["lane"] = lane
+	return true
+
 func start_combat() -> bool:
 	if status != BattleStatus.DEPLOYMENT: return false
 	status = BattleStatus.FIGHTING
@@ -101,7 +124,7 @@ func order_forecast(unit_id: String, order_id: String = "") -> Dictionary:
 	if not _can_order(unit_id, order):
 		return {}
 	var forecast: Dictionary = ORDER_FORECASTS[order]
-	var target_id := _active_order_target(order)
+	var target_id := _active_order_target(unit_id, order)
 	var target: Dictionary = enemy.get(target_id, {})
 	return {
 		"title": ORDERS[unit_id][order],
@@ -116,13 +139,25 @@ static func order_target_id(order_id: String) -> String:
 	var forecast: Dictionary = ORDER_FORECASTS.get(order_id, {})
 	return str(forecast.get("target_id", ""))
 
-func _active_order_target(order_id: String) -> String:
+func _active_order_target(unit_id: String, order_id: String) -> String:
 	var preferred := order_target_id(order_id)
-	if preferred.is_empty() or _active_enemy_count(preferred) > 0:
-		return preferred
-	for unit_id: String in ENEMY_TARGET_ORDER:
-		if _active_enemy_count(unit_id) > 0:
-			return unit_id
+	if preferred.is_empty():
+		return ""
+	var lane := formation_lane(unit_id)
+	var priorities: Array = []
+	match order_id:
+		"advance":
+			priorities = [ENEMY_TARGET_ORDER[lane]]
+			if lane != 1:
+				priorities.append(ENEMY_TARGET_ORDER[1])
+		"flank":
+			priorities = ["spears", "bows"] if lane == 0 else ["bows", "spears"]
+		_:
+			priorities = [preferred]
+	priorities.append_array(ENEMY_TARGET_ORDER)
+	for target_id: String in priorities:
+		if _active_enemy_count(target_id) > 0:
+			return target_id
 	return ""
 
 func ready_to_resolve() -> bool:
@@ -149,7 +184,7 @@ func resolve_turn() -> bool:
 	var friendly_losses := {"retinue": 0, "archers": 0, "cavalry": 0}
 	var order_targets := {}
 	for unit_id: String in pending_orders:
-		order_targets[unit_id] = _active_order_target(str(pending_orders[unit_id]))
+		order_targets[unit_id] = _active_order_target(unit_id, str(pending_orders[unit_id]))
 	_apply_friendly_orders(enemy_losses, friendly_losses, order_targets)
 	_apply_enemy_response(friendly_losses)
 	for unit_id: String in friendly:

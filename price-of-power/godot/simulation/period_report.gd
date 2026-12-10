@@ -31,6 +31,7 @@ static func capture(state: WorldState) -> Dictionary:
 	if not state.period_report.is_empty() and not state.period_report.has("faction_reaction_counts"):
 		last_report_counts = POLITICAL_BRIEF.reaction_counts(state)
 	return {
+		"date": state.calendar.display_date(),
 		"metrics": _metrics(state),
 		"faction_reaction_counts": last_report_counts,
 		"report_count": state.story_timeline.reports.size(),
@@ -59,6 +60,9 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			changes.append({"id": key, "label": METRIC_LABELS[key], "before": prior_value, "after": after_value})
 	var notes: Array[String] = []
 	var next_steps: Array[String] = []
+	var urgent_steps: Array[String] = []
+	var followups: Array[String] = []
+	var decision_results: Array[String] = []
 	var priorities: Array[String] = []
 	var new_cases: Array[String] = []
 	var news: Array[String] = []
@@ -69,24 +73,34 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 	var grain_update := _opening_dispatch_highlight(state, str(before.get("opening_grain_dispatch", "")))
 	if not grain_update.is_empty():
 		priorities.append(grain_update)
+		decision_results.append(grain_update)
 	var cases := timeline.available_events(state.calendar.cycle)
 	if "granary_roof" in cases:
 		if state.calendar.cycle == timeline.deadline_cycle("granary_roof"):
 			var roof_warning := "Последний период для решения о протечке. Под угрозой и мешки, и бумаги зимнего обоза."
 			priorities.push_front(roof_warning)
+			urgent_steps.append(roof_warning)
 			notes.append(roof_warning)
 		else:
-			priorities.append("В старом амбаре вода добралась до мешков. Там же хранятся накладные зимнего обоза.")
+			var wet_granary := "В старом амбаре вода добралась до мешков. Там же хранятся накладные зимнего обоза."
+			priorities.append(wet_granary)
+			followups.append(wet_granary)
 	var relief := LOWLAND_RELIEF.tracking(state)
 	var relief_status := str(relief.get("status", ""))
 	if not relief_status.is_empty() and (relief_status != before.get("relief_status") or relief.get("stage") == "credit"):
 		if state.calendar.cycle == LOWLAND_RELIEF.FIRST_PERIOD and LOWLAND_RELIEF.first_stop_pending(state):
-			priorities.append("Новую доставку в дальние деревни можно обсудить с Мартой в амбарах.")
+			var relief_visit := "Новую доставку в дальние деревни можно обсудить с Мартой в амбарах."
+			priorities.append(relief_visit)
+			followups.append(relief_visit)
 		else:
 			priorities.append(relief_status)
+			if relief.get("stage") in ["weigh", "choose", "credit", "receipt"]:
+				followups.append(relief_status)
 	var payment_deadline := LOWLAND_RELIEF.payment_deadline(state)
 	if not payment_deadline.is_empty() and payment_deadline != before.get("payment_deadline", ""):
-		priorities.append("Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline])
+		var debt := "Вардан ждёт %d монет до %s включительно. Расчёт во дворе послов." % [LOWLAND_RELIEF.REPAYMENT, payment_deadline]
+		priorities.append(debt)
+		urgent_steps.append(debt)
 	var winter := WINTER_CONVOY.tracking(state)
 	var last_day := state.calendar.cycle == int(winter.get("deadline", 0))
 	var samuil_audience: bool = winter.get("stage") == "audience" and (before.get("winter_stage") != "audience" or last_day)
@@ -99,6 +113,10 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			tip = "На спасённой накладной зимнего обоза стоит подпись возчика. " + tip
 		notes.append(tip)
 		priorities.push_front(tip)
+		if last_day:
+			urgent_steps.push_front(tip)
+		else:
+			followups.push_front(tip)
 	elif winter.get("stage") == "waiting":
 		var tip := "Самуил согласился прийти в храм. Встреча — %s." % winter["meeting_date"]
 		notes.append(tip)
@@ -108,25 +126,34 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		notes.append(tip)
 		priorities.append(tip)
 	if roof_record.get("choice") == "neglected" and int(roof_record.get("cycle", 0)) == state.calendar.cycle:
-		priorities.push_front("Крыша амбара обвалилась. Намокшее зерно списали. Накладную зимнего обоза не вынесли.")
+		var damage := "Крыша амбара обвалилась. Намокшее зерно списали. Накладную зимнего обоза не вынесли."
+		priorities.push_front(damage)
+		decision_results.append(damage)
 	elif roof_record.get("followup_applied", false) and not before.get("roof_followup_applied", false):
 		var damage := "После нового дождя пришлось списать намокшее зерно. Спасённая накладная у Марека."
 		if state.facts.get("granary_roof") != "water_damage":
 			damage = "Зерно перенесли в сухое крыло амбара до нового дождя. Спасённая накладная у Марека."
 		priorities.insert(1 if samuil_audience or samuil_search else 0, damage)
+		decision_results.append(damage)
 	var witness_record: Dictionary = timeline.resolved.get(WINTER_CONVOY.WITNESS_EVENT, {})
 	if witness_record.get("choice") == "neglected" and int(witness_record.get("cycle", 0)) == state.calendar.cycle:
-		priorities.push_front("Самуил уехал. Накладная зимнего обоза у Марека, показаний возчика в деле нет.")
+		var departure := "Самуил уехал. Накладная зимнего обоза у Марека, показаний возчика в деле нет."
+		priorities.push_front(departure)
+		decision_results.append(departure)
 	var custody := _grain_custody_update(state, str(before.get("grain_custody", "")))
 	if not custody.is_empty():
 		priorities.append(custody)
+		decision_results.append(custody)
 	var grain_settlement := _grain_settlement_update(state)
 	if not grain_settlement.is_empty():
 		priorities.append(grain_settlement)
 		notes.append(grain_settlement)
+		decision_results.append(grain_settlement)
 	var family_record: Dictionary = timeline.resolved.get("family_warning", {})
 	if family_record.get("choice") == "neglected" and int(family_record.get("cycle", 0)) == state.calendar.cycle:
-		priorities.push_front("Адела увезла детей, не дождавшись распоряжения об охране. Ладе оставила записку.")
+		var moved_family := "Адела увезла детей, не дождавшись распоряжения об охране. Ладе оставила записку."
+		priorities.push_front(moved_family)
+		decision_results.push_front(moved_family)
 	var household := WITNESS_HOUSEHOLD.tracking(state)
 	var household_status := str(household.get("status", ""))
 	var household_changed: bool = not household_status.is_empty() and household_status != before.get("household_status", "")
@@ -142,13 +169,16 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			continue
 		has_secretary_case = true
 		var newly_open: bool = event_id not in before["cases"]
-		if newly_open or state.calendar.cycle == timeline.deadline_cycle(event_id):
+		var last_call := state.calendar.cycle == timeline.deadline_cycle(event_id)
+		if newly_open or last_call:
 			var step := _spring_case_step(state, event_id)
 			if not step.is_empty():
 				if event_id == "family_warning":
 					next_steps.push_front(step)
 				else:
 					next_steps.append(step)
+				if last_call:
+					urgent_steps.append(step)
 				if newly_open:
 					var title := str(timeline.contextual_definition(state, event_id)["title"])
 					notes.append("«%s». %s" % [title, step])
@@ -163,6 +193,8 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			notes.append(new_case)
 			if event_id != "granary_roof":
 				new_cases.append(new_case)
+				var contact := _case_location(state, event_id)
+				followups.append("%s %s" % [new_case, contact] if not contact.is_empty() else new_case)
 	var savva_visit := _savva_visit_update(state)
 	if not savva_visit.is_empty():
 		notes.append(savva_visit)
@@ -186,14 +218,18 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			elif topic.get("case_id") == CharacterConversations.VARDAN_COMPENSATION_CASE:
 				vardan_compensation = true
 				notes.append("Новый разговор. %s." % topic["label"])
-				priorities.append("Трое хозяев требуют возместить пропавший груз. Вардан ждёт во дворе послов.")
+				var compensation := "Трое хозяев требуют возместить пропавший груз. Вардан ждёт во дворе послов."
+				priorities.append(compensation)
+				followups.append(compensation)
 			else:
 				var new_topic := "Новый разговор. %s." % topic["label"]
 				notes.append(new_topic)
 				new_topics.append(new_topic)
 	if state.grain_crisis.stage == GrainCrisis.Stage.FINDINGS_READY and int(before["grain_stage"]) != GrainCrisis.Stage.FINDINGS_READY:
 		notes.append("Расследование недостачи завершено. Итоги доступны в управлении княжескими амбарами.")
-		priorities.append("В амбарах готов отчёт по выбранной вами проверке недостачи.")
+		var investigation := "В амбарах готов отчёт по выбранной вами проверке недостачи."
+		priorities.append(investigation)
+		decision_results.append(investigation)
 	if not income.is_empty():
 		var sources := PackedStringArray()
 		for label: String in income:
@@ -210,14 +246,21 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 			highlights.append(line)
 		if highlights.size() == MAX_HIGHLIGHTS:
 			break
+	var available_followups: Array[String] = []
+	for line: String in urgent_steps + next_steps + followups + new_topics:
+		if line not in available_followups:
+			available_followups.append(line)
 	return {
 		"cycle": state.calendar.cycle,
 		"date": state.calendar.display_date(),
+		"previous_date": str(before.get("date", "")),
 		"changes": changes,
 		"faction_reactions": POLITICAL_BRIEF.reactions_since(state, before["faction_reaction_counts"]),
 		"faction_reaction_counts": POLITICAL_BRIEF.reaction_counts(state),
 		"notes": notes,
 		"highlights": highlights,
+		"decision_results": decision_results,
+		"followups": available_followups,
 		"samuil_audience": samuil_audience,
 		"samuil_search": samuil_search,
 		"ruta_reply": household_changed and household.get("stage") == "reply",
@@ -226,6 +269,17 @@ static func build(state: WorldState, before: Dictionary, income: Dictionary = {}
 		"has_secretary_items": has_secretary_case or not topics.is_empty() or not timeline.unread_reports().is_empty() or state.campaign_outcome.generated,
 		"dismissed": false
 	}
+
+static func _case_location(state: WorldState, event_id: String) -> String:
+	var contact: Dictionary = CharacterConversations.STORY_EVENT_CONTACTS.get(event_id, {})
+	if contact.is_empty():
+		return ""
+	var person_id := str(contact.get("person_id", ""))
+	if state.conversations.case_for_story_event(person_id, state, event_id).is_empty():
+		return "Дело можно открыть в канцелярии."
+	var person := state.characters[person_id] as CharacterState
+	var location := str(LocationCatalog.DEFINITIONS[contact["location_id"]]["title"])
+	return "%s · %s." % [person.display_name, location]
 
 static func _spring_case_step(state: WorldState, event_id: String) -> String:
 	var last_period := state.calendar.cycle == state.story_timeline.deadline_cycle(event_id)

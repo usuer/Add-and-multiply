@@ -5,6 +5,9 @@ signal building_selected(building_id: StringName)
 
 const CAPITAL_TEXTURE: Texture2D = preload("res://assets/art/arden_capital.png")
 const MAP_SIZE := Vector2(1586, 992)
+const ZOOM_LIMIT := 2.2
+const WHEEL_STEP := 1.07
+const BUTTON_STEP := 1.17
 const HOTSPOTS: Dictionary = {
 	"castle": {"title": "Замок", "position": Vector2(365, 205)},
 	"embassy": {"title": "Двор послов", "position": Vector2(345, 430)},
@@ -25,10 +28,13 @@ var _view_size: Vector2 = Vector2.ZERO
 var _dragging: bool = false
 var _last_pointer: Vector2
 var _focus_tween: Tween
+var _zoom_in: Button
+var _zoom_out: Button
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_default_cursor_shape = Control.CURSOR_DRAG
 	map_root = Control.new()
 	map_root.size = MAP_SIZE
 	map_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -44,10 +50,11 @@ func _ready() -> void:
 		var hotspot: Dictionary = HOTSPOTS[building_id]
 		var button := Button.new()
 		button.text = "◆  %s" % hotspot["title"]
-		button.position = hotspot["position"] - Vector2(72, 23)
-		button.size = Vector2(144, 46)
+		button.position = hotspot["position"] - Vector2(82, 25)
+		button.size = Vector2(164, 50)
 		button.pivot_offset = button.size * 0.5
-		button.add_theme_font_size_override("font_size", 15)
+		button.add_theme_font_size_override("font_size", 17)
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		button.add_theme_color_override("font_color", Color("f5e7ba"))
 		button.add_theme_color_override("font_hover_color", Color("fff4cf"))
 		_style_marker(button, building_id in _tracked_locations)
@@ -58,7 +65,43 @@ func _ready() -> void:
 		button.mouse_exited.connect(_animate_marker.bind(button, 1.0))
 		map_root.add_child(button)
 		_markers[building_id] = button
+	_create_view_controls()
 	call_deferred("_fit_map")
+
+func _create_view_controls() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "MapViewControls"
+	panel.add_theme_stylebox_override("panel", _marker_style(Color("122620"), Color("7c7d5d"), 1))
+	add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.offset_left = -192.0
+	panel.offset_top = -52.0
+	panel.offset_right = -12.0
+	panel.offset_bottom = -12.0
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	panel.add_child(row)
+	_zoom_out = _view_button(row, "−", "Отдалить карту", func(): _zoom_at(1.0 / BUTTON_STEP, size * 0.5))
+	_view_button(row, "Обзор", "Показать весь город", reset_overview)
+	_zoom_in = _view_button(row, "+", "Приблизить карту", func(): _zoom_at(BUTTON_STEP, size * 0.5))
+	_update_view_controls()
+
+func _view_button(row: HBoxContainer, caption: String, hint: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.tooltip_text = hint
+	button.custom_minimum_size = Vector2(36, 36)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.pressed.connect(action)
+	row.add_child(button)
+	return button
+
+func _update_view_controls() -> void:
+	if _zoom_in == null:
+		return
+	_zoom_out.disabled = is_equal_approx(_zoom_factor, 1.0)
+	_zoom_in.disabled = is_equal_approx(_zoom_factor, ZOOM_LIMIT)
 
 func update_conversation_markers(topics: Array[Dictionary]) -> void:
 	var hints: Dictionary = {}
@@ -145,13 +188,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
 		if mouse.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and mouse.pressed:
-			hold_view()
-			var old_scale := _current_scale()
-			_zoom_factor = clampf(_zoom_factor * (1.08 if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 0.92), 1.0, 2.2)
-			var new_scale := _current_scale()
-			var local_anchor := (mouse.position - map_root.position) / old_scale
-			map_root.position = mouse.position - local_anchor * new_scale
-			_apply_transform(true)
+			_zoom_at(WHEEL_STEP if mouse.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / WHEEL_STEP, mouse.position)
 			accept_event()
 		elif mouse.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
 			hold_view()
@@ -164,6 +201,17 @@ func _gui_input(event: InputEvent) -> void:
 		_last_pointer = motion.position
 		_apply_transform()
 		accept_event()
+
+func _zoom_at(multiplier: float, anchor: Vector2) -> void:
+	hold_view()
+	var old_scale := _current_scale()
+	_zoom_factor = clampf(_zoom_factor * multiplier, 1.0, ZOOM_LIMIT)
+	var new_scale := _current_scale()
+	if is_equal_approx(old_scale, new_scale):
+		return
+	var local_anchor := (anchor - map_root.position) / old_scale
+	map_root.position = anchor - local_anchor * new_scale
+	_apply_transform(true)
 
 func _fit_map() -> void:
 	if size.x <= 1.0 or size.y <= 1.0: return
@@ -191,6 +239,7 @@ func _apply_transform(fit_overview_markers: bool = false) -> void:
 			position_to_apply = _keep_bounds_visible(bounds, position_to_apply, scale_value)
 	map_root.scale = Vector2.ONE * scale_value
 	map_root.position = _clamped_position(position_to_apply, scale_value)
+	_update_view_controls()
 
 func _keep_bounds_visible(bounds: Rect2, position_to_apply: Vector2, scale_value: float) -> Vector2:
 	var padding := Vector2(6.0, 6.0)
@@ -214,7 +263,8 @@ func hold_view() -> void:
 	if _focus_tween != null:
 		_focus_tween.kill()
 		_focus_tween = null
-		_zoom_factor = clampf(map_root.scale.x / _base_scale, 1.0, 2.2)
+		_zoom_factor = clampf(map_root.scale.x / _base_scale, 1.0, ZOOM_LIMIT)
+		_update_view_controls()
 	_dragging = false
 
 func restore_marker_focus(location_id: String) -> bool:
@@ -239,6 +289,7 @@ func reset_overview() -> void:
 func _animate_view(target_position: Vector2, target_scale: float) -> void:
 	hold_view()
 	_zoom_factor = target_scale / _base_scale
+	_update_view_controls()
 	_focus_tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	_focus_tween.tween_property(map_root, "scale", Vector2.ONE * target_scale, 0.38)
 	_focus_tween.parallel().tween_property(map_root, "position", _clamped_position(target_position, target_scale), 0.38)

@@ -57,12 +57,20 @@ func _run() -> void:
 		await process_frame
 		await process_frame
 	_press_key(KEY_ESCAPE)
-	if app.get("pause_overlay").visible:
-		failures.append("Escape не должен открывать меню позади вступления")
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if not app.get("pause_overlay").visible or app.get("pause_save_button").is_visible_in_tree():
+		failures.append("Вступление должно открывать меню по Escape, помечая несохранённый пролог")
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if app.get("pause_overlay").visible or not app.get("intro_overlay").visible:
+		failures.append("Выход из меню должен вернуть к тому же кадру пролога")
 	await _check_playable_prologue(app)
 	app.call("_close_secretary")
 	await process_frame
 	await _check_opening_map_interface(app)
+	await _check_map_view_controls(app)
 	_check_header(app, "при запуске")
 	app.call("_show_pause_menu")
 	await process_frame
@@ -132,9 +140,8 @@ func _run() -> void:
 	app.call("_close_location_scene")
 	var state: WorldState = app.get("state") as WorldState
 	var advance := app.get("advance_button") as Button
-	_click(advance.get_global_rect().get_center())
-	if state.calendar.cycle != 1 or not app.get("secretary_panel").visible:
-		failures.append("До подписания первого решения переход должен открывать дело без смены даты")
+	if advance.is_visible_in_tree():
+		failures.append("До подписания первых распоряжений на карте ещё не должно быть перехода периода")
 	app.call("_close_secretary")
 	var guide := app.get("guide_button") as Button
 	await process_frame
@@ -215,8 +222,7 @@ func _run() -> void:
 	await _check_new_campaign_confirmation(app)
 	app.call("_on_illustrated_building_selected", &"castle")
 	app.call("_open_character_dialogue", "spouse")
-	app.call("_on_new_campaign")
-	app.call("_on_new_campaign")
+	app.call("_start_new_campaign")
 	if location.visible or location.get("dialogue_layer").visible or app.get("modal_shade").visible:
 		failures.append("Новая кампания должна закрывать окна и разговоры предыдущей")
 	await _check_skipped_prologue_evidence(app)
@@ -358,8 +364,7 @@ func _check_skipped_prologue_evidence(app: Node) -> void:
 	if bool(fresh.facts.get("father_warned_of_traitor", false)) or fresh.state_treasury != state_funds \
 		or fresh.family_treasury != family_funds or int(fresh.resources["grain"]) != grain:
 		failures.append("Пропуск до чтения книги не должен выдавать её сведения или списывать средства")
-	app.call("_on_new_campaign")
-	app.call("_on_new_campaign")
+	app.call("_start_new_campaign")
 	await process_frame
 	var next := intro.get("next_button") as Button
 	_click(next.get_global_rect().get_center())
@@ -468,6 +473,12 @@ func _check_period_report(app: Node, state: WorldState, advance: Button) -> void
 	_collect_visible_label_text(overlay, compact)
 	if highlights.is_empty() or highlights.size() > 3 or not str(compact).contains(str(highlights[0])):
 		failures.append("В сводке должны оставаться только главные события перехода")
+	var report_scroll := overlay.get("scroll") as ScrollContainer
+	var report_body := overlay.get("content") as VBoxContainer
+	var last_line := report_body.get_child(-1) as Control
+	var body_bottom := report_scroll.get_global_rect().end.y - report_scroll.get_theme_stylebox("panel").get_margin(SIDE_BOTTOM)
+	if last_line.get_global_rect().end.y > body_bottom + 1.0 or report_scroll.get_v_scroll_bar().is_visible_in_tree():
+		failures.append("Краткая сводка должна целиком показывать последнюю строку с переносами")
 	if str(compact).contains("Изменения при переходе"):
 		failures.append("Таблица показателей должна быть скрыта в краткой сводке")
 	if await _expand_period_details(overlay):
@@ -601,6 +612,32 @@ func _check_fresh_opening_wizard(app: Node) -> void:
 	if not root.get_visible_rect().encloses((app.get("secretary_panel") as Control).get_global_rect()) \
 		or (app.get("secretary_scroll") as ScrollContainer).get_h_scroll_bar().visible:
 		failures.append("Первый шаг должен помещаться в поддерживаемом окне без прокрутки вправо")
+
+func _check_map_view_controls(app: Node) -> void:
+	var city := app.get("illustrated_map") as Control
+	var controls := city.get_node("MapViewControls") as Control
+	var plus := _find_button(controls, "+")
+	var minus := _find_button(controls, "−")
+	var overview := _find_button(controls, "Обзор")
+	if plus == null or minus == null or overview == null or not city.get_global_rect().encloses(controls.get_global_rect()):
+		failures.append("Масштаб и обзор должны быть доступны на самой карте")
+		return
+	var view := city.get("map_root") as Control
+	var base := view.scale
+	_click(plus.get_global_rect().get_center())
+	await process_frame
+	if view.scale.x <= base.x or minus.disabled:
+		failures.append("Приближение с карты должно увеличить масштаб и открыть отдаление")
+	_click(minus.get_global_rect().get_center())
+	await process_frame
+	if not view.scale.is_equal_approx(base):
+		failures.append("Равное увеличение и уменьшение должны вернуть исходный масштаб")
+	_click(plus.get_global_rect().get_center())
+	await process_frame
+	_click(overview.get_global_rect().get_center())
+	await process_frame
+	if not view.scale.is_equal_approx(base) or not view.get_global_rect().encloses(city.get_global_rect()):
+		failures.append("Обзор должен восстановить начальный масштаб, сохранив карту до краёв окна")
 
 func _check_opening_sequence(app: Node) -> void:
 	var body := app.get("secretary_case_body") as Control
@@ -741,7 +778,7 @@ func _check_opening_family_guide(app: Node, state: WorldState) -> void:
 	_collect_visible_label_text(body, labels)
 	var briefing := "\n".join(labels)
 	if not app.get("secretary_panel").visible or str(app.get("secretary_page")) != "opening_conversation" \
-		or not briefing.contains(state.opening_followup.title + " · Лада") \
+		or app.get("secretary_title").text != state.opening_followup.title or not app.get("secretary_introduction").text.contains("Лада") \
 		or not briefing.contains("ближайшим деревням") or not briefing.contains("В зимней книге"):
 		failures.append("Подсказка должна сразу открывать первый разговор с Ладой о помощи деревням и пропавшем обозе")
 	if state.opening_followup.status != OpeningFollowup.Status.AVAILABLE or not state.opening_followup.chosen_response.is_empty() \
@@ -3032,11 +3069,11 @@ func _check_autumn_compact_choices(app: Node, terms: Dictionary) -> void:
 	var chapter := app.get("state") as WorldState
 	if AUTUMN_COUNCIL.week(chapter) == 2 and (main_date == null or not main_date.text.contains("2-я неделя сентября")):
 		failures.append("Заголовок карты должен сохранять дату второй недели сентября после перехода и загрузки")
-	for field: String in ["exit_button", "menu_button"]:
+	for field: String in ["cases_button", "menu_button"]:
 		var header_button := app.get(field) as Button
 		if header_button == null or not header_button.is_visible_in_tree() \
 			or not root.get_visible_rect().encloses(header_button.get_global_rect()):
-			failures.append("Выход и меню должны оставаться в границах минимального окна после перехода осенней недели")
+			failures.append("Канцелярия и меню должны помещаться в минимальном окне после перехода осенней недели")
 	if not root.get_visible_rect().encloses(panel.get_global_rect()) \
 		or not panel.get_global_rect().encloses(scroll.get_global_rect()) or scroll.get_h_scroll_bar().visible:
 		failures.append("Осеннее дело и его прокрутка должны помещаться в минимальном поддерживаемом окне 1024×700")
@@ -5539,15 +5576,17 @@ func _check_policy_cards(app: Node) -> void:
 func _check_header(app: Node, stage: String) -> void:
 	var visible_rect := root.get_visible_rect()
 	var buttons: Array[Button] = []
-	for caption in ["Дела секретаря", "Завершить период", "Новая", "Сохр.", "Загр.", "Выход", "Меню"]:
-		var button := _find_button(app, caption)
+	for field: String in ["cases_button", "advance_button", "menu_button"]:
+		var button := app.get(field) as Button
 		if button == null:
-			failures.append("Нет кнопки «%s» %s" % [caption, stage])
+			failures.append("Нет кнопки %s %s" % [field, stage])
+			continue
+		if field == "advance_button" and not button.visible:
 			continue
 		buttons.append(button)
 		var rect := button.get_global_rect()
 		if not button.visible or not visible_rect.encloses(rect):
-			failures.append("Кнопка «%s» вышла за экран %s: %s" % [caption, stage, rect])
+			failures.append("Кнопка «%s» вышла за экран %s: %s" % [button.text, stage, rect])
 	for index in range(buttons.size() - 1):
 		if buttons[index].get_global_rect().intersects(buttons[index + 1].get_global_rect()):
 			failures.append("Кнопки «%s» и «%s» пересекаются %s" % [buttons[index].text, buttons[index + 1].text, stage])
@@ -5558,52 +5597,53 @@ func _check_header(app: Node, stage: String) -> void:
 			failures.append("Задача должна полностью помещаться под картой %s" % stage)
 
 func _check_exit_confirmation(app: Node) -> void:
-	app.call("_on_exit_requested")
-	var button := app.get("exit_button") as Button
-	if not bool(app.get("exit_confirmation")) or button == null or button.text != "Точно?":
-		failures.append("Первое нажатие выхода должно запрашивать подтверждение, а не закрывать игру")
-	app.call("_cancel_exit_confirmation")
-	if bool(app.get("exit_confirmation")) or button.text != "Выход":
-		failures.append("Отмена подтверждения должна возвращать обычную кнопку выхода")
-	app.call("_on_exit_requested")
-	await create_timer(1.6).timeout
-	app.call("_cancel_exit_confirmation")
-	app.call("_on_exit_requested")
-	await create_timer(2.6).timeout
-	if not bool(app.get("exit_confirmation")):
-		failures.append("Истёкшее подтверждение выхода не должно отменять следующее раньше срока")
-	app.call("_cancel_exit_confirmation")
-
-func _check_new_campaign_confirmation(app: Node) -> void:
+	app.call("_show_pause_menu")
+	await process_frame
+	var button := app.get("pause_exit_button") as Button
+	_click(button.get_global_rect().get_center())
+	await process_frame
+	var actions := app.get("pause_slots") as Control
+	var confirm := _find_button(actions, "Сохранить и выйти")
+	var cancel := _find_button(actions, "← В меню")
+	if not actions.visible or confirm == null or cancel == null or not cancel.has_focus():
+		failures.append("Выход из меню должен открывать подтверждение с фокусом на безопасной отмене")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
-	var new_button := _find_button(app, "Новая")
+	if actions.visible or not button.is_visible_in_tree():
+		failures.append("Escape должен вернуть к обычному меню из подтверждения выхода")
+	app.call("_hide_pause_menu")
+
+func _check_new_campaign_confirmation(app: Node) -> void:
+	app.call("_show_pause_menu")
+	await process_frame
+	var new_button := app.get("pause_new_button") as Button
 	if new_button == null or not new_button.is_visible_in_tree():
-		failures.append("Кнопка новой кампании должна быть доступна на карте")
+		failures.append("Новая кампания должна быть доступна из меню")
 		return
 	var old := app.get("state") as WorldState
 	_click(new_button.get_global_rect().get_center())
 	await process_frame
-	if not bool(app.get("new_campaign_confirmation")) or app.get("state") != old:
-		failures.append("Первое нажатие новой кампании должно ждать подтверждения")
+	var actions := app.get("pause_slots") as Control
+	var cancel := _find_button(actions, "← В меню")
+	if not actions.visible or cancel == null or not cancel.has_focus() or app.get("state") != old:
+		failures.append("Перед началом новой кампании нужен экран подтверждения с безопасной отменой")
 		return
-	_click((app.get("menu_button") as Button).get_global_rect().get_center())
-	await process_frame
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
-	if bool(app.get("new_campaign_confirmation")):
-		failures.append("После открытия другого меню подтверждение новой кампании должно отменяться")
+	if actions.visible or app.get("state") != old:
+		failures.append("Escape должен отменить новую кампанию и сохранить текущую")
 	_click(new_button.get_global_rect().get_center())
 	await process_frame
-	if app.get("state") != old or not bool(app.get("new_campaign_confirmation")):
-		failures.append("После возврата из меню первое нажатие новой кампании не должно начинать заново")
+	var confirm := _find_button(actions, "Начать новую кампанию")
+	if confirm == null or not confirm.is_visible_in_tree() or app.get("state") != old:
+		failures.append("Вернувшись к новой кампании, игрок должен видеть отдельное явное подтверждение")
 		return
-	_click(new_button.get_global_rect().get_center())
+	_click(confirm.get_global_rect().get_center())
 	await process_frame
 	if app.get("state") == old or not (app.get("intro_overlay") as Control).visible:
-		failures.append("Два последовательных нажатия должны открывать пролог новой кампании")
+		failures.append("Подтверждение новой кампании должно закрывать меню и открывать вступление")
 
 func _check_pause_menu(app: Node) -> void:
 	var overlay := app.get("pause_overlay") as Control
@@ -5612,7 +5652,7 @@ func _check_pause_menu(app: Node) -> void:
 		failures.append("Игровое меню должно открываться поверх игры")
 	if panel == null or not root.get_visible_rect().encloses(panel.get_global_rect()):
 		failures.append("Игровое меню должно полностью помещаться на минимальном экране")
-	for caption in ["Продолжить", "Сохранить кампанию", "Загрузить сохранение", "На весь экран", "Звук:", "Сохранить и выйти"]:
+	for caption in ["Продолжить", "Сохранить кампанию", "Загрузить сохранение", "Новая кампания", "На весь экран", "Звук:", "Сохранить и выйти"]:
 		if _find_button(overlay, caption) == null:
 			failures.append("В игровом меню нет действия «%s»" % caption)
 	var sound_before := bool(app.get("sound_enabled"))

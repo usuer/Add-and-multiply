@@ -91,6 +91,36 @@ build_project_zip() {
   check_launch --path "$extracted"
 }
 
+build_macos() {
+  local archive="$release_dir/Price-of-Power-macOS.zip"
+  local extracted="$release_dir/macos-app"
+  local pack="$release_dir/macos-app.pck"
+  if ! command -v python3 >/dev/null; then
+    printf 'Python 3 is required to verify the macOS export.\n' >&2
+    return 1
+  fi
+  if ! godot --headless --path "$project_dir" --export-release "macOS" "$archive"; then
+    printf 'macOS export failed. Check whether macos.zip is installed for this Godot version.\n' >&2
+    return 1
+  fi
+  printf '%s\n' \
+    'ЦЕНА ВЛАСТИ — MAC' \
+    '' \
+    'Распакуйте архив целиком. В нём универсальное приложение для Apple Silicon и Intel.' \
+    'Пакет предназначен для локальной проверки и подписан встроенной подписью ad hoc.' \
+    'Для публичной загрузки используйте выпуск с подписью Developer ID и нотарификацией Apple.' \
+    'Лицензия движка и уведомления о библиотеках приложены в LICENSE-Godot.txt и NOTICE-Godot.txt.' \
+    > "$release_dir/README-RU.txt"
+  zip -q -j "$archive" "$release_dir/README-RU.txt" "$project_dir/licenses/LICENSE-Godot.txt" "$project_dir/licenses/NOTICE-Godot.txt"
+  python3 "$repo_root/scripts/verify_macos_app.py" "$archive" --extract-pack "$pack"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    unzip -q "$archive" -d "$extracted"
+    local apps=("$extracted"/*.app)
+    codesign --verify --deep --strict "${apps[0]}"
+  fi
+  check_launch --main-pack "$pack"
+}
+
 publish_files() {
   local filename
   for filename in "$@"; do
@@ -119,12 +149,7 @@ case "${1:-}" in
     publish_files Price-of-Power-Mac.pck
     ;;
   --macos)
-    macos_zip="$release_dir/Price-of-Power-macOS.zip"
-    godot --headless --path "$project_dir" --export-release "macOS" "$macos_zip"
-    zip -q -j "$macos_zip" "$project_dir/licenses/LICENSE-Godot.txt" "$project_dir/licenses/NOTICE-Godot.txt"
-    unzip -tq "$macos_zip"
-    unzip -p "$macos_zip" '*.app/Contents/Resources/*.pck' > "$release_dir/macos-app.pck"
-    check_launch --main-pack "$release_dir/macos-app.pck"
+    build_macos
     publish_files Price-of-Power-macOS.zip
     ;;
   "")

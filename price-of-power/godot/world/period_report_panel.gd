@@ -11,6 +11,7 @@ var map_followup_button: Button
 var details_button: Button
 var panel: PanelContainer
 var date_label: Label
+var preview_changes: Label
 var pager: HBoxContainer
 var followup_actions: HBoxContainer
 var page_label: Label
@@ -18,9 +19,9 @@ var previous_button: Button
 var next_button: Button
 var scroll: ScrollContainer
 var content: VBoxContainer
-var preferred_height: float = 250.0
 var _current_report: Dictionary = {}
 var _details_open := false
+var _showing_archive := false
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -37,6 +38,7 @@ func _ready() -> void:
 	panel = PanelContainer.new()
 	panel.name = "PeriodReportCard"
 	panel.add_theme_stylebox_override("panel", _panel_style())
+	panel.minimum_size_changed.connect(_layout_panel, CONNECT_DEFERRED)
 	add_child(panel)
 	var pad := MarginContainer.new()
 	for side in ["left", "top", "right", "bottom"]:
@@ -50,6 +52,7 @@ func _ready() -> void:
 	heading.add_theme_font_size_override("font_size", 25)
 	column.add_child(heading)
 	date_label = Label.new()
+	date_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	date_label.add_theme_color_override("font_color", Color("dbbf83"))
 	column.add_child(date_label)
 	pager = HBoxContainer.new()
@@ -65,6 +68,11 @@ func _ready() -> void:
 	next_button = _action("NextPeriod", "Позже →", func(): archive_step_requested.emit(1))
 	pager.add_child(next_button)
 	column.add_child(HSeparator.new())
+	preview_changes = Label.new()
+	preview_changes.name = "PeriodReportChangesPreview"
+	preview_changes.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	preview_changes.add_theme_color_override("font_color", Color("dbbf83"))
+	column.add_child(preview_changes)
 
 	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -75,6 +83,7 @@ func _ready() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 8)
 	scroll.add_child(content)
+	content.minimum_size_changed.connect(_layout_panel, CONNECT_DEFERRED)
 
 	followup_actions = HBoxContainer.new()
 	followup_actions.add_theme_constant_override("separation", 8)
@@ -89,7 +98,7 @@ func _ready() -> void:
 	column.add_child(actions)
 	details_button = _action("PeriodReportDetails", "Подробнее", _toggle_details)
 	actions.add_child(details_button)
-	close_button = _action("PeriodReportClose", "Продолжить", func(): dismiss_requested.emit())
+	close_button = _action("PeriodReportClose", "Закрыть сводку", func(): dismiss_requested.emit())
 	actions.add_child(close_button)
 	resized.connect(_layout_panel)
 	_layout_panel()
@@ -99,7 +108,10 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 		return
 	_current_report = report
 	_details_open = false
+	_showing_archive = page < total
 	date_label.text = str(report.get("date", ""))
+	var previous_date := str(report.get("previous_date", ""))
+	date_label.tooltip_text = "До перехода: %s" % previous_date if not previous_date.is_empty() else ""
 	pager.visible = total > 1
 	page_label.text = "%d / %d" % [page, total]
 	previous_button.disabled = page <= 1
@@ -111,8 +123,8 @@ func show_report(report: Dictionary, page: int, total: int, campaign_finished: b
 	if campaign_finished:
 		secretary_button.text = "Читать эпилог"
 	followup_actions.visible = map_followup_button.visible or secretary_button.visible
-	details_button.visible = not (report.get("notes", []) as Array).is_empty() or not (report.get("changes", []) as Array).is_empty() \
-		or not (report.get("faction_reactions", []) as Array).is_empty()
+	details_button.visible = ["notes", "changes", "faction_reactions", "decision_results", "followups"].any(func(key: String) -> bool:
+		return not (report.get(key, []) as Array).is_empty())
 	visible = true
 	_render_content()
 	_update_focus()
@@ -130,30 +142,51 @@ func _render_content() -> void:
 	var notes: Array = _current_report.get("notes", [])
 	var changes: Array = _current_report.get("changes", [])
 	var reactions: Array = _current_report.get("faction_reactions", [])
-	var pager_height := 52.0 if pager.visible else 0.0
+	var results: Array = _current_report.get("decision_results", [])
+	var followups: Array = _current_report.get("followups", [])
+	preview_changes.visible = not _details_open and not changes.is_empty()
 	if _details_open:
+		_add_changes(changes)
+		_add_notes("К чему привели решения", results)
+		_add_notes(_followup_heading(), followups)
 		if not notes.is_empty():
-			_add_heading("Донесения и расчёты")
-			for value in notes:
-				_add_note("•  " + str(value))
+			var remaining := notes.filter(func(value: Variant) -> bool: return value not in results and value not in followups)
+			_add_notes("Донесения и расчёты", remaining)
 		if not reactions.is_empty():
 			_add_heading("Реакции в княжестве")
 			for reaction: Dictionary in reactions:
 				_add_note("%s · %s" % [reaction["title"], reaction["reason"]])
-		_add_changes(changes)
-		preferred_height = clampf(210.0 + pager_height + changes.size() * 27.0 + (notes.size() + reactions.size()) * 55.0, 285.0, 510.0)
 	else:
-		var highlights: Array = _current_report.get("highlights", [])
-		if not _current_report.has("highlights"):
-			highlights = _legacy_highlights(notes)
-		if highlights.is_empty():
-			_add_note("Период прошёл спокойно.")
-		else:
-			for value in highlights:
-				_add_note("•  " + str(value))
-		preferred_height = 252.0 + pager_height + highlights.size() * 43.0
+		_render_summary(notes, results, followups)
+		var preview := PackedStringArray()
+		for change: Dictionary in changes.slice(0, 3):
+			preview.append("%s %+d" % [change["label"], int(change["after"]) - int(change["before"])])
+		preview_changes.text = "При переходе  ·  " + "  ·  ".join(preview) if not preview.is_empty() else ""
 	_layout_panel()
 	scroll.set_deferred("scroll_vertical", 0)
+
+func _render_summary(notes: Array, results: Array, followups: Array) -> void:
+	if not _current_report.has("highlights"):
+		var legacy := _legacy_highlights(notes)
+		if legacy.is_empty():
+			_add_note("Срочных новостей за этот период нет.")
+		else:
+			_add_notes("Что произошло", legacy)
+		return
+	var highlights: Array = _current_report.get("highlights", [])
+	var important_results := results.slice(0, 1)
+	var important_followups := followups.slice(0, 2)
+	var other := highlights.filter(func(value: Variant) -> bool:
+		return value not in results and not followups.any(func(tip: Variant) -> bool: return str(tip).begins_with(str(value))))
+	other = other.slice(0, 3 - important_results.size() - important_followups.size())
+	_add_notes("К чему привели решения", important_results)
+	_add_notes(_followup_heading(), important_followups)
+	_add_notes("Что произошло", other)
+	if content.get_child_count() == 0:
+		_add_note("Срочных новостей за этот период нет.")
+
+func _followup_heading() -> String:
+	return "Какие дела ждали ответа" if _showing_archive else "Куда дальше"
 
 func _legacy_highlights(notes: Array) -> Array[String]:
 	var result: Array[String] = []
@@ -175,6 +208,13 @@ func _add_note(caption: String) -> void:
 	note.text = caption
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	content.add_child(note)
+
+func _add_notes(title: String, notes: Array) -> void:
+	if notes.is_empty():
+		return
+	_add_heading(title)
+	for value: Variant in notes:
+		_add_note(str(value))
 
 func _add_changes(changes: Array) -> void:
 	if changes.is_empty():
@@ -206,6 +246,7 @@ func _add_heading(caption: String) -> void:
 	var heading := Label.new()
 	heading.text = caption
 	heading.add_theme_font_size_override("font_size", 18)
+	heading.add_theme_color_override("font_color", Color("dbbf83"))
 	content.add_child(heading)
 
 func _action(node_name: String, caption: String, callback: Callable) -> Button:
@@ -236,10 +277,15 @@ func _update_focus() -> void:
 		button.focus_neighbor_bottom = next
 
 func _layout_panel() -> void:
-	var followup_height := followup_actions.get_combined_minimum_size().y + 10.0 if followup_actions.visible else 0.0
-	var target := Vector2(minf(640.0, maxf(0.0, size.x - 32.0)), minf(preferred_height + followup_height, maxf(0.0, size.y - 32.0)))
-	panel.size = target
-	panel.position = (size - target) * 0.5
+	if not visible:
+		return
+	var available := (size - Vector2(32.0, 32.0)).max(Vector2.ZERO)
+	var height_limit := minf(610.0, available.y) if _details_open else available.y
+	var chrome_height := panel.get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
+	var text_height := content.get_combined_minimum_size().y + scroll.get_theme_stylebox("panel").get_minimum_size().y
+	var wanted_height := ceilf(chrome_height + text_height)
+	panel.size = Vector2(minf(640.0, available.x), clampf(wanted_height, minf(250.0, height_limit), height_limit))
+	panel.position = (size - panel.size) * 0.5
 
 func _on_shade_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
