@@ -58,6 +58,14 @@ const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
 const OCTOBER_FIRST_FROST := preload("res://simulation/october1249_shelter.gd")
 const OCTOBER_RESERVE_HEARING := preload("res://simulation/october1249_hearing.gd")
 const OCTOBER_WINTER_COMMITMENT := preload("res://simulation/october1249_winter.gd")
+const NOVEMBER_1249_SUPPLY := preload("res://simulation/november1249_supply.gd")
+const NOVEMBER_1249_LODGING := preload("res://simulation/november1249_lodging.gd")
+const NOVEMBER_1249_HEARING := preload("res://simulation/november1249_hearing.gd")
+const NOVEMBER_1249_SMOKE := preload("res://simulation/november1249_smoke.gd")
+const DECEMBER_1249_FUEL := preload("res://simulation/december1249_fuel.gd")
+const DECEMBER_1249_BREAD := preload("res://simulation/december1249_bread.gd")
+const DECEMBER_1249_TESTIMONY := preload("res://simulation/december1249_testimony.gd")
+const DECEMBER_1249_YEAR_END := preload("res://simulation/december1249_year_end.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
@@ -193,7 +201,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_july_obligations(result, state.facts)
 	_add_august_obligations(result, state.facts)
 	_add_september1249_obligations(result, state.facts)
-	_add_october1249_obligations(result, state.facts)
+	_add_october1249_obligations(result, state)
+	_add_november1249_obligations(result, state.facts)
+	_add_december1249_obligations(result, state.facts)
 	return result
 
 static func _add_november_obligations(result: Array[Dictionary], state: WorldState) -> void:
@@ -701,10 +711,11 @@ static func _add_september1249_obligations(result: Array[Dictionary], facts: Dic
 			text += " Срок возврата назначен на четвёртую неделю октября."
 	result.append({"title": "Семена, выданные в долг", "text": text})
 
-static func _add_october1249_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+static func _add_october1249_obligations(result: Array[Dictionary], state: WorldState) -> void:
+	var facts := state.facts
 	var reserve: Dictionary = facts.get(OCTOBER_RESERVE.FACT, {})
 	var winter: Dictionary = facts.get(OCTOBER_WINTER_COMMITMENT.FACT, {})
-	var sealed := int(winter.get("winter_reserved_remaining", reserve.get("winter_reserved", 0)))
+	var sealed := state.winter_grain_remaining()
 	if sealed > 0:
 		result.append({"title": "Зерно под зимней печатью",
 			"text": "В отдельном отсеке под зимней печатью %s. Эти меры не входят в свободный запас." % RESOURCE_PRICE.caption({"grain": sealed})})
@@ -728,12 +739,81 @@ static func _add_october1249_obligations(result: Array[Dictionary], facts: Dicti
 			housing_duty = "Место на зиму ещё нужно для %s." % _family_count(pending)
 			if temporary > 0:
 				housing_duty += " Приход давал временное место для %s. Записи о продлении нет." % _family_count(temporary)
-	if not housing_duty.is_empty():
+	if not housing_duty.is_empty() and not facts.has(NOVEMBER_1249_LODGING.FACT):
 		result.append({"title": "Ночлег перед морозами", "text": housing_duty})
 	var hearing: Dictionary = facts.get(OCTOBER_RESERVE_HEARING.FACT, {})
-	if winter.get("hearing_open", hearing.get("hearing_open", false)):
+	if not facts.has(NOVEMBER_1249_HEARING.FACT) and winter.get("hearing_open", hearing.get("hearing_open", false)):
 		result.append({"title": "Разбор октябрьской выдачи",
 			"text": "Жалобу и обе ведомости передали судьям. Их выводов в канцелярии пока нет."})
+
+static func _add_november1249_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var supply: Dictionary = facts.get(NOVEMBER_1249_SUPPLY.FACT, {})
+	if not supply.is_empty() and not supply.get("finished", false):
+		result.append({"title": "Ноябрьский подвоз к пекарне",
+			"text": "Распоряжение подписано. Что дошло до получателей и что вернулось в запас, подтвердит приёмка."})
+	var year_end: Dictionary = facts.get(DECEMBER_1249_YEAR_END.FACT, {})
+	var lodging: Dictionary = facts.get(NOVEMBER_1249_LODGING.FACT, {})
+	var pending := int(year_end.get("winter_housing_pending", lodging.get("winter_housing_pending", 0)))
+	if pending > 0:
+		var text := "Жильё до весны ещё нужно для %s." % _family_count(pending)
+		var november: Dictionary = facts.get("november1249_chapter", {})
+		if int(lodging.get("temporary_households", 0)) > 0:
+			if facts.has("december1249_chapter") or november.get("finished", false):
+				text += " Ночлег при караульне давали до конца ноября. Записи о продлении нет."
+			else:
+				text += " До конца ноября семьи могут ночевать при караульне."
+		result.append({"title": "Зимнее жильё", "text": text})
+	var hearing: Dictionary = facts.get(NOVEMBER_1249_HEARING.FACT, {})
+	var bread: Dictionary = facts.get(DECEMBER_1249_BREAD.FACT, {})
+	if hearing.get("hearing_open", false) and not bread.get("prior_hearing_closed", false):
+		var fuel: Dictionary = facts.get(DECEMBER_1249_FUEL.FACT, {})
+		var text := "Судьи вызвали раздатчика по жалобе на октябрьскую выдачу."
+		if fuel.get("hearing_witness_arrived", false):
+			text = "Раздатчик пришёл. Жалобу можно разобрать вместе с декабрьской выдачей хлеба."
+			if not bread.is_empty():
+				text = "Раздатчик пришёл в декабре. Подписанного итога по жалобе всё ещё нет."
+		elif hearing.get("hearing_due") == NOVEMBER_1249_HEARING.HEARING_DUE:
+			text += " Разбор назначили на первую неделю декабря."
+		result.append({"title": "Ноябрьская жалоба о хлебе", "text": text})
+
+static func _add_december1249_obligations(result: Array[Dictionary], facts: Dictionary) -> void:
+	var smoke: Dictionary = facts.get(NOVEMBER_1249_SMOKE.FACT, {})
+	var fuel: Dictionary = facts.get(DECEMBER_1249_FUEL.FACT, {})
+	var bread: Dictionary = facts.get(DECEMBER_1249_BREAD.FACT, {})
+	var testimony: Dictionary = facts.get(DECEMBER_1249_TESTIMONY.FACT, {})
+	var year_end: Dictionary = facts.get(DECEMBER_1249_YEAR_END.FACT, {})
+	var repair_pending: bool = smoke.get("repair_pending", false)
+	if fuel.get("finished", false):
+		repair_pending = fuel.get("repair_pending", repair_pending)
+	if year_end.get("repair_pending", repair_pending):
+		result.append({"title": "Дымоход городской пекарни",
+			"text": "Одну печь закрыли после ноябрьского задымления. Записи о завершении ремонта дымохода ещё нет."})
+	if not fuel.is_empty() and not fuel.get("finished", false):
+		result.append({"title": "Декабрьский обогрев",
+			"text": "Распоряжение подписано. Приёмка покажет, где открыли тёплые места и какие пекарни готовы к работе."})
+	if fuel.get("finished", false):
+		var warm := int(year_end.get("warm_groups_served", fuel.get("warm_groups_served", 0)))
+		var total := int(year_end.get("warm_groups_total", fuel.get("warm_groups_total", 0)))
+		if warm < total:
+			result.append({"title": "Декабрьские места у тёплых печей",
+				"text": "Согреться успели жители %d из %d улиц. Остальные ещё ждут места у печи." % [warm, total]})
+	if not bread.is_empty():
+		var served := int(year_end.get("bread_groups_served", bread.get("bread_groups_served", 0)))
+		var total := int(year_end.get("bread_groups_total", bread.get("bread_groups_total", 0)))
+		if served < total:
+			result.append({"title": "Декабрьская выдача хлеба",
+				"text": "Хлеб получили %d из %d семей в списке. Остальные ждут выдачи." % [
+					served * DECEMBER_1249_BREAD.HOUSEHOLDS_PER_GROUP, total * DECEMBER_1249_BREAD.HOUSEHOLDS_PER_GROUP]})
+	if year_end.get("review_due", testimony.get("review_due", "")) == DECEMBER_1249_TESTIMONY.REVIEW_DUE:
+		result.append({"title": "Повторная сверка пути зимнего обоза",
+			"text": "Сверку записей о пути обоза назначили на вторую неделю января 1250 года."})
+	match str(year_end.get("account_due", "")):
+		DECEMBER_1249_YEAR_END.LOCAL_DUE:
+			result.append({"title": "Следующая сверка зимних списков",
+				"text": "Выборные принесут зимние списки в первую неделю января 1250 года."})
+		DECEMBER_1249_YEAR_END.CHANCERY_DUE:
+			result.append({"title": "Следующая сверка зимних списков",
+				"text": "Канцелярия назначила сверку зимних списков на вторую неделю января 1250 года."})
 
 static func _add_may_land_obligations(result: Array[Dictionary], land: Dictionary) -> void:
 	var settled := int(land.get("families_settled", 0))

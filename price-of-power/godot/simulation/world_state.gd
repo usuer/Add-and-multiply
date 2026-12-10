@@ -218,8 +218,16 @@ func _restore_city_economy_amounts() -> void:
 				sources[title] = int(sources[title])
 
 func can_start_long_term_work() -> bool:
-	var last_month: Dictionary = facts.get("october1249_chapter", {})
+	var last_month: Dictionary = facts.get("december1249_chapter", {})
 	return not bool(last_month.get("finished", false))
+
+func winter_grain_remaining() -> int:
+	var october: Dictionary = facts.get("october1249_winter", {})
+	var initial_reserve: Dictionary = facts.get("october1249_reserve", {})
+	var first_winter_balance := int(october.get("winter_reserved_remaining", initial_reserve.get("winter_reserved", 0)))
+	var november: Dictionary = facts.get("november1249_supply", {})
+	var december: Dictionary = facts.get("december1249_bread", {})
+	return maxi(0, first_winter_balance - int(november.get("winter_drawn", 0)) - int(december.get("winter_drawn", 0)))
 
 func read_grain_report() -> bool:
 	if grain_crisis.stage != GrainCrisis.Stage.FINDINGS_READY:

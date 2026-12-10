@@ -21,7 +21,9 @@ const AUGUST_CHAPTER := preload("res://simulation/august_chapter.gd")
 const SEPTEMBER_1249_CHAPTER := preload("res://simulation/september1249_chapter.gd")
 const OCTOBER_1249_CHAPTER := preload("res://simulation/october1249_chapter.gd")
 const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
-const PINNED_MONTHS := ["June", "July", "August", "September1249", "October1249"]
+const NOVEMBER_1249_CHAPTER := preload("res://simulation/november1249_chapter.gd")
+const DECEMBER_1249_CHAPTER := preload("res://simulation/december1249_chapter.gd")
+const PINNED_MONTHS := ["June", "July", "August", "September1249", "October1249", "November1249", "December1249"]
 
 var failures: Array[String] = []
 var autosave_path := "user://test_ui_autosave_%d.json" % OS.get_process_id()
@@ -4605,9 +4607,9 @@ func _check_autumn_continuation(app: Node, state: WorldState, year: int) -> void
 		return
 	var body := app.get("secretary_case_body") as Control
 	var date := app.get("date_label") as Label
-	var done := body.get_node_or_null("CampaignEndNotice") as Label
-	if done == null or date.text != "4-я неделя октября · %d" % year or state.can_start_long_term_work():
-		failures.append("После осенней развязки должен открываться итог октября 1249 года")
+	if body.get_node_or_null("CampaignEndNotice") != null or date.text != "4-я неделя октября · %d" % year \
+			or not state.can_start_long_term_work() or body.get_node_or_null("November1249Begin") == null:
+		failures.append("После итогов октября 1249 года должны оставаться доступны ноябрь и городские работы")
 	var menu := (app.get("chapter_archive_menu") as MenuButton).get_popup()
 	var old_october := false
 	var new_october := false
@@ -4617,6 +4619,50 @@ func _check_autumn_continuation(app: Node, state: WorldState, year: int) -> void
 		new_october = new_october or title == "Октябрь %d" % year
 	if not old_october or not new_october:
 		failures.append("В летописи должны быть видны оба октября с разными годами")
+	await _check_winter_continuation(app, state, year)
+
+func _check_winter_continuation(app: Node, state: WorldState, year: int) -> void:
+	var body := app.get("secretary_case_body") as Control
+	var date := app.get("date_label") as Label
+	var october: Variant = JSON.parse_string(JSON.stringify(state.facts["october1249_winter"]))
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	var guide := app.get("guide_button") as Button
+	if not guide.is_visible_in_tree() or guide.text != "Начать ноябрь":
+		failures.append("Карта после октябрьского сохранения должна вести в ноябрь 1249 года")
+		return
+	_click(guide.get_global_rect().get_center())
+	await process_frame
+	var stock := body.get_node_or_null("CurrentWinterStock") as Label
+	var winter_amount := "Под зимней печатью — %d" % state.winter_grain_remaining()
+	if stock == null or not stock.text.contains(winter_amount) or date.text != "1-я неделя ноября · %d" % year:
+		failures.append("В начале ноября должны быть видны правильная дата и оставшийся запас под печатью")
+	if not await _play_late_month(app, state, NOVEMBER_1249_CHAPTER, "November1249", "ноября"):
+		return
+	if not await _begin_spring_month(app, state, DECEMBER_1249_CHAPTER, "December1249", "декабрь", "декабря", year):
+		return
+	if not await _play_late_month(app, state, DECEMBER_1249_CHAPTER, "December1249", "декабря"):
+		return
+	var ending := DECEMBER_1249_CHAPTER.closing_scene(state)
+	if ending.is_empty() or body.get_node_or_null("CampaignEndNotice") == null \
+			or date.text != "4-я неделя декабря · %d" % year or state.can_start_long_term_work():
+		failures.append("Декабрьская развязка должна завершить игровую летопись на правильной дате")
+	var menu := (app.get("chapter_archive_menu") as MenuButton).get_popup()
+	var dated_pages := {
+		"november_chapter": "Ноябрь %d" % (year - 1), "november1249_chapter": "Ноябрь %d" % year,
+		"december_chapter": "Декабрь %d" % (year - 1), "december1249_chapter": "Декабрь %d" % year
+	}
+	for index: int in menu.item_count:
+		var page: String = menu.get_item_metadata(index) if not menu.is_item_separator(index) else ""
+		if menu.get_item_text(index) == dated_pages.get(page):
+			dated_pages.erase(page)
+	if not dated_pages.is_empty():
+		failures.append("В летописи должны различаться ноябрь и декабрь обоих годов")
+	var saved := CampaignSaveService.load_campaign(autosave_path)
+	if saved == null or DECEMBER_1249_CHAPTER.closing_scene(saved) != ending \
+			or saved.facts.get("october1249_winter") != october:
+		failures.append("Автосохранение должно сохранить декабрьский итог и прежнее октябрьское распоряжение")
 	await _check_finished_campaign_management(app, state)
 
 func _check_reserve_plan(app: Node, state: WorldState) -> bool:
@@ -4733,13 +4779,16 @@ func _play_late_month(app: Node, state: WorldState, chapter: GDScript, key: Stri
 		var choice := ""
 		if step == 0:
 			choice = await _check_summer_contact(app, state, chapter, key, case_id, terms)
+		elif case_id == DECEMBER_1249_CHAPTER.THIRD_CASE:
+			choice = await _check_december_convoy_visits(app, state)
 		else:
 			for option_id: String in options:
 				var option: Dictionary = options[option_id]
 				if option.get("enabled", false) and option.get("cost", {}).is_empty():
 					choice = option_id
 					break
-		if choice.is_empty() or not await _sign_month_case(app, state, chapter, key, case_id, choice, step == 0):
+		var case_open := step == 0 or case_id == DECEMBER_1249_CHAPTER.THIRD_CASE
+		if choice.is_empty() or not await _sign_month_case(app, state, chapter, key, case_id, choice, case_open):
 			failures.append("Дело «%s» должно завершаться доступным распоряжением" % case_id)
 			return false
 		await _advance_spring_step(app, key, advance_captions[step] + genitive)
@@ -4747,6 +4796,46 @@ func _play_late_month(app: Node, state: WorldState, chapter: GDScript, key: Stri
 			failures.append("Первая неделя %s должна завершаться донесением о грузе" % genitive)
 			return false
 	return chapter.is_complete(state)
+
+func _check_december_convoy_visits(app: Node, state: WorldState) -> String:
+	var case_id := DECEMBER_1249_CHAPTER.THIRD_CASE
+	var map := app.get("illustrated_map") as Control
+	var contacts := [DECEMBER_1249_CHAPTER.VISITS[case_id], DECEMBER_1249_CHAPTER.GRAIN_AUDIT]
+	for contact: Dictionary in contacts:
+		_press_key(KEY_ESCAPE)
+		_press_key(KEY_ESCAPE, false)
+		await process_frame
+		var marker: Button = (map.get("_markers") as Dictionary).get(contact["location"])
+		if marker == null or not marker.text.begins_with("✦") or not marker.tooltip_text.contains(contact["title"]):
+			failures.append("На карте должна быть отдельная метка участника проверки: " + str(contact["title"]))
+			return ""
+		_click(marker.get_global_rect().get_center())
+		await process_frame
+		await process_frame
+		var location := app.get("location_scene") as Control
+		var actor: Control = (location.get("person_actors") as Dictionary).get(contact["person"])
+		if actor == null or not actor.is_visible_in_tree():
+			failures.append("Участник проверки должен присутствовать в связанной локации")
+			return ""
+		_click(actor.get_global_rect().get_center())
+		await process_frame
+		var controls := location.get("dialogue_options") as Control
+		var scroll := location.get("dialogue_scroll") as ScrollContainer
+		if location.get("active_case_id") != case_id or scroll.get_h_scroll_bar().visible:
+			failures.append("Заметка о пропавшем обозе должна открываться через персонажа и читаться без горизонтальной прокрутки")
+			return ""
+		await _click_secretary_choice(controls, scroll, contact["action"])
+		await _click_secretary_choice(controls, scroll, contact["return"])
+		if location.visible or app.get("month_case_id") != case_id:
+			failures.append("После выезда игрок должен вернуться к тому же решению об обозе")
+			return ""
+	var loaded := CampaignSaveService.load_campaign(autosave_path)
+	var case_data := DECEMBER_1249_CHAPTER.case_for(state, case_id)
+	if not case_data.get("options", {}).has("reconcile_grain_register") or loaded == null \
+			or not DECEMBER_1249_CHAPTER.case_for(loaded, case_id).get("options", {}).has("reconcile_grain_register"):
+		failures.append("Сверка обеих записей должна открывать общее решение и сохраняться")
+		return ""
+	return "reconcile_grain_register"
 
 func _check_summer_contact(app: Node, state: WorldState, chapter: GDScript, key: String, case_id: String, terms: Dictionary) -> String:
 	var body := app.get("secretary_case_body") as Control
@@ -4845,7 +4934,7 @@ func _check_finished_campaign_management(app: Node, campaign: WorldState) -> voi
 	var map := app.get("illustrated_map") as Control
 	var school: Button = (map.get("_markers") as Dictionary).get("school")
 	if school == null or school.disabled:
-		failures.append("После итогов октября игрок должен по-прежнему иметь доступ к школе с карты")
+		failures.append("После итогов декабря игрок должен по-прежнему иметь доступ к школе с карты")
 		return
 	var before := campaign.to_data()
 	_click(school.get_global_rect().get_center())
@@ -4857,7 +4946,7 @@ func _check_finished_campaign_management(app: Node, campaign: WorldState) -> voi
 		return
 	var manage := _find_button(location, "Управление местом")
 	if manage == null or not manage.is_visible_in_tree() or manage.disabled:
-		failures.append("После итогов октября сведения о школе должны оставаться доступны")
+		failures.append("После итогов декабря сведения о школе должны оставаться доступны")
 		return
 	_click(manage.get_global_rect().get_center())
 	await process_frame
@@ -4867,12 +4956,12 @@ func _check_finished_campaign_management(app: Node, campaign: WorldState) -> voi
 	for caption in ["Начать строительство", "Исследовать", "Осмотреть объект"]:
 		var button := _find_button(actions, caption)
 		if button != null and button.is_visible_in_tree() and not button.disabled:
-			failures.append("После итогов октября действие «%s» не должно менять итоговую кампанию" % caption)
+			failures.append("После итогов декабря действие «%s» не должно менять итоговую кампанию" % caption)
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
 	if campaign.to_data() != before:
-		failures.append("Просмотр городской локации после октября не должен менять состояние кампании")
+		failures.append("Просмотр городской локации после декабря не должен менять состояние кампании")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame

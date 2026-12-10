@@ -106,7 +106,7 @@ static func _changes_since(state: WorldState, before: Dictionary) -> Array[Dicti
 	return result
 
 static func _indicators(state: WorldState) -> Dictionary:
-	return {"Казна": state.state_treasury, "Зерно": int(state.resources.get("grain", 0)),
+	return {"Казна": state.state_treasury, "Семейные средства": state.family_treasury, "Зерно": int(state.resources.get("grain", 0)),
 		"Древесина": int(state.resources.get("wood", 0)), "Порядок": state.public_order,
 		"Здоровье жителей": state.public_health, "Недовольство": state.population.unrest,
 		"Отношения с Маркой": int(state.diplomacy.relations.get("north_march", 0))}

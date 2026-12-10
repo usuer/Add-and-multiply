@@ -62,6 +62,9 @@ const AUGUST_CONVOY := preload("res://simulation/august_convoy.gd")
 const SEPTEMBER_1249 := preload("res://simulation/september1249_chapter.gd")
 const OCTOBER_1249 := preload("res://simulation/october1249_chapter.gd")
 const OCTOBER_1249_RESERVE := preload("res://simulation/october1249_reserve.gd")
+const NOVEMBER_1249 := preload("res://simulation/november1249_chapter.gd")
+const NOVEMBER_1249_SUPPLY := preload("res://simulation/november1249_supply.gd")
+const DECEMBER_1249 := preload("res://simulation/december1249_chapter.gd")
 
 var failures: Array[String] = []
 
@@ -6008,8 +6011,14 @@ func _test_end_to_end_when_resources_run_out() -> void:
 	_expect(state.opening_decision.resolve(state), "Кампания должна начинаться с обычного первого распоряжения")
 	state.opening_followup.choose(state, "promise")
 	_expect(int(state.facts.get("debt_to_family", 0)) > 0, "В семейной книге осталась расписка за похороны")
+	var evacuated := ""
 	while state.advance_period():
-		pass
+		if state.calendar.cycle == state.story_timeline.opening_cycle("family_warning"):
+			var branch := WorldState.from_data(state.to_data())
+			_expect(branch.story_timeline.choose(branch, "family_warning", "evacuate")
+				and state.story_timeline.choose(state, "family_warning", "double_guard"),
+				"В первой книге князь может оставить семью в замке под новой охраной или вывезти её")
+			evacuated = str(branch.facts.get("family_security", ""))
 	state.state_treasury = 0
 	state.resources["grain"] = 0
 	state.resources["wood"] = 0
@@ -6029,7 +6038,7 @@ func _test_end_to_end_when_resources_run_out() -> void:
 		return
 
 	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST,
-			SEPTEMBER_1249, OCTOBER_1249]:
+			SEPTEMBER_1249, OCTOBER_1249, NOVEMBER_1249, DECEMBER_1249]:
 		if not chapter.begin(state):
 			_expect(false, "После сохранения предыдущего месяца должна открываться глава «%s»" % chapter.TITLE)
 			return
@@ -6037,8 +6046,11 @@ func _test_end_to_end_when_resources_run_out() -> void:
 			state.state_treasury = 0
 			state.resources["grain"] = 0
 			state.resources["wood"] = 0
+			state.resources["stone"] = 0
 			if chapter == JUNE and week_number == JUNE.FINAL_WEEK:
 				_check_june_family_debt_is_payable(state)
+			if chapter == DECEMBER_1249 and week_number == DECEMBER_1249.FINAL_WEEK:
+				_check_december1249_guest_room(state, evacuated)
 			var case_id: String = chapter.current_case_id(state)
 			var choice := _first_available_choice(chapter.case_for(state, case_id))
 			if choice.is_empty() or chapter.choose(state, case_id, choice).is_empty() or not chapter.advance(state):
@@ -6055,17 +6067,17 @@ func _test_end_to_end_when_resources_run_out() -> void:
 			return
 		_expect(chapter.is_complete(state) and not closing.is_empty() and chapter.closing_scene(state) == closing,
 			"Загрузка сохраняет завершённую главу «%s»" % chapter.TITLE)
-	_expect(OCTOBER.is_complete(state) and OCTOBER_1249.is_complete(state)
-		and OCTOBER_1249.week(state) == 4 and OCTOBER_1249.year(state) == 1249 and not OCTOBER_1249.can_advance(state)
-		and not state.city_economy_report("october").is_empty() and not state.city_economy_report("october1249").is_empty(),
-		"При пустой казне перед каждым поздним распоряжением сохраняются финалы обоих октябрей с раздельными расчётами")
+	_expect(DECEMBER.is_complete(state) and DECEMBER_1249.is_complete(state)
+		and DECEMBER_1249.week(state) == 4 and DECEMBER_1249.year(state) == 1249 and not DECEMBER_1249.can_advance(state)
+		and not state.city_economy_report("december").is_empty() and not state.city_economy_report("december1249").is_empty(),
+		"При пустой казне и нехватке материалов кампания доходит до декабря 1249 года с отдельным расчётом за каждый год")
 	state.state_treasury = 100
 	state.resources["wood"] = 100
 	state.resources["stone"] = 100
 	var finished := state.to_data()
 	_expect(not state.can_start_long_term_work() and not state.development.start(state, "school")
 		and not state.technology.start(state, "crop_rotation") and state.to_data() == finished,
-		"После окончания октября 1249 года деньги и материалы нельзя потратить на проекты без следующего хода")
+		"После окончания декабря 1249 года деньги и материалы нельзя потратить на проекты без следующего хода")
 
 func _check_june_family_debt_is_payable(source: WorldState) -> void:
 	var state := WorldState.from_data(source.to_data())
@@ -6897,7 +6909,7 @@ func _test_autumn1249_transitions_keep_the_two_years_separate() -> void:
 func _check_october1249_custom_reserve(state: WorldState, buyer: String) -> void:
 	state.resources["grain"] = 8
 	var fresh := state.to_data()
-	var plan := {"winter": 2, "villages": 2, "bakers": 2}
+	var plan := {"winter": 4, "villages": 1, "bakers": 1}
 	_expect(OCTOBER_1249_RESERVE.capacity(state) == 6
 		and not OCTOBER_1249_RESERVE.set_plan(state, {"winter": 3, "villages": 3, "bakers": 1})
 		and not OCTOBER_1249_RESERVE.set_plan(state, {"winter": -1, "villages": 2, "bakers": 1})
@@ -6948,3 +6960,215 @@ func _check_october1249_custom_reserve(state: WorldState, buyer: String) -> void
 		and int(arrival.get("villages_delivered", -1)) == 1 and int(arrival.get("bakers_delivered", -1)) == 1
 		and not OCTOBER_1249.arrival(state).is_empty() and not OCTOBER_1249.advance(state) and state.to_data() == delivered,
 		"Опечатанный запас, сельская помощь и выдача пекарям учитываются по одному разу, в разных строках")
+	_check_winter1249_from_october(ring_fenced, buyer)
+
+func _check_winter1249_from_october(state: WorldState, buyer: String) -> void:
+	if not OCTOBER_1249.advance(state) or not _spring_complete_week(OCTOBER_1249, state, "open_parish_hall") \
+			or not _spring_complete_week(OCTOBER_1249, state, "send_to_arbiters") \
+			or OCTOBER_1249.choose(state, OCTOBER_1249.FINAL_CASE, "keep_reserve_under_seal").is_empty():
+		_expect(false, "С ноября можно продолжить октябрьское дело, когда ночлег временный, жалоба открыта и зимние мешки опечатаны")
+		return
+	state = _spring_reload(state, "october1249_signed_winter")
+	if state == null:
+		return
+	var waiting := state.to_data()
+	_expect(not NOVEMBER_1249.can_begin(state) and not NOVEMBER_1249.begin(state)
+		and not DECEMBER_1249.begin(state) and state.to_data() == waiting,
+		"Подписанный октябрьский приказ не открывает ноябрь, пока игрок не завершил последнюю неделю")
+	if not OCTOBER_1249.advance(state) or not NOVEMBER_1249.begin(state):
+		_expect(false, "После завершения той же записи открывается ноябрь 1249 года")
+		return
+	var october: Dictionary = state.facts[OCTOBER_1249.FACT].duplicate(true)
+	var october_reserve: Dictionary = state.facts[OCTOBER_1249_RESERVE.FACT].duplicate(true)
+	var previous_economy: Dictionary = state.facts["city_economy_reports"].duplicate(true)
+	var old_november: Dictionary = state.facts[NOVEMBER.FACT].duplicate(true)
+	var old_december: Dictionary = state.facts[DECEMBER.FACT].duplicate(true)
+	_expect(NOVEMBER_1249.year(state) == 1249 and NOVEMBER_1249.date_caption(state) == "1-я неделя ноября"
+		and state.winter_grain_remaining() == 4 and state.can_start_long_term_work()
+		and state.city_economy_report("november1249").is_empty(),
+		"Ноябрь наследует четыре запечатанные меры, но ещё не проводит месячный расчёт")
+	state.resources["grain"] = 0
+	var no_trade := state.to_data()
+	_expect(state.diplomacy.sell_pack(state, buyer).is_empty() and state.to_data() == no_trade,
+		"Запечатанные октябрьские меры нельзя продать как свободное зерно в ноябре")
+	state.resources["grain"] = 20
+	_expect(not state.diplomacy.sell_pack(state, buyer).is_empty()
+		and state.diplomacy.action_history.back().get("trade_month") == "1249-11",
+		"Ноябрьская продажа получает новую запись за 1249 год")
+	state.resources["grain"] = 0
+	var diverted := WorldState.from_data(state.to_data())
+	diverted.facts[JUNE_CROSSING.FACT]["passable"] = false
+	diverted.technology.unlocked.erase("field_logistics")
+	_expect(_spring_complete_week(NOVEMBER_1249, diverted, "open_winter_seal"), "Ноябрьский подвоз возможен и по узкому объезду")
+	var near_bank: Dictionary = diverted.facts.get(NOVEMBER_1249_SUPPLY.FACT, {})
+	_expect(int(near_bank.get("winter_returned", -1)) == 1 and int(near_bank.get("winter_drawn", -1)) == 1
+		and diverted.winter_grain_remaining() == 3 and int(diverted.resources["grain"]) == 0,
+		"По узкой дороге дошла одна мера, вторая вернулась под печать и не пополнила свободный запас")
+	state = _check_november1249_sealed_delivery(state)
+	if state == null:
+		return
+
+	if not _spring_complete_week(NOVEMBER_1249, state, "keep_watch_room_temporary") \
+			or not _spring_complete_week(NOVEMBER_1249, state, "defer_for_witness") \
+			or NOVEMBER_1249.choose(state, NOVEMBER_1249.FINAL_CASE, "share_hearths").is_empty():
+		_expect(false, "Временный ночлег, перенос слушания и общие печи остаются доступными без новых покупок")
+		return
+	var hearing: Dictionary = state.facts.get("november1249_hearing", {})
+	var flue: Dictionary = state.facts.get("november1249_smoke", {})
+	_expect(hearing.get("hearing_open", false) and hearing.get("hearing_due") == "first_december_week"
+		and flue.get("repair_pending", false) and not DECEMBER_1249.begin(state)
+		and state.city_economy_report("november1249").is_empty(),
+		"Подпись ноября оставляет заявленные долги и не проводит декабрьский расчёт до конца недели")
+	if not NOVEMBER_1249.advance(state) or not DECEMBER_1249.begin(state):
+		_expect(false, "Декабрь 1249 года открывается после ноябрьского отчёта")
+		return
+	_check_december1249_reserve(state, buyer)
+	for month: String in previous_economy:
+		_expect(state.city_economy_report(month) == previous_economy[month],
+			"Новые месяцы сохраняют прежнюю ведомость: %s" % month)
+	_expect(state.facts[NOVEMBER.FACT] == old_november and state.facts[DECEMBER.FACT] == old_december
+		and state.facts[OCTOBER_1249.FACT] == october and state.facts[OCTOBER_1249_RESERVE.FACT] == october_reserve,
+		"Зимние выдачи меняют текущий остаток, сохраняя исходные осенние решения и главы 1248 года")
+
+func _check_november1249_sealed_delivery(state: WorldState) -> WorldState:
+	if NOVEMBER_1249.choose(state, NOVEMBER_1249.FIRST_CASE, "open_winter_seal").is_empty():
+		_expect(false, "Ноябрьское распоряжение может отправить зерно прямо из опечатанного запаса")
+		return null
+	var load_order: Dictionary = state.facts[NOVEMBER_1249_SUPPLY.FACT]
+	_expect(int(load_order.get("winter_loaded", -1)) == 2 and state.winter_grain_remaining() == 2
+		and int(state.resources["grain"]) == 0 and not load_order.get("finished", true)
+		and NOVEMBER_1249.arrival(state).is_empty(),
+		"В момент подписи две меры отложены на отправку, а подтверждённой выдачи ещё нет")
+	state = _spring_reload(state, "november1249_signed_delivery")
+	if state == null:
+		return null
+	var signed := state.to_data()
+	_expect(NOVEMBER_1249.choose(state, NOVEMBER_1249.FIRST_CASE, "open_winter_seal").is_empty()
+		and state.to_data() == signed and NOVEMBER_1249.advance(state),
+		"Загруженное распоряжение выполняется без второй подписи и второго вскрытия запаса")
+	var delivered: Dictionary = state.facts[NOVEMBER_1249_SUPPLY.FACT]
+	var received := state.to_data()
+	NOVEMBER_1249_SUPPLY.finish(state)
+	_expect(delivered.get("finished", false) and int(delivered.get("winter_drawn", -1)) == 2
+		and int(delivered.get("winter_returned", -1)) == 0 and state.winter_grain_remaining() == 2
+		and int(state.resources["grain"]) == 0 and not NOVEMBER_1249.arrival(state).is_empty()
+		and not NOVEMBER_1249.advance(state) and state.to_data() == received,
+		"На открытой дороге подтверждаются обе меры. Их нельзя учесть повторно через отчёт о прибытии")
+	return state
+
+func _check_december1249_reserve(state: WorldState, buyer: String) -> void:
+	_expect(DECEMBER_1249.year(state) == 1249 and DECEMBER_1249.date_caption(state) == "1-я неделя декабря"
+		and not state.city_economy_report("november1249").is_empty() and state.city_economy_report("december1249").is_empty(),
+		"Декабрь начинается с новой даты и проведённой ноябрьской ведомости")
+	state.resources["grain"] = 20
+	_expect(not state.diplomacy.sell_pack(state, buyer).is_empty()
+		and state.diplomacy.action_history.back().get("trade_month") == "1249-12",
+		"Декабрь открывает покупателю новый месяц даже после ноябрьской сделки")
+	state.state_treasury = 20
+	if DECEMBER_1249.choose(state, DECEMBER_1249.FIRST_CASE, "hire_chimney_crew").is_empty():
+		_expect(false, "После оставленного ремонта декабрьская артель открывает обе пекарни")
+		return
+	var fuel: Dictionary = state.facts.get("december1249_fuel", {})
+	_expect(not fuel.get("finished", true) and not fuel.get("hearing_witness_arrived", false)
+		and DECEMBER_1249.case_for(state, DECEMBER_1249.SECOND_CASE).is_empty(),
+		"Свидетель не считается прибывшим после подписи первого декабрьского распоряжения")
+	if not DECEMBER_1249.advance(state):
+		_expect(false, "Декабрьское распоряжение выполняется после завершения первой недели")
+		return
+	_expect(not fuel.get("repair_pending", true) and int(fuel.get("bakeries_operating", -1)) == 2
+		and state.state_treasury == 18 and fuel.get("hearing_witness_arrived", false),
+		"Две монеты платят за устранение поломки один раз. Раздатчик пришёл к слушанию в конце недели")
+	_check_december1249_bread_appeal(WorldState.from_data(state.to_data()))
+	var grain := int(state.resources["grain"])
+	if not _spring_complete_week(DECEMBER_1249, state, "open_winter_reserve"):
+		_expect(false, "Декабрьская выдача может использовать только ещё доступный опечатанный запас")
+		return
+	var bread: Dictionary = state.facts.get("december1249_bread", {})
+	_expect(int(bread.get("winter_drawn", -1)) == 2 and int(bread.get("bread_groups_served", -1)) == 3
+		and state.winter_grain_remaining() == 0 and int(state.resources["grain"]) == grain,
+		"Две пекарни используют оставшиеся две меры и отдельно учитывают долю жителей без расхода свободного зерна")
+	_expect(not bread.get("prior_hearing_closed", false) and _has_winter_bread_appeal(state),
+		"Выдача хлеба из амбара сама по себе не закрывает старую жалобу")
+	if not _spring_complete_week(DECEMBER_1249, state, "preserve_open_case") \
+			or not _spring_complete_week(DECEMBER_1249, state, "appoint_village_deputies"):
+		_expect(false, "Без новых расходов свидетельство и зимний учёт можно оставить открытыми на будущий срок")
+		return
+	var review: Dictionary = state.facts.get("december1249_year_end", {})
+	_expect(review.get("bread_hearing_open", false) and not review.get("bread_hearing_closed_in_december", true),
+		"Итоговый совет указывает, что старую жалобу так и не успели разобрать")
+	var done := state.to_data()
+	state.finish_story_month("november1249")
+	state.finish_story_month("december1249")
+	_expect(DECEMBER_1249.is_complete(state) and not DECEMBER_1249.closing_scene(state).is_empty()
+		and not state.city_economy_report("december1249").is_empty() and state.winter_grain_remaining() == 0
+		and _has_winter_bread_appeal(state) and not DECEMBER_1249.advance(state)
+		and not state.can_start_long_term_work() and state.to_data() == done,
+		"Финал декабря сохраняет пустой зимний отсек. Повторный отчёт не пересчитывает ресурсы и стройку")
+
+func _check_december1249_bread_appeal(state: WorldState) -> void:
+	var november_hearing: Dictionary = state.facts["november1249_hearing"].duplicate(true)
+	var balance := state.winter_grain_remaining()
+	var grain := int(state.resources["grain"])
+	var treasury := state.state_treasury
+	if not _spring_complete_week(DECEMBER_1249, state, "hear_waiting_claimants"):
+		_expect(false, "Пришедшего к декабрьскому сроку раздатчика можно выслушать при заявителях старой жалобы")
+		return
+	var bread: Dictionary = state.facts.get("december1249_bread", {})
+	_expect(bread.get("prior_hearing_closed", false) and state.facts["november1249_hearing"] == november_hearing
+		and int(bread.get("bread_groups_served", -1)) == 2 and not _has_winter_bread_appeal(state)
+		and state.winter_grain_remaining() == balance and int(state.resources["grain"]) == grain
+		and state.state_treasury == treasury,
+		"Слушание закрывает отдельную жалобу и сохраняет прежнюю запись. Пекарни выдают обычные две партии без новых затрат")
+	state = _spring_reload(state, "december1249_bread_appeal_closed")
+	if state == null:
+		return
+	_expect(_spring_complete_week(DECEMBER_1249, state, "preserve_open_case")
+		and _spring_complete_week(DECEMBER_1249, state, "appoint_village_deputies"),
+		"После слушания можно отдельно продолжить дело о старом обозе и закончить декабрь")
+	var review: Dictionary = state.facts.get("december1249_year_end", {})
+	_expect(not review.get("bread_hearing_open", true) and review.get("bread_hearing_closed_in_december", false)
+		and state.facts.get("december1249_testimony", {}).get("review_due") == "second_january_week"
+		and state.facts["november1249_hearing"] == november_hearing and not _has_winter_bread_appeal(state),
+		"В итогах декабря закрытая жалоба больше не числится открытой. Сверка зимнего обоза остаётся отдельным январским делом")
+
+func _has_winter_bread_appeal(state: WorldState) -> bool:
+	for obligation: Dictionary in CHAPTER_OBLIGATIONS.entries(state):
+		if obligation.get("title") == "Ноябрьская жалоба о хлебе":
+			return true
+	return false
+
+func _check_december1249_guest_room(source: WorldState, evacuated: String) -> void:
+	const CASE := DECEMBER_1249.FINAL_CASE
+	const ROOM := "open_family_guest_room"
+	var state := WorldState.from_data(source.to_data())
+	var lodging: Dictionary = state.facts["november1249_lodging"]
+	var pending := int(lodging["winter_housing_pending"])
+	var treasury := state.state_treasury
+	var family := state.family_treasury
+	_expect(state.facts.get("family_security") == "new_guard" and pending > 0
+		and not DECEMBER_1249.case_for(state, CASE).get("options", {}).has(ROOM),
+		"Адела остаётся в замке после смены караула. Предложение о комнате требует разговора")
+	var away := WorldState.from_data(state.to_data())
+	away.facts["family_security"] = evacuated
+	_expect(evacuated == "country_cloister" and not DECEMBER_1249.can_visit(away, "castle")
+		and not DECEMBER_1249.case_for(away, CASE).get("options", {}).has(ROOM),
+		"Если семью вывезли в монастырь, Аделы в замке нет и предложения от её имени не появляется")
+	var settled := WorldState.from_data(state.to_data())
+	settled.facts["november1249_lodging"]["winter_housing_pending"] = 0
+	_expect(not DECEMBER_1249.visit(settled, "castle").is_empty()
+		and not DECEMBER_1249.case_for(settled, CASE).get("options", {}).has(ROOM),
+		"С Аделой можно поговорить и после устройства всех семей. Дополнительной комнаты тогда не предлагают")
+	if DECEMBER_1249.visit(state, "castle").is_empty() or DECEMBER_1249.choose(state, CASE, ROOM).is_empty():
+		_expect(false, "Личная встреча открывает комнату для семьи, которой ещё нужно жильё")
+		return
+	state = _spring_reload(state, "december1249_family_guest_room")
+	if state == null:
+		return
+	var review: Dictionary = state.facts.get("december1249_year_end", {})
+	var adela := state.characters["spouse"] as CharacterState
+	_expect(state.state_treasury == treasury and state.family_treasury == family - 1
+		and int(review.get("family_gold_paid", 0)) == 1 and int(review.get("winter_housing_pending", -1)) == pending - 1
+		and adela.memories.back().get("kind") == "december1249_year_end"
+		and not DECEMBER_1249.note_for(state, CASE).is_empty()
+		and DECEMBER_1249.choose(state, CASE, ROOM).is_empty() and DECEMBER_1249.advance(state),
+		"Сохранение оставляет одну трату из семейной казны, заселение одной семьи и память Аделы")
