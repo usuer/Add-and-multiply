@@ -55,14 +55,16 @@ build_windows() {
     printf 'Windows export did not produce both the executable and the resource pack.\n' >&2
     return 1
   fi
+  cp -- "$project_dir/licenses/LICENSE-Godot.txt" "$project_dir/licenses/NOTICE-Godot.txt" "$release_dir/" || return 1
   printf '%s\n' \
     'ЦЕНА ВЛАСТИ — WINDOWS' \
     '' \
     'Распакуйте архив целиком. Оставьте EXE и PCK рядом и запустите EXE.' \
-    'Требуется Windows 10/11 x64. Интернет не нужен.' > "$release_dir/README-RU.txt" || return 1
+    'Требуется Windows 10/11 x64. Интернет не нужен.' \
+    'Лицензия движка и уведомления об используемых библиотеках приложены в LICENSE-Godot.txt и NOTICE-Godot.txt.' > "$release_dir/README-RU.txt" || return 1
   (
     cd "$release_dir" &&
-    zip -q -9 "$archive" Price-of-Power.exe Price-of-Power.pck README-RU.txt
+    zip -q -9 "$archive" Price-of-Power.exe Price-of-Power.pck README-RU.txt LICENSE-Godot.txt NOTICE-Godot.txt
   ) || return 1
   unzip -tq "$archive" && unzip -q "$archive" -d "$extracted" || return 1
   if [[ ! -s "$extracted/Price-of-Power.exe" || ! -s "$extracted/Price-of-Power.pck" ]]; then
@@ -77,7 +79,7 @@ build_project_zip() {
   local extracted="$release_dir/Цена власти Godot"
   (
     cd "$project_dir"
-    zip -q -r -9 "$archive" .gitignore project.godot export_presets.cfg README.md app assets persistence simulation tests world
+    zip -q -r -9 "$archive" .gitignore project.godot export_presets.cfg README.md app assets licenses persistence simulation tests world
   )
   unzip -tq "$archive"
   unzip -q "$archive" -d "$extracted"
@@ -105,7 +107,7 @@ case "${1:-}" in
     ;;
   --windows)
     build_windows
-    publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt
+    publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt LICENSE-Godot.txt NOTICE-Godot.txt
     ;;
   --project-zip)
     build_project_zip
@@ -119,6 +121,7 @@ case "${1:-}" in
   --macos)
     macos_zip="$release_dir/Price-of-Power-macOS.zip"
     godot --headless --path "$project_dir" --export-release "macOS" "$macos_zip"
+    zip -q -j "$macos_zip" "$project_dir/licenses/LICENSE-Godot.txt" "$project_dir/licenses/NOTICE-Godot.txt"
     unzip -tq "$macos_zip"
     unzip -p "$macos_zip" '*.app/Contents/Resources/*.pck' > "$release_dir/macos-app.pck"
     check_launch --main-pack "$release_dir/macos-app.pck"
@@ -128,7 +131,7 @@ case "${1:-}" in
     godot --headless --path "$project_dir" --export-pack "Linux" "$release_dir/price-of-power.pck"
     publish_files price-of-power.pck
     if build_windows; then
-      publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt
+      publish_files Price-of-Power-Windows.zip Price-of-Power.exe Price-of-Power.pck README-RU.txt LICENSE-Godot.txt NOTICE-Godot.txt
     else
       printf 'Windows package skipped. Use --windows to require it.\n' >&2
     fi

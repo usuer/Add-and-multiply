@@ -3,6 +3,12 @@ extends Control
 
 signal selected(person_id: String)
 
+const COURT_PORTRAITS := preload("res://assets/art/court_portraits.png")
+const PORTRAIT_CELLS := {
+	"spouse": Vector2i(0, 0), "sister": Vector2i(1, 0), "secretary": Vector2i(2, 0),
+	"daren": Vector2i(0, 1), "granary_keeper": Vector2i(1, 1), "miron": Vector2i(2, 1)
+}
+
 const COLORS: Dictionary = {
 	"spouse": Color("284d49"), "sister": Color("6a3438"), "secretary": Color("303a43"),
 	"borin": Color("6b5538"), "radomir": Color("334c3d"), "daren": Color("57343b"),
@@ -108,6 +114,9 @@ func _caption_style() -> StyleBoxFlat:
 	return style
 
 func _draw() -> void:
+	if not interactive and PORTRAIT_CELLS.has(person_id):
+		_draw_dialogue_portrait(PORTRAIT_CELLS[person_id])
+		return
 	var base := COLORS.get(person_id, Color("405449")) as Color
 	var outline := Color("d7bb72") if hovered or has_focus() else Color(0.08, 0.11, 0.09, 0.95)
 	var center_x := size.x * 0.5
@@ -145,6 +154,18 @@ func _draw() -> void:
 			draw_line(eye - Vector2(3, 0), eye + Vector2(3, 0), Color("30251f"), 2.0)
 		else:
 			draw_circle(Vector2(eye.x, eye_y), 2.2, Color("30251f"))
+
+func _draw_dialogue_portrait(cell: Vector2i) -> void:
+	var side := minf(size.x - 12.0, size.y - 20.0)
+	if side <= 0.0:
+		return
+	var tile := Vector2(COURT_PORTRAITS.get_width() / 3.0, COURT_PORTRAITS.get_height() / 2.0)
+	var inset := Vector2(4, 4)
+	var source := Rect2(Vector2(cell) * tile + inset, tile - inset * 2.0)
+	var portrait := Rect2(Vector2((size.x - side) * 0.5, (size.y - side) * 0.5), Vector2(side, side))
+	draw_rect(portrait.grow(3.0), Color("182921"))
+	draw_texture_rect_region(COURT_PORTRAITS, portrait, source)
+	draw_rect(portrait.grow(1.0), Color("aa9664"), false, 1.0)
 
 func _draw_ellipse_polygon(center: Vector2, radii: Vector2, color: Color) -> void:
 	var points := PackedVector2Array()

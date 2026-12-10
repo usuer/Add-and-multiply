@@ -65,6 +65,7 @@ const OCTOBER_1249_RESERVE := preload("res://simulation/october1249_reserve.gd")
 const NOVEMBER_1249 := preload("res://simulation/november1249_chapter.gd")
 const NOVEMBER_1249_SUPPLY := preload("res://simulation/november1249_supply.gd")
 const DECEMBER_1249 := preload("res://simulation/december1249_chapter.gd")
+const JANUARY_1250 := preload("res://simulation/january1250_chapter.gd")
 
 var failures: Array[String] = []
 
@@ -6037,8 +6038,10 @@ func _test_end_to_end_when_resources_run_out() -> void:
 		_expect(false, "С пустой казной должно оставаться решение для каждого сентябрьского дела")
 		return
 
+	var december_receipt: Dictionary = {}
+	var december_accounts: Dictionary = {}
 	for chapter: GDScript in [OCTOBER, NOVEMBER, DECEMBER, JANUARY, FEBRUARY, MARCH, APRIL, MAY, JUNE, JULY, AUGUST,
-			SEPTEMBER_1249, OCTOBER_1249, NOVEMBER_1249, DECEMBER_1249]:
+			SEPTEMBER_1249, OCTOBER_1249, NOVEMBER_1249, DECEMBER_1249, JANUARY_1250]:
 		if not chapter.begin(state):
 			_expect(false, "После сохранения предыдущего месяца должна открываться глава «%s»" % chapter.TITLE)
 			return
@@ -6053,8 +6056,17 @@ func _test_end_to_end_when_resources_run_out() -> void:
 				_check_december1249_guest_room(state, evacuated)
 			var case_id: String = chapter.current_case_id(state)
 			var choice := _first_available_choice(chapter.case_for(state, case_id))
-			if choice.is_empty() or chapter.choose(state, case_id, choice).is_empty() or not chapter.advance(state):
+			if chapter == JANUARY_1250:
+				choice = ["receive_delegates", "show_limits", "publish_finding", "keep_court_register"][week_number - 1]
+				if week_number == JANUARY_1250.FINAL_WEEK:
+					_check_january1250_village_choice(state)
+			if choice.is_empty() or chapter.choose(state, case_id, choice).is_empty():
 				_expect(false, "Глава «%s», неделя %d требует недоступного распоряжения" % [chapter.TITLE, week_number])
+				return
+			if chapter == DECEMBER_1249 and week_number == DECEMBER_1249.FINAL_WEEK:
+				_expect(not JANUARY_1250.can_begin(state), "Подписанное декабрьское решение ждёт закрытия недели перед январём")
+			if not chapter.advance(state):
+				_expect(false, "Глава «%s», неделя %d не продвинулась после подписи" % [chapter.TITLE, week_number])
 				return
 			if week_number == 2 and chapter in [OCTOBER, NOVEMBER, DECEMBER, JANUARY]:
 				var continued: bool = chapter.extend(state) if chapter in [OCTOBER, NOVEMBER] else chapter.continue_month(state)
@@ -6067,17 +6079,58 @@ func _test_end_to_end_when_resources_run_out() -> void:
 			return
 		_expect(chapter.is_complete(state) and not closing.is_empty() and chapter.closing_scene(state) == closing,
 			"Загрузка сохраняет завершённую главу «%s»" % chapter.TITLE)
-	_expect(DECEMBER.is_complete(state) and DECEMBER_1249.is_complete(state)
-		and DECEMBER_1249.week(state) == 4 and DECEMBER_1249.year(state) == 1249 and not DECEMBER_1249.can_advance(state)
-		and not state.city_economy_report("december").is_empty() and not state.city_economy_report("december1249").is_empty(),
-		"При пустой казне и нехватке материалов кампания доходит до декабря 1249 года с отдельным расчётом за каждый год")
+		if chapter == DECEMBER_1249:
+			december_receipt = state.facts["december1249_year_end"].duplicate(true)
+			december_accounts = state.city_economy_report("december1249").duplicate(true)
+			_expect(JANUARY_1250.can_begin(state) and state.can_start_long_term_work(),
+				"Завершённое декабрьское сохранение открывает финал и оставляет доступ к городским работам")
+	_expect(JANUARY.is_complete(state) and DECEMBER_1249.is_complete(state) and JANUARY_1250.is_complete(state)
+		and JANUARY_1250.week(state) == JANUARY_1250.FINAL_WEEK and JANUARY_1250.year(state) == 1250
+		and not JANUARY_1250.can_advance(state) and not state.city_economy_report("january").is_empty()
+		and not state.city_economy_report("january1250").is_empty() and not december_accounts.is_empty()
+		and state.facts["december1249_year_end"] == december_receipt
+		and state.city_economy_report("december1249") == december_accounts,
+		"При пустой казне кампания доходит до окончания января 1250 года, сохранив декабрьские итоги и оба январских расчёта")
 	state.state_treasury = 100
 	state.resources["wood"] = 100
 	state.resources["stone"] = 100
 	var finished := state.to_data()
 	_expect(not state.can_start_long_term_work() and not state.development.start(state, "school")
 		and not state.technology.start(state, "crop_rotation") and state.to_data() == finished,
-		"После окончания декабря 1249 года деньги и материалы нельзя потратить на проекты без следующего хода")
+		"После окончания кампании деньги и материалы нельзя потратить на проекты без следующего хода")
+
+func _check_january1250_village_choice(source: WorldState) -> void:
+	const CASE := JANUARY_1250.FINAL_CASE
+	var by_court := WorldState.from_data(source.to_data())
+	var by_villages := WorldState.from_data(source.to_data())
+	var original := source.to_data()
+	var options: Dictionary = JANUARY_1250.case_for(by_villages, CASE).get("options", {})
+	_expect(not options.has("give_village_copy") and JANUARY_1250.can_visit(by_villages, "castle")
+		and not JANUARY_1250.visit(by_villages, "castle").is_empty()
+		and JANUARY_1250.visit(by_villages, "castle").is_empty(),
+		"Выбор деревенской копии открывает отдельный разговор с Ладой, который можно записать только один раз")
+	var village_seal := JANUARY_1250.choose(by_villages, CASE, "give_village_copy")
+	var court_seal := JANUARY_1250.choose(by_court, CASE, "keep_court_register")
+	if village_seal.is_empty() or court_seal.is_empty():
+		_expect(false, "Лада и судьи предлагают разные способы хранить грамоту даже при пустой казне")
+		return
+	var village_outcome: Dictionary = by_villages.facts.get("january1250_finale", {})
+	var court_outcome: Dictionary = by_court.facts.get("january1250_finale", {})
+	_expect(village_outcome.get("ending_id") == "give_village_copy"
+		and court_outcome.get("ending_id") == "keep_court_register"
+		and village_outcome.get("register_custodian") != court_outcome.get("register_custodian")
+		and not JANUARY_1250.is_complete(by_villages) and not JANUARY_1250.is_complete(by_court),
+		"Выбор меняет хранителя грамоты. Финальная дата ждёт закрытия недели")
+	by_villages = _spring_reload(by_villages, "january1250_last_seal_signed")
+	if by_villages == null:
+		return
+	var signed := by_villages.to_data()
+	_expect(JANUARY_1250.choose(by_villages, CASE, "keep_court_register").is_empty()
+		and by_villages.to_data() == signed and JANUARY_1250.advance(by_villages) and JANUARY_1250.advance(by_court)
+		and not JANUARY_1250.advance(by_villages)
+		and JANUARY_1250.closing_scene(by_villages) != JANUARY_1250.closing_scene(by_court)
+		and source.to_data() == original,
+		"После загрузки поставленную печать нельзя заменить или зачесть снова. Разные хранители меняют концовку")
 
 func _check_june_family_debt_is_payable(source: WorldState) -> void:
 	var state := WorldState.from_data(source.to_data())
@@ -7102,8 +7155,15 @@ func _check_december1249_reserve(state: WorldState, buyer: String) -> void:
 	_expect(DECEMBER_1249.is_complete(state) and not DECEMBER_1249.closing_scene(state).is_empty()
 		and not state.city_economy_report("december1249").is_empty() and state.winter_grain_remaining() == 0
 		and _has_winter_bread_appeal(state) and not DECEMBER_1249.advance(state)
-		and not state.can_start_long_term_work() and state.to_data() == done,
+		and state.can_start_long_term_work() and JANUARY_1250.can_begin(state) and state.to_data() == done,
 		"Финал декабря сохраняет пустой зимний отсек. Повторный отчёт не пересчитывает ресурсы и стройку")
+	var january := WorldState.from_data(state.to_data())
+	january.resources["grain"] = 20
+	_expect(january.diplomacy.sell_pack(january, buyer).is_empty() and JANUARY_1250.begin(january)
+		and not january.diplomacy.sell_pack(january, buyer).is_empty()
+		and january.diplomacy.action_history.back().get("trade_month") == "1250-01"
+		and january.diplomacy.sell_pack(january, buyer).is_empty(),
+		"Январская квота открывается новой главой один раз, отдельно от декабря и января предыдущего года")
 
 func _check_december1249_bread_appeal(state: WorldState) -> void:
 	var november_hearing: Dictionary = state.facts["november1249_hearing"].duplicate(true)

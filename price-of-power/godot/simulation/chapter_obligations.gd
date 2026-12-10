@@ -66,16 +66,24 @@ const DECEMBER_1249_FUEL := preload("res://simulation/december1249_fuel.gd")
 const DECEMBER_1249_BREAD := preload("res://simulation/december1249_bread.gd")
 const DECEMBER_1249_TESTIMONY := preload("res://simulation/december1249_testimony.gd")
 const DECEMBER_1249_YEAR_END := preload("res://simulation/december1249_year_end.gd")
+const JANUARY_1250_SUMMONS := preload("res://simulation/january1250_summons.gd")
+const JANUARY_1250_REVIEW := preload("res://simulation/january1250_review.gd")
+const JANUARY_1250_VERDICT := preload("res://simulation/january1250_verdict.gd")
+const JANUARY_1250_FINALE := preload("res://simulation/january1250_finale.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 static func entries(state: WorldState) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var facts := state.facts
 	var october: Dictionary = facts.get("october_chapter", {})
-	var debt := int(facts.get("debt_to_family", 0))
+	var final_decision: Dictionary = facts.get(JANUARY_1250_FINALE.FACT, {})
+	var family_payment := int(final_decision.get("family_debt_paid", 0))
+	var debt := maxi(0, int(facts.get("debt_to_family", 0)) - family_payment)
 	if debt > 0 and facts.get("family_debt_status") != "repaid":
 		var text := "По семейной расписке казна должна вернуть в дом %d монет." % debt
-		if not october.is_empty():
+		if family_payment > 0:
+			text = "После январской выплаты семейной казне ещё причитается %s." % RESOURCE_PRICE.caption({"gold": debt})
+		elif not october.is_empty():
 			text += " В осенних расходах Аделы эта строка осталась открытой. Позднейшей записи о возврате нет."
 		else:
 			text += " Адела держит эту строку открытой в расходах на осень."
@@ -93,6 +101,16 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 
 	var autumn_relief: Dictionary = facts.get("autumn_relief_detail", {})
 	var autumn_grain_verdict: Dictionary = facts.get(SEALED_GRAIN.FACT, {})
+	var january_verdict: Dictionary = facts.get(JANUARY_1250_VERDICT.FACT, {})
+	var january_shortfall := int(january_verdict.get("rural_shortfall_before", 0))
+	if january_shortfall > 0:
+		var remaining := int(final_decision.get("old_grain_remaining", january_verdict.get("rural_shortfall_remaining", january_shortfall)))
+		if remaining > 0:
+			var issued := int(january_verdict.get("grain_issued", 0))
+			var text := "По январской ведомости деревням ещё причитается %s." % RESOURCE_PRICE.caption({"grain": remaining})
+			if issued > 0:
+				text += " Гаврила расписался за %d из %d мер." % [issued, january_shortfall]
+			result.append({"title": "Старый долг по выдаче зерна", "text": text})
 	if autumn_relief.get("status") == "delivered_on_credit":
 		var amount := int(autumn_relief.get("remaining_cost", autumn_relief.get("future_cost", 0)))
 		if amount > 0 and autumn_relief.get("payment") != "paid":
@@ -102,7 +120,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			elif autumn_relief.get("payment") == "first_receipts":
 				text = "Гаврила подтвердил доставку. Мельнику причитается %s из первых сборов осеннего торга." % _coin_amount(amount)
 			result.append({"title": "Расчёт с мельником за осеннее зерно", "text": text})
-	elif autumn_relief.is_empty() and facts.get("rural_repair") == "winter_credit":
+	elif january_shortfall == 0 and autumn_relief.is_empty() and facts.get("rural_repair") == "winter_credit":
 		var delivered := int(facts.get("autumn_grain_delivery", -1))
 		var share := StoryTimeline.RURAL_GRAIN_SHARE
 		if delivered < 0:
@@ -110,14 +128,14 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 		elif delivered < share:
 			var text := "Писарь записал для деревень %d из обещанных %d мер. Лада ждёт, когда двор скажет, откуда взять остаток." % [delivered, share]
 			result.append({"title": "Осенняя выдача зерна", "text": text})
-	elif autumn_relief.is_empty() and _needs_rural_relief(facts, autumn_grain_verdict):
+	elif january_shortfall == 0 and autumn_relief.is_empty() and _needs_rural_relief(facts, autumn_grain_verdict):
 		var request := "Мельник получил спорное зерно в счёт старого долга. Лада просит назначить встречу со старостами: они ждут ответа, выделит ли им двор зерно из княжеского запаса."
 		if autumn_grain_verdict.get("choice") == "creditor":
 			request = "После осенней выдачи мешков мельнику Гаврила принёс список дворов без муки. Он ждёт решения о трёх мерах из другого запаса."
 		elif facts.get("rural_repair") == "missed":
 			request = "Гаврила дождался отъезда последней телеги. Лада оставила в канцелярии его список дворов, которые всё ещё ждут решения о выдаче зерна."
 		result.append({"title": "Просьба старост о зерне", "text": request})
-	elif autumn_relief.is_empty() and facts.get("grain_restitution_result") == "in_reserve":
+	elif january_shortfall == 0 and autumn_relief.is_empty() and facts.get("grain_restitution_result") == "in_reserve":
 		result.append({"title": "Зерно из общего запаса", "text": "Гаврила подал новый список дворов без муки. У Лады пока нет распоряжения о выдаче."})
 	if state.calendar.is_demo_complete() and facts.get("miron_hearing_promised", false):
 		var market: Dictionary = state.story_timeline.resolved.get("market_speech", {})
@@ -753,7 +771,8 @@ static func _add_november1249_obligations(result: Array[Dictionary], facts: Dict
 			"text": "Распоряжение подписано. Что дошло до получателей и что вернулось в запас, подтвердит приёмка."})
 	var year_end: Dictionary = facts.get(DECEMBER_1249_YEAR_END.FACT, {})
 	var lodging: Dictionary = facts.get(NOVEMBER_1249_LODGING.FACT, {})
-	var pending := int(year_end.get("winter_housing_pending", lodging.get("winter_housing_pending", 0)))
+	var january: Dictionary = facts.get(JANUARY_1250_FINALE.FACT, {})
+	var pending := int(january.get("winter_housing_remaining", year_end.get("winter_housing_pending", lodging.get("winter_housing_pending", 0))))
 	if pending > 0:
 		var text := "Жильё до весны ещё нужно для %s." % _family_count(pending)
 		var november: Dictionary = facts.get("november1249_chapter", {})
@@ -782,6 +801,8 @@ static func _add_december1249_obligations(result: Array[Dictionary], facts: Dict
 	var bread: Dictionary = facts.get(DECEMBER_1249_BREAD.FACT, {})
 	var testimony: Dictionary = facts.get(DECEMBER_1249_TESTIMONY.FACT, {})
 	var year_end: Dictionary = facts.get(DECEMBER_1249_YEAR_END.FACT, {})
+	var summons: Dictionary = facts.get(JANUARY_1250_SUMMONS.FACT, {})
+	var review: Dictionary = facts.get(JANUARY_1250_REVIEW.FACT, {})
 	var repair_pending: bool = smoke.get("repair_pending", false)
 	if fuel.get("finished", false):
 		repair_pending = fuel.get("repair_pending", repair_pending)
@@ -804,16 +825,20 @@ static func _add_december1249_obligations(result: Array[Dictionary], facts: Dict
 			result.append({"title": "Декабрьская выдача хлеба",
 				"text": "Хлеб получили %d из %d семей в списке. Остальные ждут выдачи." % [
 					served * DECEMBER_1249_BREAD.HOUSEHOLDS_PER_GROUP, total * DECEMBER_1249_BREAD.HOUSEHOLDS_PER_GROUP]})
-	if year_end.get("review_due", testimony.get("review_due", "")) == DECEMBER_1249_TESTIMONY.REVIEW_DUE:
+	if review.is_empty() and year_end.get("review_due", testimony.get("review_due", "")) == DECEMBER_1249_TESTIMONY.REVIEW_DUE:
+		var text := "Сверку записей о пути обоза назначили на вторую неделю января 1250 года."
+		if summons.get("finished", false) and summons.get("review_received", false):
+			text = "Бумаги принесли на второй неделе января 1250 года. Решение по сверке ещё предстоит записать."
 		result.append({"title": "Повторная сверка пути зимнего обоза",
-			"text": "Сверку записей о пути обоза назначили на вторую неделю января 1250 года."})
-	match str(year_end.get("account_due", "")):
-		DECEMBER_1249_YEAR_END.LOCAL_DUE:
-			result.append({"title": "Следующая сверка зимних списков",
-				"text": "Выборные принесут зимние списки в первую неделю января 1250 года."})
-		DECEMBER_1249_YEAR_END.CHANCERY_DUE:
-			result.append({"title": "Следующая сверка зимних списков",
-				"text": "Канцелярия назначила сверку зимних списков на вторую неделю января 1250 года."})
+			"text": text})
+	if not summons.get("finished", false) or not summons.get("account_received", false):
+		match str(year_end.get("account_due", "")):
+			DECEMBER_1249_YEAR_END.LOCAL_DUE:
+				result.append({"title": "Следующая сверка зимних списков",
+					"text": "Выборные принесут зимние списки в первую неделю января 1250 года."})
+			DECEMBER_1249_YEAR_END.CHANCERY_DUE:
+				result.append({"title": "Следующая сверка зимних списков",
+					"text": "Канцелярия назначила сверку зимних списков на вторую неделю января 1250 года."})
 
 static func _add_may_land_obligations(result: Array[Dictionary], land: Dictionary) -> void:
 	var settled := int(land.get("families_settled", 0))

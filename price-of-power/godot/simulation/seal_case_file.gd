@@ -60,6 +60,10 @@ const DECEMBER_1249_FUEL := preload("res://simulation/december1249_fuel.gd")
 const DECEMBER_1249_BREAD := preload("res://simulation/december1249_bread.gd")
 const DECEMBER_1249_TESTIMONY := preload("res://simulation/december1249_testimony.gd")
 const DECEMBER_1249_YEAR_END := preload("res://simulation/december1249_year_end.gd")
+const JANUARY_1250_SUMMONS := preload("res://simulation/january1250_summons.gd")
+const JANUARY_1250_REVIEW := preload("res://simulation/january1250_review.gd")
+const JANUARY_1250_VERDICT := preload("res://simulation/january1250_verdict.gd")
+const JANUARY_1250_FINALE := preload("res://simulation/january1250_finale.gd")
 const RESOURCE_PRICE := preload("res://simulation/resource_price.gd")
 
 # Записи идут по ходу раскрытия дела: старый обоз, новые приказы, свидетели,
@@ -206,6 +210,7 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 	_add_october1249_records(result, state.facts)
 	_add_november1249_records(result, state.facts)
 	_add_december1249_records(result, state.facts)
+	_add_january1250_records(result, state.facts)
 	return result
 
 static func _add_december_records(result: Array[Dictionary], state: WorldState) -> void:
@@ -447,6 +452,17 @@ static func _add_december1249_records(result: Array[Dictionary], facts: Dictiona
 	_add_chapter_record(result, records, DECEMBER_1249_BREAD.CASE_ID, "december1249_bread_record", "Декабрь 1249 года · выдача хлеба")
 	_add_chapter_record(result, records, DECEMBER_1249_TESTIMONY.CASE_ID, "december1249_testimony_record", "Декабрь 1249 года · сверка пути зимнего обоза")
 	_add_chapter_record(result, records, DECEMBER_1249_YEAR_END.CASE_ID, "december1249_year_end_record", "Декабрь 1249 года · итоговый совет")
+
+static func _add_january1250_records(result: Array[Dictionary], facts: Dictionary) -> void:
+	var chapter: Dictionary = facts.get("january1250_chapter", {})
+	var records: Dictionary = chapter.get("records", {})
+	var summons: Dictionary = facts.get(JANUARY_1250_SUMMONS.FACT, {})
+	var arrival := str(summons.get("arrival_text", ""))
+	if records.has(JANUARY_1250_SUMMONS.CASE_ID) and summons.get("finished", false) and not arrival.is_empty():
+		result.append(_entry("Протокол приёмки от старост", "Январь 1250 года · сверка зимних списков", arrival, "january1250_assembly_register"))
+	_add_chapter_record(result, records, JANUARY_1250_REVIEW.CASE_ID, "january1250_review_record", "Январь 1250 года · вывод сверки")
+	_add_chapter_record(result, records, JANUARY_1250_VERDICT.CASE_ID, "january1250_verdict_record", "Январь 1250 года · решение о старом обозе")
+	_add_chapter_record(result, records, JANUARY_1250_FINALE.CASE_ID, "january1250_finale_record", "Январь 1250 года · последняя грамота")
 
 static func _add_chapter_record(result: Array[Dictionary], records: Dictionary, case_id: String, entry_id: String, status: String) -> void:
 	var record: Dictionary = records.get(case_id, {})

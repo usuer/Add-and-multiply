@@ -218,8 +218,11 @@ func _restore_city_economy_amounts() -> void:
 				sources[title] = int(sources[title])
 
 func can_start_long_term_work() -> bool:
-	var last_month: Dictionary = facts.get("december1249_chapter", {})
-	return not bool(last_month.get("finished", false))
+	return not is_campaign_complete()
+
+func is_campaign_complete() -> bool:
+	var last_month: Dictionary = facts.get("january1250_chapter", {})
+	return bool(last_month.get("finished", false))
 
 func winter_grain_remaining() -> int:
 	var october: Dictionary = facts.get("october1249_winter", {})
@@ -242,7 +245,7 @@ func dismiss_period_report() -> void:
 		period_report["dismissed"] = true
 
 func can_govern() -> bool:
-	return incapacitated_periods <= 0
+	return incapacitated_periods <= 0 and not is_campaign_complete()
 
 func add_fatigue(amount: int) -> void:
 	ruler_fatigue = clampi(ruler_fatigue + amount, 0, 100)

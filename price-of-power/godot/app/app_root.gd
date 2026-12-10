@@ -8,6 +8,7 @@ const LOCATION_CATALOG := preload("res://world/location_catalog.gd")
 const PERIOD_REPORT := preload("res://world/period_report_panel.gd")
 const CAMPAIGN_HELP := preload("res://world/campaign_help.gd")
 const PROLOGUE := preload("res://world/prologue_scene.gd")
+const CAPITAL_PANORAMA := preload("res://assets/art/arden_capital.png")
 const COURT_AUTHORITY := preload("res://simulation/court_authority.gd")
 const SEAL_CASE_FILE := preload("res://simulation/seal_case_file.gd")
 const POLITICAL_BRIEF := preload("res://simulation/political_brief.gd")
@@ -32,6 +33,7 @@ const SEPTEMBER_1249_CHAPTER := preload("res://simulation/september1249_chapter.
 const OCTOBER_1249_CHAPTER := preload("res://simulation/october1249_chapter.gd")
 const NOVEMBER_1249_CHAPTER := preload("res://simulation/november1249_chapter.gd")
 const DECEMBER_1249_CHAPTER := preload("res://simulation/december1249_chapter.gd")
+const JANUARY_1250_CHAPTER := preload("res://simulation/january1250_chapter.gd")
 const OCTOBER_RESERVE := preload("res://simulation/october1249_reserve.gd")
 const MONTHLY_CASE_BOOK := preload("res://simulation/monthly_case_book.gd")
 const MILLERS_CLAIM := preload("res://simulation/millers_claim.gd")
@@ -39,8 +41,16 @@ const LOWLAND_RELIEF := preload("res://simulation/lowland_relief.gd")
 const WINTER_CONVOY := preload("res://simulation/winter_convoy.gd")
 const WITNESS_HOUSEHOLD := preload("res://simulation/witness_household.gd")
 const WINTER_EVIDENCE := {"public": "public_witness_testimony", "sealed": "witness_testimony"}
-const MONTH_CHAPTER_ORDER := ["december1249", "november1249", "october1249", "september1249", "august", "july", "june", "may", "april", "march", "february"]
-const FIELD_VISIT_MONTHS := ["december1249", "november1249", "october1249", "september1249", "august", "july", "june"]
+const MONTH_CHAPTER_ORDER := ["january1250", "december1249", "november1249", "october1249", "september1249", "august", "july", "june", "may", "april", "march", "february"]
+const FIELD_VISIT_MONTHS := ["january1250", "december1249", "november1249", "october1249", "september1249", "august", "july", "june"]
+const SECONDARY_CHAPTER_CONTACTS := {
+	DECEMBER_1249_CHAPTER.THIRD_CASE: DECEMBER_1249_CHAPTER.GRAIN_AUDIT,
+	JANUARY_1250_CHAPTER.SECOND_CASE: JANUARY_1250_CHAPTER.MARKET_CHECK
+}
+const CHAPTER_CHECKED_NOTES := {
+	"testimony_note": "Показания сверены с Ладой", "grain_audit_note": "Амбарная книга сверена с Мартой",
+	"gate_note": "Отметки караула сверены с Дареном", "yard_note": "Записи приёмки сверены с Мироном"
+}
 const MONTH_CHAPTER_PAGES := {
 	"february": {
 		"chapter": FEBRUARY_CHAPTER, "month": "февраль", "month_genitive": "февраля", "previous": "january", "next": "march",
@@ -95,9 +105,14 @@ const MONTH_CHAPTER_PAGES := {
 		"guide": ["К обозу с мукой", "К делу о зимнем жилье", "К разбору хлебной книги", "К делу о коптящей печи"]
 	},
 	"december1249": {
-		"chapter": DECEMBER_1249_CHAPTER, "month": "декабрь", "month_genitive": "декабря", "previous": "november1249",
+		"chapter": DECEMBER_1249_CHAPTER, "month": "декабрь", "month_genitive": "декабря", "previous": "november1249", "next": "january1250",
 		"previous_label": "← К итогам ноября", "receipt": "december1249_fuel_register", "arrival_name": "December1249FuelArrival",
 		"guide": ["К делу о печах", "К выдаче хлеба", "К разбору пропавшего обоза", "К последнему совету"]
+	},
+	"january1250": {
+		"chapter": JANUARY_1250_CHAPTER, "month": "январь", "month_genitive": "января", "previous": "december1249",
+		"previous_label": "← К итогам декабря", "receipt": "january1250_assembly_register", "arrival_name": "January1250AssemblyArrival",
+		"guide": ["К январской сверке", "К записям об обозе", "К решению по обозу", "К последней печати"]
 	}
 }
 const RESERVE_DESTINATIONS := {
@@ -192,6 +207,10 @@ const CASE_RECORD_LINKS := {
 	DECEMBER_1249_CHAPTER.SECOND_CASE: {"id": "december1249_bread_record", "caption": "Открыть ведомость хлебной выдачи"},
 	DECEMBER_1249_CHAPTER.THIRD_CASE: {"id": "december1249_testimony_record", "caption": "Открыть решение по старому обозу"},
 	DECEMBER_1249_CHAPTER.FINAL_CASE: {"id": "december1249_year_end_record", "caption": "Открыть распоряжение совета"},
+	"january1250_assembly_register": {"id": "january1250_assembly_register", "caption": "Открыть отчёт январской сверки"},
+	JANUARY_1250_CHAPTER.SECOND_CASE: {"id": "january1250_review_record", "caption": "Открыть запись сверки об обозе"},
+	JANUARY_1250_CHAPTER.THIRD_CASE: {"id": "january1250_verdict_record", "caption": "Открыть решение по обозу"},
+	JANUARY_1250_CHAPTER.FINAL_CASE: {"id": "january1250_finale_record", "caption": "Открыть последнюю грамоту"},
 	WITNESS_HOUSEHOLD.CASE_ID: {"id": "ruta_debt", "caption": "Открыть запись о долге Руты"}
 }
 const CHAPTER_VISITS := {
@@ -324,10 +343,13 @@ var exit_button: Button
 var menu_button: Button
 var pause_overlay: Control
 var pause_panel: PanelContainer
+var pause_backdrop: TextureRect
+var pause_shade: ColorRect
 var pause_exit_button: Button
 var pause_resume_button: Button
 var pause_save_button: Button
 var pause_new_button: Button
+var pause_load_button: Button
 var pause_main: VBoxContainer
 var pause_slots: VBoxContainer
 var pause_title: Label
@@ -413,6 +435,7 @@ const PEOPLE_ROLES: Dictionary = {
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	get_window().title = "Цена власти — Арденская летопись"
 	confirmation_timer = Timer.new()
 	confirmation_timer.one_shot = true
 	confirmation_timer.wait_time = 4.0
@@ -424,11 +447,8 @@ func _ready() -> void:
 	_create_camera()
 	_create_ui()
 	_refresh_ui("Выберите место на карте Ардена.")
-	startup_menu = not CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty()
-	if startup_menu:
-		_show_pause_menu()
-	elif not state.guide.prologue_seen or not state.guide.intro_seen:
-		_show_intro()
+	startup_menu = true
+	_show_pause_menu()
 
 func _input(event: InputEvent) -> void:
 	if not new_campaign_confirmation:
@@ -834,10 +854,16 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	pause_overlay.z_index = 120
 	layer.add_child(pause_overlay)
-	var shade := ColorRect.new()
-	shade.color = Color(0.01, 0.02, 0.018, 0.88)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	pause_overlay.add_child(shade)
+	pause_backdrop = TextureRect.new()
+	pause_backdrop.texture = CAPITAL_PANORAMA
+	pause_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pause_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pause_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pause_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pause_overlay.add_child(pause_backdrop)
+	pause_shade = ColorRect.new()
+	pause_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pause_overlay.add_child(pause_shade)
 	pause_panel = PanelContainer.new()
 	pause_panel.set_anchors_preset(Control.PRESET_CENTER)
 	pause_panel.position = Vector2(-220, -300)
@@ -852,9 +878,10 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_panel.add_child(margin)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
 	margin.add_child(column)
 	var marker := Label.new()
-	marker.text = "ЦЕНА ВЛАСТИ"
+	marker.text = "АРДЕНСКОЕ КНЯЖЕСТВО"
 	marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	marker.modulate = Color("d9bd72")
 	column.add_child(marker)
@@ -873,7 +900,7 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_main.add_child(HSeparator.new())
 	pause_resume_button = _add_pause_button(pause_main, "Продолжить", _resume_from_menu)
 	pause_save_button = _add_pause_button(pause_main, "Сохранить кампанию", _on_save)
-	_add_pause_button(pause_main, "Загрузить сохранение", _show_load_slots)
+	pause_load_button = _add_pause_button(pause_main, "Загрузить сохранение", _show_load_slots)
 	pause_new_button = _add_pause_button(pause_main, "Новая кампания", _start_from_menu)
 	pause_fullscreen_button = _add_pause_button(pause_main, "", _toggle_fullscreen)
 	sound_button = _add_pause_button(pause_main, "", _toggle_sound)
@@ -931,11 +958,24 @@ func _show_pause_main() -> void:
 	_cancel_exit_confirmation()
 	pause_slots.hide()
 	pause_main.show()
-	pause_title.text = "Арденская летопись" if startup_menu else "Игровое меню"
-	pause_hint.text = "Продолжите с последней записи или начните новую кампанию." if startup_menu else "Esc — вернуться в игру · Alt+Enter — полный экран"
+	var first_start := startup_menu and CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty()
+	pause_backdrop.visible = startup_menu
+	pause_shade.color = Color(0.01, 0.02, 0.018, 0.38 if startup_menu else 0.88)
+	pause_title.text = "Цена власти" if startup_menu else "Игровое меню"
+	pause_title.add_theme_font_size_override("font_size", 44 if startup_menu else 30)
+	if first_start:
+		pause_hint.text = "1248 год. Тяжело больной князь зовёт наследника. У него к вам последняя просьба."
+	elif startup_menu:
+		pause_hint.text = "Арденская летопись"
+	else:
+		pause_hint.text = "Esc — вернуться в игру · Alt+Enter — полный экран"
 	pause_resume_button.text = "Продолжить кампанию" if startup_menu else "Продолжить"
+	pause_resume_button.visible = not first_start
+	pause_load_button.visible = not first_start
 	pause_save_button.visible = not startup_menu
 	pause_new_button.visible = startup_menu
+	pause_new_button.text = "Начать кампанию" if first_start else "Новая кампания"
+	pause_exit_button.text = "Выйти из игры" if startup_menu else "Сохранить и выйти"
 	pause_status.text = ""
 	_set_pause_focus(pause_main)
 
@@ -2120,6 +2160,8 @@ func _add_seal_dossier() -> void:
 		"november1249_chapter": back.text = "← К делам ноября"
 		"december1249_case": back.text = "← К декабрьскому делу"
 		"december1249_chapter": back.text = "← К делам декабря"
+		"january1250_case": back.text = "← К январскому делу"
+		"january1250_chapter": back.text = "← К делам января"
 		_: back.text = "← К делам канцелярии"
 	back.pressed.connect(_set_secretary_page.bind(dossier_return_page))
 	secretary_case_body.add_child(back)
@@ -2649,8 +2691,9 @@ func _field_visit_month(case_id: String) -> String:
 	return ""
 
 func _chapter_contact(case_id: String, location_id: String = "") -> Dictionary:
-	if case_id == DECEMBER_1249_CHAPTER.THIRD_CASE and location_id == DECEMBER_1249_CHAPTER.GRAIN_AUDIT["location"]:
-		return DECEMBER_1249_CHAPTER.GRAIN_AUDIT
+	var secondary: Dictionary = SECONDARY_CHAPTER_CONTACTS.get(case_id, {})
+	if not location_id.is_empty() and location_id == secondary.get("location"):
+		return secondary
 	var month := _field_visit_month(case_id)
 	var contact: Dictionary = CHAPTER_VISITS.get(case_id, {})
 	if not month.is_empty():
@@ -2662,8 +2705,8 @@ func _chapter_contacts(case_id: String) -> Array[Dictionary]:
 	var primary := _chapter_contact(case_id)
 	if primary.is_empty():
 		return []
-	if case_id == DECEMBER_1249_CHAPTER.THIRD_CASE:
-		return [primary, DECEMBER_1249_CHAPTER.GRAIN_AUDIT]
+	if SECONDARY_CHAPTER_CONTACTS.has(case_id):
+		return [primary, SECONDARY_CHAPTER_CONTACTS[case_id]]
 	return [primary]
 
 func _visit_chapter_contact(case_id: String, location_id: String = "") -> void:
@@ -2835,7 +2878,7 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 	secretary_title.text = str(entry.get("title", chapter.TITLE))
 	var record: Dictionary = entry.get("record", {})
 	secretary_introduction.text = chapter.caption_for_week(int(record.get("week", chapter.week(state))))
-	if month.ends_with("1249"):
+	if month.ends_with("1249") or month == "january1250":
 		secretary_introduction.text += " · %d" % chapter.year(state)
 	resolve_opening_button.hide()
 	_add_secretary_page_link(_month_back_caption(month), month + "_chapter")
@@ -2846,7 +2889,7 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 	else:
 		_add_secretary_text(str(entry["context"]))
 		var contacts := _chapter_contacts(case_id)
-		if case_id == DECEMBER_1249_CHAPTER.THIRD_CASE:
+		if SECONDARY_CHAPTER_CONTACTS.has(case_id):
 			var pending := contacts.any(func(contact: Dictionary) -> bool: return _chapter_visit_available(case_id, contact["location"]))
 			if pending:
 				_add_secretary_text("Можно расспросить людей перед решением или принять его по тем сведениям, которые уже есть.", Color("d9bd72")).name = "ConvoyInvestigationGuide"
@@ -2856,11 +2899,12 @@ func _add_month_case(chapter: GDScript, case_id: String, month: String, choose: 
 				var visit := _add_secretary_button(contact["caption"], _visit_chapter_contact.bind(case_id, location))
 				if contact == DECEMBER_1249_CHAPTER.GRAIN_AUDIT:
 					visit.name = "December1249GrainAuditVisit"
+				elif contact == JANUARY_1250_CHAPTER.MARKET_CHECK:
+					visit.name = "January1250MarketVisit"
 				elif month in FIELD_VISIT_MONTHS:
 					visit.name = month.to_pascal_case() + "Visit"
-			elif case_id == DECEMBER_1249_CHAPTER.THIRD_CASE and not MONTHLY_CASE_BOOK.contact_note(state, DECEMBER_1249_CHAPTER.FACT, contact).is_empty():
-				var checked := "Амбарная книга сверена с Мартой" if contact == DECEMBER_1249_CHAPTER.GRAIN_AUDIT else "Показания сверены с Ладой"
-				_add_secretary_text(checked, Color("9db98a")).name = "ConvoyCheck" + location.capitalize()
+			elif SECONDARY_CHAPTER_CONTACTS.has(case_id) and not MONTHLY_CASE_BOOK.contact_note(state, chapter.FACT, contact).is_empty():
+				_add_secretary_text(CHAPTER_CHECKED_NOTES[contact["note_key"]], Color("9db98a")).name = "ConvoyCheck" + location.capitalize()
 		var options: Dictionary = entry["options"]
 		if case_id == OCTOBER_1249_CHAPTER.FIRST_CASE and options.has("custom_plan"):
 			_add_secretary_button("Распределить зерно вручную", _set_secretary_page.bind("october1249_reserve_plan")).name = "OpenReservePlan"
@@ -3255,8 +3299,10 @@ func _add_month_chapter(month: String) -> void:
 	var complete: bool = chapter.is_complete(state)
 	var current_case: String = chapter.current_case_id(state)
 	var entry: Dictionary = chapter.case_for(state, current_case)
-	var is_winter := month in ["november1249", "december1249"]
+	var is_winter := month in ["november1249", "december1249", "january1250"]
 	secretary_title.text = "Итоги " + str(page["month_genitive"]) if complete else chapter.TITLE
+	if complete and month == "january1250":
+		secretary_title.text = "Итог Арденской летописи"
 	secretary_introduction.text = "%s · %d" % [chapter.date_caption(state), chapter.year(state)]
 	resolve_opening_button.hide()
 	if is_winter and entry.has("options"):
@@ -3266,11 +3312,15 @@ func _add_month_chapter(month: String) -> void:
 				int(state.resources.get("grain", 0)), state.winter_grain_remaining()
 			], Color("d9bd72")).name = "CurrentWinterStock"
 	if complete:
+		if month == "january1250":
+			_add_secretary_text(JANUARY_1250_CHAPTER.LAST.ending_caption(state), Color("d9bd72")).name = "CampaignEndingTitle"
 		_add_secretary_text(chapter.closing_scene(state)).name = month.to_pascal_case() + "ClosingScene"
 		if month == "june":
 			_add_secretary_text("Конец первой книги", Color("d9bd72")).name = "FirstBookEndNotice"
 		elif month == "august":
 			_add_secretary_text("Летняя глава завершена", Color("d9bd72")).name = "SummerEndNotice"
+		elif month == "december1249":
+			_add_secretary_text("Летопись %d года завершена." % chapter.year(state), Color("d9bd72")).name = "YearEndNotice"
 		var next_month := str(page.get("next", ""))
 		if not next_month.is_empty():
 			var next_page: Dictionary = MONTH_CHAPTER_PAGES[next_month]
@@ -3279,8 +3329,8 @@ func _add_month_chapter(month: String) -> void:
 				_add_secretary_button("Начать " + str(next_page["month"]), _begin_month_chapter.bind(next_month)).name = next_month.to_pascal_case() + "Begin"
 			elif next_chapter.is_started(state):
 				_add_secretary_page_link("К делам " + str(next_page["month_genitive"]), next_month + "_chapter")
-		elif month == "december1249":
-			_add_secretary_text("Летопись %d года завершена." % chapter.year(state), Color("d9bd72")).name = "CampaignEndNotice"
+		elif month == "january1250":
+			_add_secretary_text("Кампания завершена. Решения и ведомости доступны в летописи.", Color("d9bd72")).name = "CampaignEndNotice"
 		_add_city_work_report(month)
 	elif chapter.week(state) == 2:
 		_add_secretary_text(chapter.arrival(state)).name = page["arrival_name"]
@@ -3844,6 +3894,12 @@ func _refresh_building_actions() -> void:
 		building_actions.remove_child(child)
 		child.queue_free()
 	if selected_building == null:
+		return
+	if state.is_campaign_complete():
+		var record := Label.new()
+		record.text = "Кампания завершена. Итоговые решения доступны в летописи."
+		record.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		building_actions.add_child(record)
 		return
 	if not state.can_govern():
 		var illness := Label.new()
@@ -5329,7 +5385,9 @@ func _campaign_map_step() -> Dictionary:
 		var chapter: GDScript = page["chapter"]
 		if chapter.is_started(state):
 			if chapter.is_complete(state):
-				var status := "Летопись %d года завершена." % chapter.year(state) if month == "december1249" else str(page["month"]).capitalize() + " завершён."
+				if month == "january1250":
+					return {"text": "Кампания завершена.", "caption": "К итогу кампании", "action": "month_chapter"}
+				var status := str(page["month"]).capitalize() + " завершён."
 				return {"text": status,
 					"caption": "К итогам " + str(page["month_genitive"]), "action": "month_chapter"}
 			var main_case: String = chapter.current_case_id(state)

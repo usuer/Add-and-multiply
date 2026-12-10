@@ -18,6 +18,7 @@ const EXPORT_DEMAND := {
 }
 # Month and year offset, latest first. Earlier chapter records stay in the campaign.
 const STORY_TRADE_MONTHS := {
+	"january1250_chapter": Vector2i(1, 2),
 	"december1249_chapter": Vector2i(12, 1), "november1249_chapter": Vector2i(11, 1),
 	"october1249_chapter": Vector2i(10, 1), "september1249_chapter": Vector2i(9, 1),
 	"august_chapter": Vector2i(8, 1), "july_chapter": Vector2i(7, 1), "june_chapter": Vector2i(6, 1),
