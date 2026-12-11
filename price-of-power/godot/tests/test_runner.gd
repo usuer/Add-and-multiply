@@ -4624,6 +4624,8 @@ func _test_autumn_relief_after_direct_delivery_or_reserve() -> void:
 			and coda.contains("не выдали ни одной" if choice_id == "hold_reserve" else "вся партия дошла")
 			and AUTUMN_COUNCIL.choose(resumed, "relief", choice_id).is_empty(),
 			"После исполнения всех осенних решений заключительная сцена показывает фактический итог и переживает загрузку")
+		_expect(str(CHAPTER_OBLIGATIONS.entries(resumed)).contains("Просьба старост о зерне") == (choice_id == "hold_reserve"),
+			"Отказ в осенней выдаче сохраняет просьбу старост в журнале, оплаченная выдача её закрывает")
 
 func _test_rural_repair_can_be_funded_with_grain_or_a_signed_commitment() -> void:
 	const CASE_ID := "rural_repair"
@@ -5930,7 +5932,23 @@ func _test_atomic_autosave_fallback() -> void:
 	loaded = CampaignSaveService.load_latest(manual_path, auto_path)
 	_expect(loaded != null and loaded.state_treasury == 85, "Неудачная запись должна оставить предыдущее сохранение")
 	DirAccess.remove_absolute(temp_as_dir)
+	var damaged := FileAccess.open(auto_path, FileAccess.WRITE)
+	_expect(damaged != null, "Должна быть доступна имитация повреждения нового файла")
+	if damaged != null:
+		var malformed := state.to_data()
+		malformed["army"]["friendly"] = "incomplete"
+		damaged.store_string(JSON.stringify(malformed))
+		damaged.close()
+		var recovered := CampaignSaveService.get_record(auto_path)
+		_expect(recovered["recovered"] and recovered["state"] != null and recovered["state"].state_treasury == 77,
+			"Проверка вложенных полей должна открыть целую запасную копию вместо повреждённой записи")
+		_expect(CampaignSaveService.save_campaign(state, auto_path) == OK,
+			"После восстановления можно снова записать рабочее автосохранение")
+		var backup := CampaignSaveService.load_campaign(auto_path + CampaignSaveService.BACKUP_SUFFIX)
+		_expect(backup != null and backup.state_treasury == 77,
+			"Повреждённый файл не должен заменить исправную запасную копию")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(auto_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(auto_path + CampaignSaveService.BACKUP_SUFFIX))
 
 func _test_latest_save_preserves_the_manual_slot() -> void:
 	var manual_path := "user://test_manual_chapter_%d.json" % OS.get_process_id()

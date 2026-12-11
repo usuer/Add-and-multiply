@@ -298,6 +298,9 @@ const RULE_ADVISERS := {"miron": "ask_open_register", "secretary": "ask_mercy_fo
 var state: WorldState = WorldState.new()
 var save_path: String = CampaignSaveService.SAVE_PATH
 var autosave_path: String = CampaignSaveService.AUTOSAVE_PATH
+var campaign_id := 1
+var reserved_campaign_id := 0
+var saved_progress_snapshot: Dictionary = {}
 var date_label: Label
 var resource_label: Label
 var resource_details: Label
@@ -348,6 +351,7 @@ var help_button: Button
 var menu_button: Button
 var pause_overlay: Control
 var pause_panel: PanelContainer
+var pause_scroll: ScrollContainer
 var pause_backdrop: TextureRect
 var pause_shade: ColorRect
 var pause_exit_button: Button
@@ -362,8 +366,8 @@ var pause_hint: Label
 var pause_status: Label
 var pause_previous_focus: Control
 var pause_fullscreen_button: Button
+var confirm_load_campaign := 0
 var startup_menu := false
-var unplayed_branch_snapshot: Dictionary = {}
 var sound_button: Button
 var ui_audio: AudioStreamPlayer
 var sound_streams: Dictionary = {}
@@ -447,7 +451,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		if pause_overlay.visible:
 			if pause_slots.visible:
-				_show_pause_main()
+				if confirm_load_campaign > 0:
+					_show_load_slots(confirm_load_campaign)
+				else:
+					_show_pause_main()
 			elif not startup_menu:
 				_hide_pause_menu()
 		elif campaign_help.visible:
@@ -844,20 +851,25 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_overlay.add_child(pause_shade)
 	pause_panel = PanelContainer.new()
 	pause_panel.set_anchors_preset(Control.PRESET_CENTER)
-	pause_panel.position = Vector2(-220, -300)
-	pause_panel.size = Vector2(440, 600)
 	pause_panel.add_theme_stylebox_override("panel", _panel_style())
 	pause_overlay.add_child(pause_panel)
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 34)
-	margin.add_theme_constant_override("margin_top", 30)
-	margin.add_theme_constant_override("margin_right", 34)
-	margin.add_theme_constant_override("margin_bottom", 30)
+	margin.add_theme_constant_override("margin_left", 28)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_bottom", 20)
 	pause_panel.add_child(margin)
+	pause_scroll = ScrollContainer.new()
+	pause_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pause_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
+	pause_scroll.follow_focus = true
+	margin.add_child(pause_scroll)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 12)
 	column.alignment = BoxContainer.ALIGNMENT_CENTER
-	margin.add_child(column)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pause_scroll.add_child(column)
 	var marker := Label.new()
 	marker.text = "АРДЕНСКОЕ КНЯЖЕСТВО"
 	marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -894,6 +906,15 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pause_status.modulate = Color("d9bd72")
 	column.add_child(pause_status)
+	pause_overlay.resized.connect(_layout_pause_panel)
+	pause_panel.minimum_size_changed.connect(_layout_pause_panel, CONNECT_DEFERRED)
+	_layout_pause_panel()
+
+func _layout_pause_panel() -> void:
+	var room := (pause_overlay.size - Vector2(28, 28)).max(Vector2.ZERO)
+	var card := Vector2(minf(460.0, room.x), minf(610.0, room.y))
+	pause_panel.size = card
+	pause_panel.position = (pause_overlay.size - card) * 0.5
 
 func _add_pause_button(container: VBoxContainer, title: String, action: Callable) -> Button:
 	var button := Button.new()
@@ -918,6 +939,8 @@ func _set_pause_focus(container: VBoxContainer) -> void:
 		button.focus_neighbor_top = previous
 		button.focus_next = next
 		button.focus_neighbor_bottom = next
+		button.focus_neighbor_left = NodePath(".")
+		button.focus_neighbor_right = NodePath(".")
 	if not focus_order.is_empty():
 		focus_order[0].grab_focus()
 
@@ -936,9 +959,12 @@ func _show_pause_menu() -> void:
 	_show_pause_main()
 
 func _show_pause_main() -> void:
+	confirm_load_campaign = 0
 	pause_slots.hide()
 	pause_main.show()
-	var first_start := startup_menu and CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty()
+	var library := _list_campaign_records() if startup_menu else {}
+	var latest := _latest_campaign_record(library)
+	var first_start := startup_menu and library.is_empty()
 	pause_backdrop.visible = startup_menu
 	pause_shade.color = Color(0.01, 0.02, 0.018, 0.38 if startup_menu else 0.88)
 	pause_title.text = "Цена власти" if startup_menu else "Игровое меню"
@@ -946,11 +972,11 @@ func _show_pause_main() -> void:
 	if first_start:
 		pause_hint.text = "1248 год. Тяжело больной князь зовёт наследника. У него к вам последняя просьба."
 	elif startup_menu:
-		pause_hint.text = "Арденская летопись"
+		pause_hint.text = "Записи требуют проверки. Откройте список сохранений." if latest.is_empty() else _resume_caption(latest)
 	else:
-		pause_hint.text = "Esc — вернуться в игру · Alt+Enter — полный экран"
+		pause_hint.text = "Кампания %d · %s" % [campaign_id, _campaign_date(state)]
 	pause_resume_button.text = "Продолжить кампанию" if startup_menu else "Продолжить"
-	pause_resume_button.visible = not first_start
+	pause_resume_button.visible = not startup_menu or not latest.is_empty()
 	pause_load_button.visible = not first_start
 	pause_save_button.visible = not startup_menu and not intro_overlay.visible
 	pause_new_button.show()
@@ -958,7 +984,7 @@ func _show_pause_main() -> void:
 	pause_exit_button.text = "Выйти из игры" if startup_menu or intro_overlay.visible else "Сохранить и выйти"
 	pause_status.text = ""
 	if startup_menu:
-		_style_hud_action(pause_new_button if first_start else pause_resume_button)
+		_style_hud_action(pause_new_button if latest.is_empty() else pause_resume_button)
 	else:
 		for variant: String in ["normal", "hover", "pressed"]:
 			pause_resume_button.remove_theme_stylebox_override(variant)
@@ -967,6 +993,7 @@ func _show_pause_main() -> void:
 			pause_resume_button.remove_theme_color_override(variant)
 			pause_new_button.remove_theme_color_override(variant)
 	_set_pause_focus(pause_main)
+	pause_scroll.set_deferred("scroll_vertical", 0)
 
 func _hide_pause_menu() -> void:
 	pause_overlay.visible = false
@@ -988,10 +1015,10 @@ func _start_from_menu() -> void:
 	if startup_menu:
 		_start_new_campaign()
 		return
-	_show_pause_subpage(
-		"Начать новую кампанию?",
-		"Несохранённые решения текущей кампании будут потеряны. Ручное сохранение останется доступно. Автосохранение сменится, когда вы подпишете первые распоряжения."
-	)
+	var description := "Новая кампания получит отдельные сохранения. К прежней можно вернуться из меню загрузки."
+	if _has_unsaved_progress():
+		description = "Новая кампания получит отдельные сохранения. Запишите текущие решения через меню, если хотите к ним вернуться."
+	_show_pause_subpage("Начать новую кампанию?", description)
 	_add_pause_button(pause_slots, "Начать новую кампанию", _start_new_campaign)
 	_cancelable_pause_page()
 
@@ -1000,6 +1027,7 @@ func _show_pause_subpage(title: String, description: String) -> void:
 		_show_pause_menu()
 	pause_main.hide()
 	pause_slots.show()
+	confirm_load_campaign = 0
 	pause_title.text = title
 	pause_title.add_theme_font_size_override("font_size", 28)
 	pause_hint.text = description
@@ -1007,34 +1035,128 @@ func _show_pause_subpage(title: String, description: String) -> void:
 	for child in pause_slots.get_children():
 		pause_slots.remove_child(child)
 		child.queue_free()
+	pause_scroll.set_deferred("scroll_vertical", 0)
 
 func _cancelable_pause_page() -> void:
 	var back := _add_pause_button(pause_slots, "← В меню", _show_pause_main)
 	_set_pause_focus(pause_slots)
 	back.grab_focus()
 
-func _show_load_slots() -> void:
-	_show_pause_subpage("Загрузить кампанию", "Выберите запись, с которой хотите продолжить.")
-	var latest := CampaignSaveService.latest_save_path(save_path, autosave_path)
-	for slot: Dictionary in [{"path": autosave_path, "title": "Автосохранение"}, {"path": save_path, "title": "Ручное сохранение"}]:
-		var saved := CampaignSaveService.load_campaign(slot["path"])
-		var caption: String = slot["title"]
+func _active_campaign_paths() -> Dictionary:
+	return CampaignSaveService.campaign_paths(save_path, autosave_path, campaign_id)
+
+func _campaign_records(id: int) -> Array[Dictionary]:
+	var paths := CampaignSaveService.campaign_paths(save_path, autosave_path, id)
+	var records: Array[Dictionary] = []
+	for kind: String in ["manual", "auto"]:
+		var record := CampaignSaveService.get_record(paths[kind])
+		record["campaign"] = id
+		record["automatic"] = kind == "auto"
+		records.append(record)
+	return records
+
+func _list_campaign_records() -> Dictionary:
+	var library := {}
+	for id: int in CampaignSaveService.campaign_ids(save_path, autosave_path):
+		library[id] = _campaign_records(id)
+	return library
+
+func _latest_campaign_record(library: Dictionary) -> Dictionary:
+	var latest := {}
+	for records: Array in library.values():
+		for record: Dictionary in records:
+			if record.get("state") != null and (latest.is_empty() or record["timestamp"] > latest["timestamp"]):
+				latest = record
+	return latest
+
+func _resume_caption(record: Dictionary) -> String:
+	var date := "Кампания %d · %s" % [record["campaign"], _campaign_date(record["state"])]
+	return date + "\nПродолжение с запасной копии" if record["recovered"] else date
+
+func _show_load_slots(preferred_campaign: int = 0) -> void:
+	var library := _list_campaign_records()
+	var selected := preferred_campaign if preferred_campaign > 0 else campaign_id
+	if not library.has(selected) or (startup_menu and preferred_campaign == 0):
+		var latest := _latest_campaign_record(library)
+		if not latest.is_empty():
+			selected = int(latest["campaign"])
+		elif not library.is_empty():
+			selected = int(library.keys()[0])
+	if library.is_empty():
+		library[selected] = _campaign_records(selected)
+	_render_load_slots(library, selected)
+
+func _render_load_slots(library: Dictionary, selected: int) -> void:
+	const HINT := "Выберите запись, с которой хотите продолжить."
+	_show_pause_subpage("Загрузить кампанию", HINT if library.size() > 1 else "Кампания %d\n%s" % [selected, HINT])
+	if library.size() > 1:
+		var picker := OptionButton.new()
+		picker.name = "SaveCampaignPicker"
+		picker.custom_minimum_size.y = 42
+		picker.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for id: int in library:
+			var caption := "Кампания %d" % id
+			if not startup_menu and id == campaign_id:
+				caption += " · текущая"
+			picker.add_item(caption, id)
+		picker.select(picker.get_item_index(selected))
+		picker.item_selected.connect(func(index: int): _render_load_slots(library, picker.get_item_id(index)))
+		pause_slots.add_child(picker)
+	var records: Array[Dictionary] = library[selected]
+	var latest := _latest_campaign_record({selected: records})
+	for record: Dictionary in [records[1], records[0]]:
+		var automatic: bool = record["automatic"]
+		var caption := "Автосохранение" if automatic else "Ручное сохранение"
+		var saved: WorldState = record.get("state")
 		if saved == null:
-			caption += "\nНет доступной записи"
+			caption += "\nЗапись не читается" if record["exists"] else "\nНет записи"
 		else:
-			var date := _campaign_date(saved)
-			caption += "\n" + date
-			if slot["path"] == latest:
+			caption += "\n"
+			if record["recovered"]:
+				caption += "Запасная копия · "
+			caption += _campaign_date(saved)
+			if record["path"] == latest.get("path"):
 				caption += " · последнее"
-		var button := _add_pause_button(pause_slots, caption, _pause_load.bind(slot["path"]))
+		var button := _add_pause_button(pause_slots, caption, _pause_load.bind(record["path"], selected))
+		button.name = "SaveRecordAuto" if automatic else "SaveRecordManual"
 		button.disabled = saved == null
-	if not latest.is_empty():
-		pause_status.text = "Если продолжить игру с ранней записи, автосохранение пойдёт по этой ветке."
 	_add_pause_button(pause_slots, "← В меню", _show_pause_main)
 	_set_pause_focus(pause_slots)
 
-func _pause_load(path: String = "") -> void:
-	if _on_load(path):
+func _pause_load(path: String = "", id: int = 0) -> void:
+	if path.is_empty():
+		_complete_pause_load(path, id)
+		return
+	var record := CampaignSaveService.get_record(path)
+	if record.get("state") == null:
+		pause_status.text = "Запись не читается. Выберите другое сохранение."
+		return
+	id = campaign_id if id <= 0 else id
+	var latest := _latest_campaign_record({id: _campaign_records(id)})
+	var older := int(record["timestamp"]) < int(latest.get("timestamp", 0))
+	var unsaved := _has_unsaved_progress()
+	if not older and not unsaved:
+		_complete_pause_load(path, id)
+		return
+	var description := "Вы выбрали более раннюю запись кампании %d." % id if older else ""
+	if unsaved:
+		description += " " if older else ""
+		description += "При переходе несохранённые решения текущей кампании будут потеряны."
+	if older:
+		description += " Отдельная кампания оставит прежние записи на месте."
+	_show_pause_subpage("Загрузить эту запись?", description)
+	confirm_load_campaign = id
+	if older:
+		_add_pause_button(pause_slots, "Открыть как отдельную кампанию", _complete_pause_load.bind(path, id, true)).name = "SaveForkCampaign"
+	var caption := "Загрузить без сохранения" if unsaved else "Загрузить запись"
+	_add_pause_button(pause_slots, caption, _complete_pause_load.bind(path, id)).name = "SaveConfirmLoad"
+	var cancel := _add_pause_button(pause_slots, "← К сохранениям", _show_load_slots.bind(id))
+	cancel.name = "SaveCancelLoad"
+	_set_pause_focus(pause_slots)
+	cancel.grab_focus()
+
+func _complete_pause_load(path: String, id: int, fork: bool = false) -> void:
+	if _on_load(path, id, fork):
 		pause_previous_focus = null
 		_hide_pause_menu()
 
@@ -2461,7 +2583,7 @@ func _choose_millers_claim(choice_id: String) -> void:
 func _add_campaign_outcome() -> void:
 	var outcome := state.campaign_outcome
 	var coda := AUTUMN_COUNCIL.coda(state)
-	secretary_title.text = "Демо завершено" if not coda.is_empty() else "Итог первой главы"
+	secretary_title.text = "Итог первой главы"
 	secretary_introduction.text = outcome.title
 	resolve_opening_button.visible = false
 	if not coda.is_empty():
@@ -2508,8 +2630,7 @@ func _add_autumn_council() -> void:
 	secretary_title.text = AUTUMN_COUNCIL.TITLE
 	secretary_introduction.text = AUTUMN_COUNCIL.date_caption(AUTUMN_COUNCIL.week(state))
 	resolve_opening_button.visible = false
-	var back := "← К итогу главы" if AUTUMN_COUNCIL.coda(state).is_empty() else "К финалу демо"
-	_add_secretary_page_link(back, "epilogue")
+	_add_secretary_page_link("← К итогу главы", "epilogue")
 	var records: Array[Dictionary] = []
 	for entry: Dictionary in AUTUMN_COUNCIL.entries(state):
 		if entry.has("record"):
@@ -2557,7 +2678,7 @@ func _add_autumn_case() -> void:
 	if not record.is_empty():
 		_add_case_result(record, "AutumnCaseResult")
 		if not AUTUMN_COUNCIL.coda(state).is_empty():
-			_add_secretary_page_link("К финалу демо", "epilogue")
+			_add_secretary_page_link("← К итогу главы", "epilogue")
 		return
 	_add_secretary_text(str(entry["context"]))
 	_add_case_options(entry["options"], _choose_autumn_option)
@@ -3484,9 +3605,9 @@ func _autosave_with_notice(notice: String) -> void:
 	_refresh_ui(notice)
 
 func _write_autosave() -> Error:
-	var error := CampaignSaveService.save_campaign(state, autosave_path)
+	var error := CampaignSaveService.save_campaign(state, _active_campaign_paths()["auto"])
 	if error == OK:
-		unplayed_branch_snapshot.clear()
+		_capture_saved_progress()
 	return error
 
 func _open_chapter_obligations(return_page: String) -> void:
@@ -5341,28 +5462,53 @@ func _close_period_report() -> void:
 	period_report_button.grab_focus()
 
 func _on_save() -> void:
-	var error := CampaignSaveService.save_campaign(state, save_path)
-	var message := "Ручное сохранение создано." if error == OK else "Не удалось сохранить: %s" % error_string(error)
+	var error := CampaignSaveService.save_campaign(state, _active_campaign_paths()["manual"])
+	if error == OK:
+		_capture_saved_progress()
+	var message := "Ручное сохранение создано в кампании %d." % campaign_id if error == OK else "Не удалось сохранить (%s)." % error_string(error)
 	_refresh_ui(message)
 	if pause_overlay.visible:
 		pause_status.text = message
 
-func _on_load(path: String = "") -> bool:
-	var latest := CampaignSaveService.latest_save_path(save_path, autosave_path)
-	var slot := latest if path.is_empty() else path
-	var loaded := CampaignSaveService.load_campaign(slot)
+func _on_load(path: String = "", id: int = 0, fork: bool = false) -> bool:
+	var destination := id if id > 0 else campaign_id
+	var record: Dictionary
+	if path.is_empty():
+		var library := _list_campaign_records() if startup_menu else {destination: _campaign_records(destination)}
+		record = _latest_campaign_record(library)
+		destination = int(record.get("campaign", destination))
+	else:
+		record = CampaignSaveService.get_record(path)
+		record["automatic"] = path == CampaignSaveService.campaign_paths(save_path, autosave_path, destination)["auto"]
+	var loaded := record.get("state") as WorldState
 	if loaded == null:
-		const MESSAGE := "Нет доступного сохранения."
+		const MESSAGE := "Запись не читается. Выберите другое сохранение."
 		_refresh_ui(MESSAGE)
 		pause_status.text = MESSAGE
 		return false
+	if fork:
+		destination = CampaignSaveService.reserve_campaign_id(save_path, autosave_path)
+		if destination == 0:
+			pause_status.text = "Не удалось создать отдельную кампанию."
+			return false
+		var destination_path: String = CampaignSaveService.campaign_paths(save_path, autosave_path, destination)["manual"]
+		var error := CampaignSaveService.save_campaign(loaded, destination_path)
+		CampaignSaveService.release_campaign_id(save_path, destination)
+		if error != OK:
+			pause_status.text = "Не удалось записать отдельную кампанию (%s)." % error_string(error)
+			return false
+	_release_campaign_reservation()
 	_reset_city_view()
 	state = loaded
+	campaign_id = destination
+	_capture_saved_progress()
 	startup_menu = false
-	unplayed_branch_snapshot.clear()
-	if slot == save_path and latest == autosave_path:
-		_keep_previous_autosave()
-	_refresh_ui("Автосохранение загружено." if slot == autosave_path else "Ручное сохранение загружено.")
+	var message := "Кампания %d загружена." % campaign_id
+	if fork:
+		message = "Открыта отдельная кампания %d." % campaign_id
+	elif record["recovered"]:
+		message = "Кампания %d загружена из запасной копии." % campaign_id
+	_refresh_ui(message)
 	var opening_underway := state.calendar.cycle > 1 or state.opening_decision.status == OpeningDecision.Status.RESOLVED
 	intro_overlay.visible = not opening_underway and (not state.guide.prologue_seen or not state.guide.intro_seen)
 	if intro_overlay.visible:
@@ -5371,9 +5517,17 @@ func _on_load(path: String = "") -> bool:
 		_open_period_report()
 	return true
 
-func _keep_previous_autosave() -> void:
-	if FileAccess.file_exists(autosave_path):
-		unplayed_branch_snapshot = _progress_snapshot()
+func _release_campaign_reservation() -> void:
+	if reserved_campaign_id > 0:
+		CampaignSaveService.release_campaign_id(save_path, reserved_campaign_id)
+		reserved_campaign_id = 0
+
+func _capture_saved_progress() -> void:
+	_release_campaign_reservation()
+	saved_progress_snapshot = _progress_snapshot()
+
+func _has_unsaved_progress() -> bool:
+	return not startup_menu and saved_progress_snapshot != _progress_snapshot()
 
 func _progress_snapshot() -> Dictionary:
 	var snapshot := state.to_data()
@@ -5381,11 +5535,17 @@ func _progress_snapshot() -> Dictionary:
 	return snapshot
 
 func _start_new_campaign() -> void:
+	var id := CampaignSaveService.reserve_campaign_id(save_path, autosave_path)
+	if id == 0:
+		pause_status.text = "Не удалось подготовить место для сохранений."
+		return
+	_release_campaign_reservation()
+	reserved_campaign_id = id
+	campaign_id = id
 	_reset_city_view()
 	state = WorldState.new()
+	saved_progress_snapshot = _progress_snapshot()
 	startup_menu = false
-	unplayed_branch_snapshot.clear()
-	_keep_previous_autosave()
 	pause_previous_focus = null
 	_hide_pause_menu()
 	_show_intro()
@@ -5424,9 +5584,9 @@ func _on_exit_requested() -> void:
 	var keep_autosave := _keep_autosave_on_exit()
 	var description := "Игра создаст автосохранение перед выходом."
 	if keep_autosave:
-		description = "При следующем запуске можно будет продолжить с прежнего сохранения."
-		if CampaignSaveService.latest_save_path(save_path, autosave_path).is_empty():
-			description = "Кампания ещё не сохранена. При следующем запуске вступление начнётся заново."
+		description = "Записанный прогресс доступен в меню загрузки."
+		if intro_overlay.visible and not state.guide.prologue_seen:
+			description = "Вступление ещё идёт. Чтобы записать эту кампанию, сначала закончите вступление."
 	_show_pause_subpage("Выйти из игры?", description)
 	_add_pause_button(pause_slots, "Выйти" if keep_autosave else "Сохранить и выйти", _save_and_quit)
 	_cancelable_pause_page()
@@ -5434,17 +5594,24 @@ func _on_exit_requested() -> void:
 func _keep_autosave_on_exit() -> bool:
 	if intro_overlay.visible and not state.guide.prologue_seen:
 		return true
-	if unplayed_branch_snapshot.is_empty():
-		return false
-	return (state.calendar.cycle == 1 and state.opening_decision.status != OpeningDecision.Status.RESOLVED
-		or unplayed_branch_snapshot == _progress_snapshot())
+	return not _has_unsaved_progress()
 
 func _save_and_quit() -> void:
 	var error := OK if _keep_autosave_on_exit() else _write_autosave()
 	if error != OK:
-		pause_status.text = "Не удалось создать автосохранение. Выход отменён (%s)." % error_string(error)
+		_show_pause_subpage("Автосохранение не записалось", "Записанный прогресс сохранён. Можно вернуться в игру или выйти без последних решений.")
+		pause_status.text = error_string(error)
+		_add_pause_button(pause_slots, "Выйти без сохранения", _quit_campaign)
+		_cancelable_pause_page()
 		return
+	_quit_campaign()
+
+func _quit_campaign() -> void:
+	_release_campaign_reservation()
 	get_tree().quit()
+
+func _exit_tree() -> void:
+	_release_campaign_reservation()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():

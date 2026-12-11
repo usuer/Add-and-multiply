@@ -229,9 +229,9 @@ func _run() -> void:
 	await _check_skipped_prologue_evidence(app)
 	app.queue_free()
 	await process_frame
+	_clear_campaign_test_records()
 	await _check_startup_save_slots(scene)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(autosave_path))
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path))
+	_clear_campaign_test_records()
 	if failures.is_empty():
 		print("PASS UI: current period, city choices, battle input, modal focus and desktop scaling")
 		quit(0)
@@ -304,12 +304,18 @@ func _check_startup_save_slots(scene: PackedScene) -> void:
 		var chosen := _find_button(slots, slot[0])
 		_click(chosen.get_global_rect().get_center())
 		await process_frame
+		var confirm := slots.get_node_or_null("SaveConfirmLoad") as Button
+		if confirm != null:
+			_click(confirm.get_global_rect().get_center())
+			await process_frame
 		if overlay.visible or not _matches_loaded_campaign(app, slot[1]):
 			failures.append("Явный выбор «%s» должен загружать именно этот слот" % slot[0])
+	await _check_fork_from_saved_campaign(app, manual)
 	app.queue_free()
 	await process_frame
 
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(manual_save_path + CampaignSaveService.BACKUP_SUFFIX))
 	app = _instantiate_save_test_app(scene)
 	await process_frame
 	await process_frame
@@ -318,6 +324,12 @@ func _check_startup_save_slots(scene: PackedScene) -> void:
 	if load_menu != null and load_menu.is_visible_in_tree():
 		_click(load_menu.get_global_rect().get_center())
 		await process_frame
+		var picker := (app.get("pause_slots") as Control).get_node_or_null("SaveCampaignPicker") as OptionButton
+		if picker != null:
+			var first := picker.get_item_index(1)
+			picker.select(first)
+			picker.item_selected.emit(first)
+			await process_frame
 		var manual_button := _find_button(app.get("pause_slots"), "Ручное сохранение")
 		if manual_button == null or not manual_button.is_visible_in_tree() or not manual_button.disabled:
 			failures.append("При отсутствии ручной записи слот должен быть видим, но недоступен")
@@ -328,15 +340,75 @@ func _check_startup_save_slots(scene: PackedScene) -> void:
 	if new_button == null or not new_button.is_visible_in_tree():
 		failures.append("Со стартового экрана нужно уметь открыть новую кампанию")
 	else:
+		var prior := FileAccess.get_file_as_bytes(autosave_path)
 		_click(new_button.get_global_rect().get_center())
 		await process_frame
 		var preserved := CampaignSaveService.load_campaign(autosave_path)
 		if overlay.visible or not app.get("intro_overlay").visible or (app.get("state") as WorldState).guide.prologue_seen \
 			or preserved == null or preserved.calendar.cycle != automatic.calendar.cycle \
 			or preserved.state_treasury != automatic.state_treasury:
-			failures.append("Новая кампания должна открывать пролог и оставлять прежнее автосохранение до первого действия")
+			failures.append("Новая кампания должна открывать пролог и оставлять прежнее автосохранение")
+		var intro := app.get("intro_overlay") as Control
+		var skip := intro.get("skip_button") as Button
+		_click(skip.get_global_rect().get_center())
+		await process_frame
+		var body := app.get("secretary_case_body") as Control
+		var scroll := app.get("secretary_scroll") as ScrollContainer
+		await _click_secretary_choice(body, scroll, "Провести похороны в кругу семьи")
+		await _click_secretary_choice(body, scroll, "Отправить восемь мер")
+		await _click_secretary_choice(body, scroll, "Государственная казна")
+		var seal := app.get("resolve_opening_button") as Button
+		_click(seal.get_global_rect().get_center())
+		await process_frame
+		var paths := CampaignSaveService.campaign_paths(manual_save_path, autosave_path, int(app.get("campaign_id")))
+		var new_record := CampaignSaveService.load_campaign(paths["auto"])
+		if int(app.get("campaign_id")) <= 1 or new_record == null or not new_record.facts.get("opening_burial_pending", false) \
+			or FileAccess.get_file_as_bytes(autosave_path) != prior:
+			failures.append("После подписи новая кампания должна записаться отдельно, сохраняя исходный файл побайтно")
 	app.queue_free()
 	await process_frame
+
+func _check_fork_from_saved_campaign(app: Node, expected: WorldState) -> void:
+	var before := FileAccess.get_file_as_bytes(autosave_path)
+	var active := app.get("state") as WorldState
+	active.state_treasury += 7
+	var slots := app.get("pause_slots") as Control
+	app.call("_show_load_slots")
+	await process_frame
+	var manual := slots.get_node("SaveRecordManual") as Button
+	_click(manual.get_global_rect().get_center())
+	await process_frame
+	var cancel := slots.get_node_or_null("SaveCancelLoad") as Button
+	if cancel == null or not cancel.has_focus():
+		failures.append("Более ранняя запись должна открыть подтверждение с фокусом на отмене")
+		return
+	_press_key(KEY_ESCAPE)
+	_press_key(KEY_ESCAPE, false)
+	await process_frame
+	if app.get("state") != active or int(app.get("campaign_id")) != 1:
+		failures.append("Отмена загрузки должна оставить текущую кампанию и её несохранённые решения")
+	manual = slots.get_node("SaveRecordManual") as Button
+	_click(manual.get_global_rect().get_center())
+	await process_frame
+	var fork := slots.get_node_or_null("SaveForkCampaign") as Button
+	if fork == null:
+		failures.append("Для ранней записи должна быть доступна отдельная ветка")
+		return
+	_click(fork.get_global_rect().get_center())
+	await process_frame
+	var id := int(app.get("campaign_id"))
+	var paths := CampaignSaveService.campaign_paths(manual_save_path, autosave_path, id)
+	var copy := CampaignSaveService.load_campaign(paths["manual"])
+	if id != 2 or copy == null or copy.state_treasury != expected.state_treasury \
+		or FileAccess.get_file_as_bytes(autosave_path) != before:
+		failures.append("Ветка должна создать отдельную рабочую запись и оставить последнюю исходную запись")
+
+func _clear_campaign_test_records() -> void:
+	for id: int in CampaignSaveService.campaign_ids(manual_save_path, autosave_path):
+		for path: String in CampaignSaveService.campaign_paths(manual_save_path, autosave_path, id).values():
+			for suffix: String in ["", CampaignSaveService.BACKUP_SUFFIX]:
+				if FileAccess.file_exists(path + suffix):
+					DirAccess.remove_absolute(ProjectSettings.globalize_path(path + suffix))
 
 func _instantiate_save_test_app(scene: PackedScene) -> Node:
 	var app := scene.instantiate()
@@ -3276,12 +3348,12 @@ func _check_autumn_sealed_grain(app: Node, original: WorldState) -> void:
 	_check_selected_winter_evidence(app, chapter, "autumn_grain_custody", "← К осеннему решению")
 	await _click_secretary_choice(body, scroll, "← К осеннему решению")
 	await _click_secretary_choice(body, scroll, "← К осенним решениям")
-	await _click_secretary_choice(body, scroll, "К финалу демо")
+	await _click_secretary_choice(body, scroll, "← К итогу главы")
 	var title := app.get("secretary_title") as Label
 	var final_text: Array[String] = []
 	_collect_visible_label_text(body, final_text)
 	var coda := AUTUMN_COUNCIL.coda(chapter)
-	if title.text != "Демо завершено" or coda.is_empty() or coda not in final_text:
+	if title.text != "Итог первой главы" or coda.is_empty() or coda not in final_text:
 		failures.append("После последнего осеннего решения игровой финал должен показать его последствия")
 	app.call("_close_secretary")
 	app.call("_close_period_report")

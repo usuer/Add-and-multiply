@@ -120,6 +120,9 @@ static func entries(state: WorldState) -> Array[Dictionary]:
 			elif autumn_relief.get("payment") == "first_receipts":
 				text = "Гаврила подтвердил доставку. Мельнику причитается %s из первых сборов осеннего торга." % _coin_amount(amount)
 			result.append({"title": "Расчёт с мельником за осеннее зерно", "text": text})
+	elif january_shortfall == 0 and autumn_relief.get("status") == "reserve_held":
+		result.append({"title": "Просьба старост о зерне",
+			"text": "Двор оставил зерно в общем запасе. Лада отменила выезд подвод, а Гаврила увёз список дворов без муки. Позднейшей записи о выдаче им зерна нет."})
 	elif january_shortfall == 0 and autumn_relief.is_empty() and facts.get("rural_repair") == "winter_credit":
 		var delivered := int(facts.get("autumn_grain_delivery", -1))
 		var share := StoryTimeline.RURAL_GRAIN_SHARE
