@@ -880,14 +880,14 @@ func _create_pause_menu(layer: CanvasLayer) -> void:
 	pause_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pause_title.add_theme_font_size_override("font_size", 30)
 	column.add_child(pause_title)
-	pause_main = VBoxContainer.new()
-	pause_main.add_theme_constant_override("separation", 10)
-	column.add_child(pause_main)
 	pause_hint = Label.new()
 	pause_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pause_hint.modulate = Color("b9c2b3")
-	pause_main.add_child(pause_hint)
+	column.add_child(pause_hint)
+	pause_main = VBoxContainer.new()
+	pause_main.add_theme_constant_override("separation", 10)
+	column.add_child(pause_main)
 	pause_main.add_child(HSeparator.new())
 	pause_resume_button = _add_pause_button(pause_main, "Продолжить", _resume_from_menu)
 	pause_save_button = _add_pause_button(pause_main, "Сохранить кампанию", _on_save)
@@ -1038,7 +1038,7 @@ func _show_pause_subpage(title: String, description: String) -> void:
 	pause_scroll.set_deferred("scroll_vertical", 0)
 
 func _cancelable_pause_page() -> void:
-	var back := _add_pause_button(pause_slots, "← В меню", _show_pause_main)
+	var back := _add_pause_button(pause_slots, "В меню", _show_pause_main)
 	_set_pause_focus(pause_slots)
 	back.grab_focus()
 
@@ -1120,7 +1120,7 @@ func _render_load_slots(library: Dictionary, selected: int) -> void:
 		var button := _add_pause_button(pause_slots, caption, _pause_load.bind(record["path"], selected))
 		button.name = "SaveRecordAuto" if automatic else "SaveRecordManual"
 		button.disabled = saved == null
-	_add_pause_button(pause_slots, "← В меню", _show_pause_main)
+	_add_pause_button(pause_slots, "В меню", _show_pause_main)
 	_set_pause_focus(pause_slots)
 
 func _pause_load(path: String = "", id: int = 0) -> void:
@@ -1150,7 +1150,7 @@ func _pause_load(path: String = "", id: int = 0) -> void:
 		_add_pause_button(pause_slots, "Открыть как отдельную кампанию", _complete_pause_load.bind(path, id, true)).name = "SaveForkCampaign"
 	var caption := "Загрузить без сохранения" if unsaved else "Загрузить запись"
 	_add_pause_button(pause_slots, caption, _complete_pause_load.bind(path, id)).name = "SaveConfirmLoad"
-	var cancel := _add_pause_button(pause_slots, "← К сохранениям", _show_load_slots.bind(id))
+	var cancel := _add_pause_button(pause_slots, "К сохранениям", _show_load_slots.bind(id))
 	cancel.name = "SaveCancelLoad"
 	_set_pause_focus(pause_slots)
 	cancel.grab_focus()
@@ -3802,7 +3802,9 @@ func _on_building_selected(building: CityBuilding) -> void:
 	building_close_button.grab_focus()
 	building_title.text = building.display_name
 	building_context.text = "ПОГРАНИЧНОЕ СТОЛКНОВЕНИЕ" if show_battle else _building_context(building.building_id)
-	building_picture.texture = illustrated_map.preview_for(building.building_id)
+	if show_overview:
+		var location_id := String(building.building_id)
+		building_picture.texture = _location_artwork(location_id, LOCATION_CATALOG.definition(location_id))
 	building_status.text = building.building_status
 	building_description.text = building.description
 	_refresh_building_actions()
@@ -3859,9 +3861,7 @@ func _open_location_scene(location_id: String) -> void:
 	_hide_battle_view()
 	secretary_panel.visible = false
 	modal_shade.visible = false
-	var texture: Texture2D = illustrated_map.preview_for(StringName(location_id))
-	if definition.has("texture"):
-		texture = load(str(definition["texture"])) as Texture2D
+	var texture := _location_artwork(location_id, definition)
 	var title := str(definition["title"])
 	var hotspots := definition.get("hotspots", {}) as Dictionary
 	var people: Array[String] = state.conversations.people_at(location_id, state)
@@ -3871,6 +3871,12 @@ func _open_location_scene(location_id: String) -> void:
 	location_scene.configure(location_id, title, texture, hotspots, people, state.characters, profiles)
 	location_scene.visible = true
 	_play_ui_sound("click")
+
+func _location_artwork(location_id: String, definition: Dictionary) -> Texture2D:
+	var path := str(definition.get("texture", ""))
+	if not path.is_empty():
+		return load(path) as Texture2D
+	return illustrated_map.preview_for(StringName(location_id))
 
 func _close_location_scene() -> void:
 	var previous_location := selected_location_id
@@ -5599,8 +5605,8 @@ func _keep_autosave_on_exit() -> bool:
 func _save_and_quit() -> void:
 	var error := OK if _keep_autosave_on_exit() else _write_autosave()
 	if error != OK:
-		_show_pause_subpage("Автосохранение не записалось", "Записанный прогресс сохранён. Можно вернуться в игру или выйти без последних решений.")
-		pause_status.text = error_string(error)
+		_show_pause_subpage("Автосохранение не записалось", "Вернитесь в игру, чтобы повторить сохранение, или выйдите без последних решений.")
+		pause_status.text = "Код ошибки %d." % error
 		_add_pause_button(pause_slots, "Выйти без сохранения", _quit_campaign)
 		_cancelable_pause_page()
 		return

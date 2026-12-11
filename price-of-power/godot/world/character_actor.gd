@@ -5,6 +5,7 @@ signal selected(person_id: String)
 
 const COURT_PORTRAITS := preload("res://assets/art/court_portraits.png")
 const CITY_PORTRAITS := preload("res://assets/art/court_portraits_2.png")
+const LOCATION_PORTRAITS := preload("res://assets/art/location_portraits.png")
 const PORTRAIT_CELLS := {
 	"spouse": Vector2i(0, 0), "sister": Vector2i(1, 0), "secretary": Vector2i(2, 0),
 	"daren": Vector2i(0, 1), "granary_keeper": Vector2i(1, 1), "miron": Vector2i(2, 1)
@@ -13,6 +14,9 @@ const CITY_PORTRAIT_CELLS := {
 	"radomir": Vector2i(0, 0), "borin": Vector2i(1, 0), "zlata": Vector2i(2, 0),
 	"aglaia": Vector2i(0, 1), "tikhon": Vector2i(1, 1), "vardan": Vector2i(2, 1),
 	"savva": Vector2i(0, 2), "samuil": Vector2i(1, 2), "ruta": Vector2i(2, 2)
+}
+const LOCATION_PORTRAIT_CELLS := {
+	"chaplain": Vector2i(0, 0), "envoy": Vector2i(1, 0), "forge_master": Vector2i(2, 0)
 }
 
 const COLORS: Dictionary = {
@@ -57,6 +61,7 @@ func _ready() -> void:
 	role_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	role_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	role_label.max_lines_visible = 2
+	role_label.add_theme_stylebox_override("normal", _caption_style())
 	role_label.add_theme_font_size_override("font_size", 12)
 	role_label.add_theme_color_override("font_color", Color("d2c79e"))
 	role_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.95))
@@ -120,11 +125,14 @@ func _caption_style() -> StyleBoxFlat:
 	return style
 
 func _draw() -> void:
-	if not interactive and PORTRAIT_CELLS.has(person_id):
-		_draw_dialogue_portrait(COURT_PORTRAITS, PORTRAIT_CELLS[person_id], 2)
+	if PORTRAIT_CELLS.has(person_id):
+		_draw_character_portrait(COURT_PORTRAITS, PORTRAIT_CELLS[person_id], 2)
 		return
-	if not interactive and CITY_PORTRAIT_CELLS.has(person_id):
-		_draw_dialogue_portrait(CITY_PORTRAITS, CITY_PORTRAIT_CELLS[person_id], 3)
+	if CITY_PORTRAIT_CELLS.has(person_id):
+		_draw_character_portrait(CITY_PORTRAITS, CITY_PORTRAIT_CELLS[person_id], 3)
+		return
+	if LOCATION_PORTRAIT_CELLS.has(person_id):
+		_draw_character_portrait(LOCATION_PORTRAITS, LOCATION_PORTRAIT_CELLS[person_id], 1)
 		return
 	var base := COLORS.get(person_id, Color("405449")) as Color
 	var outline := Color("d7bb72") if hovered or has_focus() else Color(0.08, 0.11, 0.09, 0.95)
@@ -164,17 +172,24 @@ func _draw() -> void:
 		else:
 			draw_circle(Vector2(eye.x, eye_y), 2.2, Color("30251f"))
 
-func _draw_dialogue_portrait(atlas: Texture2D, cell: Vector2i, rows: int) -> void:
-	var side := minf(size.x - 12.0, size.y - 20.0)
+func _draw_character_portrait(atlas: Texture2D, cell: Vector2i, rows: int) -> void:
+	var side := minf(size.x - 18.0, size.y - 20.0)
+	if interactive:
+		side = minf(side, size.y - 62.0)
 	if side <= 0.0:
 		return
 	var tile := atlas.get_size() / Vector2(3.0, float(rows))
 	var inset := Vector2(4, 4)
-	var source := Rect2(Vector2(cell) * tile + inset, tile - inset * 2.0)
-	var portrait := Rect2(Vector2((size.x - side) * 0.5, (size.y - side) * 0.5), Vector2(side, side))
-	draw_rect(portrait.grow(3.0), Color("182921"))
+	var crop := tile - inset * 2.0
+	var source_side := minf(crop.x, crop.y)
+	var offset := (crop - Vector2.ONE * source_side) * Vector2(0.5, 0.27)
+	var source := Rect2(Vector2(cell) * tile + inset + offset, Vector2.ONE * source_side)
+	var top := size.y - 61.0 - side if interactive else (size.y - side) * 0.5
+	var portrait := Rect2(Vector2((size.x - side) * 0.5, top), Vector2(side, side))
+	var frame_color := Color("f0c873") if hovered or has_focus() else Color("aa9664")
+	draw_rect(portrait.grow(4.0), Color("15251f"))
 	draw_texture_rect_region(atlas, portrait, source)
-	draw_rect(portrait.grow(1.0), Color("aa9664"), false, 1.0)
+	draw_rect(portrait.grow(1.0), frame_color, false, 2.0)
 
 func _draw_ellipse_polygon(center: Vector2, radii: Vector2, color: Color) -> void:
 	var points := PackedVector2Array()

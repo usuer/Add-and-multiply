@@ -80,25 +80,55 @@ func _create_navigation() -> void:
 	add_child(top)
 	var back := Button.new()
 	navigation_back = back
-	back.text = "← К карте города"
-	back.custom_minimum_size.y = 50
+	back.text = "К карте города"
+	_style_navigation_button(back)
 	back.pressed.connect(func(): back_requested.emit())
 	top.add_child(back)
+	var title_center := CenterContainer.new()
+	title_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(title_center)
 	var title := Label.new()
 	title.name = "LocationTitle"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_size_override("font_size", 26)
 	title.add_theme_color_override("font_color", Color("f5e7ba"))
-	top.add_child(title)
+	var title_style := StyleBoxFlat.new()
+	title_style.bg_color = Color("15251f")
+	title_style.border_color = Color("726948")
+	title_style.set_border_width_all(1)
+	title_style.set_corner_radius_all(8)
+	title_style.content_margin_left = 20
+	title_style.content_margin_right = 20
+	title_style.content_margin_top = 7
+	title_style.content_margin_bottom = 7
+	title.add_theme_stylebox_override("normal", title_style)
+	title_center.add_child(title)
 	var manage := Button.new()
 	navigation_manage = manage
 	manage.text = "Управление местом"
-	manage.custom_minimum_size.y = 50
+	_style_navigation_button(manage)
 	manage.pressed.connect(func(): management_requested.emit(location_id))
 	top.add_child(manage)
+
+func _style_navigation_button(button: Button) -> void:
+	button.custom_minimum_size.y = 50
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("15251f")
+	normal.border_color = Color("726948")
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(8)
+	normal.content_margin_left = 12
+	normal.content_margin_right = 12
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("244338")
+	hover.border_color = Color("dfbc71")
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", hover)
 
 func _create_dialogue_layer() -> void:
 	dialogue_layer = Control.new()
@@ -137,7 +167,7 @@ func _create_dialogue_layer() -> void:
 	content.add_child(actions)
 	var close := Button.new()
 	dialogue_close = close
-	close.text = "← В локацию"
+	close.text = "В локацию"
 	close.tooltip_text = "Закрыть разговор (Esc)"
 	close.custom_minimum_size = Vector2(0, 42)
 	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL

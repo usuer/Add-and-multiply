@@ -108,6 +108,7 @@ func _run() -> void:
 	await process_frame
 	await _check_location_sizes(app, 3)
 	app.call("_close_location_scene")
+	await _check_temple_cast_layout(app)
 	app.call("_on_illustrated_building_selected", &"castle")
 	await process_frame
 	await _check_location_sizes(app, 4)
@@ -382,6 +383,9 @@ func _check_fork_from_saved_campaign(app: Node, expected: WorldState) -> void:
 	if cancel == null or not cancel.has_focus():
 		failures.append("Более ранняя запись должна открыть подтверждение с фокусом на отмене")
 		return
+	var warning := app.get("pause_hint") as Label
+	if not warning.is_visible_in_tree() or not warning.text.contains("несохранённые решения"):
+		failures.append("Подтверждение загрузки должно показывать последствия для несохранённых решений")
 	_press_key(KEY_ESCAPE)
 	_press_key(KEY_ESCAPE, false)
 	await process_frame
@@ -861,8 +865,8 @@ func _check_opening_family_guide(app: Node, state: WorldState) -> void:
 
 func _check_city_case_from_map(app: Node, state: WorldState) -> void:
 	var map := app.get("illustrated_map") as Control
-	var marker := _find_button(map, "✦  Замок")
-	if marker == null:
+	var marker := _find_button(map, "Замок")
+	if marker == null or marker.icon == null:
 		failures.append("Новое дело Лады должно отмечаться на карте")
 		return
 	_click(marker.get_global_rect().get_center())
@@ -2358,7 +2362,7 @@ func _click_tracked_task(app: Node, expected_locations: Array[String]) -> void:
 func _open_map_contact(app: Node, location_id: String, person_id: String, case_id: String = "lowland_relief") -> bool:
 	var map: Control = app.get("illustrated_map")
 	var marker: Button = (map.get("_markers") as Dictionary).get(location_id)
-	if marker == null or not marker.text.begins_with("✦"):
+	if marker == null or marker.icon == null:
 		failures.append("На карте должна быть заметна встреча для обоза в локации %s" % location_id)
 		return false
 	_click(marker.get_global_rect().get_center())
@@ -5036,7 +5040,7 @@ func _check_convoy_visits(app: Node, state: WorldState, chapter: GDScript, case_
 		_press_key(KEY_ESCAPE, false)
 		await process_frame
 		var marker: Button = (map.get("_markers") as Dictionary).get(contact["location"])
-		if marker == null or not marker.text.begins_with("✦") or not marker.tooltip_text.contains(contact["title"]):
+		if marker == null or marker.icon == null or not marker.tooltip_text.contains(contact["title"]):
 			failures.append("На карте должна быть отдельная метка участника проверки: " + str(contact["title"]))
 			return ""
 		_click(marker.get_global_rect().get_center())
@@ -5564,6 +5568,12 @@ func _check_location_scene(app: Node, expected_people: int) -> void:
 	var background := scene.get("background") as TextureRect
 	if background == null or background.texture == null:
 		failures.append("У отдельной локации должен быть собственный фон")
+	else:
+		var definition := LocationCatalog.definition(str(scene.get("location_id")))
+		if definition.has("texture") and background.texture.resource_path != definition["texture"]:
+			failures.append("Локация должна загружать свой фон из каталога")
+		if background.stretch_mode != TextureRect.STRETCH_KEEP_ASPECT_COVERED:
+			failures.append("Геометрия иллюстрации локации должна сохраняться при изменении окна")
 	var actors: Dictionary = scene.get("person_actors")
 	if actors.size() != expected_people:
 		failures.append("В локации ожидалось %d отдельных персонажей, найдено %d" % [expected_people, actors.size()])
@@ -5576,6 +5586,19 @@ func _check_location_scene(app: Node, expected_people: int) -> void:
 			if actor.get_global_rect().intersects(other_rect):
 				failures.append("Персонажи в локации перекрывают друг друга")
 		actor_rects.append(actor.get_global_rect())
+
+func _check_temple_cast_layout(app: Node) -> void:
+	var temple := LocationCatalog.definition("temple")
+	var state := app.get("state") as WorldState
+	var people: Array[String] = ["chaplain", "savva", "samuil", "ruta"]
+	var profiles := {}
+	for person_id: String in people:
+		profiles[person_id] = state.conversations.profile(person_id, state)
+	app.call("_open_location_scene", "temple")
+	var scene := app.get("location_scene") as LocationScene
+	scene.configure("temple", temple["title"], load(temple["texture"]), temple["hotspots"], people, state.characters, profiles)
+	await _check_location_sizes(app, people.size())
+	app.call("_close_location_scene")
 
 func _check_location_sizes(app: Node, expected_people: int) -> void:
 	for window_size in [Vector2i(1024, 700), Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]:
@@ -5759,7 +5782,7 @@ func _check_exit_confirmation(app: Node) -> void:
 	await process_frame
 	var actions := app.get("pause_slots") as Control
 	var confirm := _find_button(actions, "Сохранить и выйти")
-	var cancel := _find_button(actions, "← В меню")
+	var cancel := _find_button(actions, "В меню")
 	if not actions.visible or confirm == null or cancel == null or not cancel.has_focus():
 		failures.append("Выход из меню должен открывать подтверждение с фокусом на безопасной отмене")
 	_press_key(KEY_ESCAPE)
@@ -5780,7 +5803,7 @@ func _check_new_campaign_confirmation(app: Node) -> void:
 	_click(new_button.get_global_rect().get_center())
 	await process_frame
 	var actions := app.get("pause_slots") as Control
-	var cancel := _find_button(actions, "← В меню")
+	var cancel := _find_button(actions, "В меню")
 	if not actions.visible or cancel == null or not cancel.has_focus() or app.get("state") != old:
 		failures.append("Перед началом новой кампании нужен экран подтверждения с безопасной отменой")
 		return

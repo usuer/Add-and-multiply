@@ -30,6 +30,7 @@ var _last_pointer: Vector2
 var _focus_tween: Tween
 var _zoom_in: Button
 var _zoom_out: Button
+var _conversation_badge: GradientTexture2D
 
 func _ready() -> void:
 	clip_contents = true
@@ -46,10 +47,12 @@ func _ready() -> void:
 	picture.stretch_mode = TextureRect.STRETCH_SCALE
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_root.add_child(picture)
+	_conversation_badge = _make_conversation_badge()
 	for building_id: String in HOTSPOTS:
 		var hotspot: Dictionary = HOTSPOTS[building_id]
 		var button := Button.new()
-		button.text = "◆  %s" % hotspot["title"]
+		button.text = str(hotspot["title"])
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		button.position = hotspot["position"] - Vector2(82, 25)
 		button.size = Vector2(164, 50)
 		button.pivot_offset = button.size * 0.5
@@ -67,6 +70,19 @@ func _ready() -> void:
 		_markers[building_id] = button
 	_create_view_controls()
 	call_deferred("_fit_map")
+
+func _make_conversation_badge() -> GradientTexture2D:
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.72, 0.98])
+	fade.colors = PackedColorArray([Color("f1d78d"), Color("d9ac51"), Color("d9ac5100")])
+	var badge := GradientTexture2D.new()
+	badge.width = 12
+	badge.height = 12
+	badge.fill = GradientTexture2D.FILL_RADIAL
+	badge.fill_from = Vector2(0.5, 0.5)
+	badge.fill_to = Vector2(1.0, 0.5)
+	badge.gradient = fade
+	return badge
 
 func _create_view_controls() -> void:
 	var panel := PanelContainer.new()
@@ -115,7 +131,7 @@ func update_conversation_markers(topics: Array[Dictionary]) -> void:
 	for building_id: String in _markers:
 		var button := _markers[building_id] as Button
 		var title := str(HOTSPOTS[building_id]["title"])
-		button.text = "%s  %s" % ["✦" if hints.has(building_id) else "◆", title]
+		button.icon = _conversation_badge if hints.has(building_id) else null
 		button.tooltip_text = "Открыть: %s" % title
 		if hints.has(building_id):
 			button.tooltip_text += "\n" + "\n".join(hints[building_id])
